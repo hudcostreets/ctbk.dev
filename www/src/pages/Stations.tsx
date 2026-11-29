@@ -3,7 +3,8 @@ import { useUrlState, boolParam, cleanUrl, codeParam, llzParam, stringParam } fr
 import type { LLZ, Param } from 'use-prms'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { SpeedDial, useHotkeysContext } from 'use-kbd'
+import { useHotkeysContext } from 'use-kbd'
+import { MapSpeedDial } from '../components/AppSpeedDial'
 import {
   type Stations, type StationPairCounts, TILE_COLORS, resolveTileStyle,
 } from '../components/stationMapCommon'
@@ -629,7 +630,7 @@ export default function Stations() {
         />
       )}
       {stations && (
-        <SpeedDial
+        <MapSpeedDial
           ariaLabel="Search stations"
           position={(sel.length > 0 && panelH) || (tm && dockH)
             ? { bottom: (sel.length > 0 ? panelH : 0) + (tm ? dockH + 8 : 0) + 12, right: wide ? 20 : 12 }

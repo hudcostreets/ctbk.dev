@@ -53,6 +53,15 @@
     font-size: 1.2em;
     margin-bottom: 0.1em;
 }
+.apiChip {
+    font-size: 0.8em;
+    padding: 0.1em 0.6em;
+    border: 1px solid #d08000;
+    border-radius: 1em;
+    background: rgba(208, 128, 0, 0.15);
+    color: inherit;
+    cursor: pointer;
+}
 
 .controls {
     width: 100%;

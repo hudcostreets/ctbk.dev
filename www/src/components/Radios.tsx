@@ -1,5 +1,5 @@
-import { Tooltip } from "@mui/material"
 import { ReactNode } from "react"
+import { Tip } from "./Tip"
 import css from "../controls.module.css"
 
 type Option<T> = {
@@ -46,9 +46,9 @@ export function Radios<T extends string>({
   })
 
   const header = tooltip ? (
-    <Tooltip title={tooltip} placement="top" arrow>
-      <span style={{ cursor: 'help' }}>{label}</span>
-    </Tooltip>
+    <Tip content={tooltip} placement="top" interactive>
+      <span className={css.hasTip} tabIndex={0}>{label}</span>
+    </Tip>
   ) : label
 
   return (

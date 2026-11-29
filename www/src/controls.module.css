@@ -18,6 +18,13 @@
     font-weight: bold;
     white-space: nowrap;
 }
+/* A header with an explanatory tooltip: dotted underline marks it hoverable. */
+.hasTip {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+}
 .subControl {
     margin-bottom: 0.6em
 }

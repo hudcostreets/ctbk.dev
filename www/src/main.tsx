@@ -13,8 +13,7 @@ import { ThemeProvider, useTheme } from "./contexts/ThemeContext"
 import { FlagsProvider } from "./contexts/FlagsContext"
 import { FlagsPanel } from "./components/FlagsPanel"
 import { DbgPanel } from "./components/DbgPanel"
-import { ThemeToggle } from "./components/ThemeToggle"
-import { HomeButton, ThemeTileToggle } from "./components/TileStyleButton"
+import { AppSpeedDial } from "./components/AppSpeedDial"
 import { useScrollToHash } from "./hooks/useScrollToHash"
 import { useGlobalStationsOmnibar } from "./hooks/useGlobalStationsOmnibar"
 import Home from "./pages/Home"
@@ -63,7 +62,7 @@ function Pipeline() {
 }
 
 function AppContent() {
-  const { isModalOpen, closeModal, openModal } = useHotkeysContext()
+  const { isModalOpen, closeModal } = useHotkeysContext()
   const { pathname } = useLocation()
   const isStationsPage = pathname === '/stations'
   useScrollToHash()
@@ -109,16 +108,7 @@ function AppContent() {
       </Suspense>
       {/* `/timelapse` owns the bottom edge (control bar + bottom sheet); its
           corner widget would sit on top of the ⚙ / scrubber. */}
-      {pathname !== '/timelapse' && pathname !== '/movie' && (
-        <ThemeToggle onOpenShortcuts={openModal} hideThemeButton={isStationsPage}>
-          {isStationsPage && (
-            <>
-              <HomeButton />
-              <ThemeTileToggle />
-            </>
-          )}
-        </ThemeToggle>
-      )}
+      {pathname !== '/timelapse' && pathname !== '/movie' && !isStationsPage && <AppSpeedDial />}
       <ShortcutsModal
         isOpen={isModalOpen}
         onClose={closeModal}

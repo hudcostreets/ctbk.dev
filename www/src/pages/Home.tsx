@@ -52,6 +52,7 @@ import {
 } from '../data'
 import { buildTraces, monthToDate } from '../chart/ymrgtb-traces'
 import { buildLayout } from '../chart/ymrgtb-layout'
+import { chartSubtitle } from '../chart/subtitle'
 import { useRidesV1, type Pyramid, type ApiTarget } from '../query/ridesV1'
 import SmgPanel from '../components/SmgPanel'
 import { BrushProvider } from '../components/smgBrush'
@@ -75,7 +76,6 @@ const SMG_SYSTEM_SEL = { kind: 'bbox', bbox: SYSTEM_BBOX } as const
 // / the "All" preset still reach pre-v2 (measurement-limited) data.
 const SMG_DEFAULT_DURATION_MS = Date.now() - SMG_POLLER_V2_S * 1000
 
-const ApiTargets: ApiTarget[] = ['prod', 'dev']
 
 export const RideableTypesExample = "/?y=m&s=b&rt=ce&d=2002-"
 
@@ -228,6 +228,10 @@ export default function Home() {
 
   const stackPercents = stackRelative && stackBy !== 'None'
   const { title } = yAxisLabelDict[yAxis]
+  const subtitle = useMemo(
+    () => chartSubtitle({ regions, rideableTypes, userTypes, genders, stackBy, stackPercents }),
+    [regions, rideableTypes, userTypes, genders, stackBy, stackPercents],
+  )
 
   const isDark = actualTheme === 'dark'
   const rollingAvgColor = isDark ? '#e0e0e0' : 'black'
@@ -331,6 +335,12 @@ export default function Home() {
       <main className={css.main}>
         <div className={css.titleContainer}>
           <h1 className={css.title}>{title}</h1>
+          {subtitle && <p className={css.subtitle}>{subtitle}</p>}
+          {api === 'dev' && (
+            <Tip content="Data is coming from the dev API worker (`?api=dev`). Click to switch back to prod.">
+              <button type="button" className={css.apiChip} onClick={() => setApi('prod')}>dev API ×</button>
+            </Tip>
+          )}
         </div>
         <div className={css.plot}>
           <Plot
@@ -394,13 +404,6 @@ export default function Home() {
             />
 
             <Radios
-              label="API"
-              options={ApiTargets.map(a => ({ label: a, data: a }))}
-              cb={setApi}
-              choice={api}
-            />
-
-            <Radios
               label="Stack by"
               options={[
                 { label: "None", data: "None" },
@@ -431,6 +434,10 @@ export default function Home() {
 
             <Checklist
               label="User Type"
+              tooltip={<>
+                <b>Member</b>: annual-membership riders. <b>Customer</b>: single rides, day passes and other non-members.
+                {' '}Citi Bike's data has called these "Subscriber"/"Customer" and, since Feb 2021, "member"/"casual".
+              </>}
               data={UserTypes.map(userType => ({
                 name: userType, label: UserTypeDisplayNames[userType],
                 data: userType, checked: userTypes.includes(userType),
@@ -440,6 +447,12 @@ export default function Home() {
 
             <Checklist
               label="Gender"
+              tooltip={<>
+                Citi Bike stopped publishing rider gender with the February 2021 data, so every ride since is <b>Unknown</b>.
+                {' '}Before that, Unknown was about 40% of Customer rides and 2–3% of Member rides.
+                {' '}Lyft later re-published Jan 2020 – Jan 2021 without gender; ctbk.dev kept the original values
+                {' '}(<Link to="/pipeline?section=legacy-data">details</Link>).
+              </>}
               data={[
                 { name: 'Men', label: 'Men', data: 'Men' as Gender, checked: genders.includes('Men') },
                 { name: 'Women', label: 'Women', data: 'Women' as Gender, checked: genders.includes('Women') },

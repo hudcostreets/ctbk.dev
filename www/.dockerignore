@@ -179,9 +179,6 @@
 !src/components/StationTripsChart.tsx
 !src/components/StationsTimeMode.module.css
 !src/components/StationsTimeMode.tsx
-!src/components/ThemeToggle.module.css
-!src/components/ThemeToggle.tsx
-!src/components/TileStyleButton.tsx
 !src/components/TimeAgo.tsx
 !src/components/Tip.module.css
 !src/components/Tip.tsx

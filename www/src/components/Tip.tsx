@@ -9,11 +9,11 @@
  *  Portals to `document.body`, so it escapes ancestors that clip
  *  (`overflow: hidden` on the parquet viewer's `<td>`, `<details>`
  *  panels, scroll containers). */
-import { cloneElement, isValidElement, useState, type ReactElement, type ReactNode } from 'react'
 import {
   autoUpdate, flip, FloatingPortal, offset, shift, useDismiss, useFloating,
   useFocus, useHover, useInteractions, useRole, safePolygon,
 } from '@floating-ui/react'
+import { cloneElement, isValidElement, useState, type ReactElement, type ReactNode } from 'react'
 import css from './Tip.module.css'
 
 export interface TipProps {
@@ -70,6 +70,24 @@ export function Tip({ content, children, placement = 'top', interactive = false,
         </FloatingPortal>
       )}
     </>
+  )
+}
+
+/** Ref-based renderer for use-kbd's `SpeedDial` tooltips (`TooltipRenderer`),
+ *  so its buttons get the same floating tip as the rest of the app. */
+export function SpeedDialTip({ title, anchor }: { title: string, anchor: HTMLElement }) {
+  const { refs, floatingStyles } = useFloating({
+    elements: { reference: anchor },
+    placement: 'left',
+    middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })],
+    whileElementsMounted: autoUpdate,
+  })
+  return (
+    <FloatingPortal>
+      <div ref={refs.setFloating} style={{ ...floatingStyles, pointerEvents: 'none' }} className={css.tip} role="tooltip">
+        {title}
+      </div>
+    </FloatingPortal>
   )
 }
 
