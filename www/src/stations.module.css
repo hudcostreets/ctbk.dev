@@ -614,3 +614,11 @@ a.drawerDetails:focus-visible {
     font-size: 0.9rem;
     opacity: 0.8;
 }
+
+/* A label with an explanatory tooltip: dotted underline marks it hoverable. */
+.hasTip {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+}

@@ -18,6 +18,15 @@ import {
   type FlowDirection, type LensChannel,
 } from './flowLens'
 import css from '../stations.module.css'
+import { Tip } from './Tip'
+
+/** Trip data has only each ride's start and end station; the routes are a model (`specs/flow-routes.md`). */
+const ROUTES_TIP = <>
+  Citi Bike's trip data records only where each ride starts and ends, not its path, so these routes are <b>guesses</b>.
+  {' '}Each station pair is routed on OpenStreetMap streets with OSRM's bicycle profile (up to 3 alternatives).
+  {' '}Its rides are split across the alternatives, favoring the shortest (weight ∝ (shortest / length)⁴), then summed per street.
+  {' '}Pairs with no route fall back to straight arcs.
+</>
 
 /** Key circle radius when the radius channel is off (color-only lens). */
 const R_COLOR_ONLY = 6
@@ -109,7 +118,9 @@ export default function FlowLensLegend({
           {arcsEnabled && onStreetRoutesChange && <>
             <label className={css.lensArcsToggle}>
               <input type="checkbox" checked={streetRoutes} onChange={(event) => onStreetRoutesChange(event.target.checked)} />
-              Inferred bike routes
+              <Tip content={ROUTES_TIP} placement="left">
+                <span className={css.hasTip}>Inferred bike routes</span>
+              </Tip>
             </label>
             {streetRoutes && <div className={css.keyTitle}>{routeStatus}</div>}
           </>}
