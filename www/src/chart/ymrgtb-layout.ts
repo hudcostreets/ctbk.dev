@@ -140,6 +140,8 @@ export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
     },
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
-    margin: { t: 0, r: 0, b: tickFormat === 'annual' ? 40 : 70, l: 0 },
+    // Room for the edge tick labels (top "100%", the last rotated x label),
+    // which Plotly hides when they'd cross the plot div's edge.
+    margin: { t: 10, r: 18, b: tickFormat === 'annual' ? 40 : 70, l: 0 },
   }
 }
