@@ -30,6 +30,10 @@ async function render(view: URL, env: PreviewEnv): Promise<Response> {
   ] } })
   try {
     const page = await browser.newPage()
+    const open = new Set<{ url(): string }>()
+    page.on('request', req => { open.add(req) })
+    page.on('requestfinished', req => { open.delete(req) })
+    page.on('requestfailed', req => { open.delete(req) })
     await page.setViewport({ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT, deviceScaleFactor: 1 })
     await page.setJavaScriptEnabled(true)
     await page.goto(captureView(view).href, { waitUntil: 'networkidle2', timeout: 25000 })
@@ -40,7 +44,12 @@ async function render(view: URL, env: PreviewEnv): Promise<Response> {
       await page.$eval(`[id="${section}"]`, (el) => el.scrollIntoView({ block: 'start' }))
     }
     await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', { timeout: 25000 })
-    await page.waitForNetworkIdle({ idleTime: 500, timeout: 15000 })
+    // `ogReady` (route rendered, no queries in flight) is the readiness contract;
+    // network idle only lets images/tiles settle. A request that never
+    // finishes must not fail the capture, but is logged so it can be fixed.
+    await page.waitForNetworkIdle({ idleTime: 500, timeout: 3000 }).catch((error: unknown) => {
+      console.warn('Preview network never idled', { view: view.pathname + view.search, open: [...open].map(req => req.url()), error: String(error) })
+    })
     await page.evaluate(async () => { await document.fonts.ready })
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const bytes = await page.screenshot({ type: 'jpeg', quality: 85, captureBeyondViewport: false })

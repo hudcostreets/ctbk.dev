@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-const capture = vi.hoisted(() => ({ goto: vi.fn(), screenshot: vi.fn(), close: vi.fn(), launch: vi.fn() }))
+const capture = vi.hoisted(() => ({ goto: vi.fn(), screenshot: vi.fn(), close: vi.fn(), launch: vi.fn(), waitForNetworkIdle: vi.fn(), on: vi.fn() }))
 vi.mock('@cloudflare/puppeteer', () => ({ default: { launch: capture.launch } }))
 import { servePublicPage } from '../../server/page-previews'
 
@@ -8,9 +8,11 @@ beforeEach(() => {
   vi.setSystemTime(7200000)
   vi.clearAllMocks()
   capture.screenshot.mockResolvedValue(new Uint8Array([255, 216, 255, 217]))
+  capture.goto.mockResolvedValue(undefined)
+  capture.waitForNetworkIdle.mockResolvedValue(undefined)
   capture.launch.mockResolvedValue({ close: capture.close, newPage: async () => ({
     goto: capture.goto, screenshot: capture.screenshot,
-    setViewport: vi.fn(), setJavaScriptEnabled: vi.fn(), waitForFunction: vi.fn(), waitForNetworkIdle: vi.fn(), evaluate: vi.fn(),
+    setViewport: vi.fn(), setJavaScriptEnabled: vi.fn(), waitForFunction: vi.fn(), waitForNetworkIdle: capture.waitForNetworkIdle, evaluate: vi.fn(), on: capture.on,
   }) })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -52,6 +54,28 @@ describe('public preview Worker', () => {
     expect(capture.launch).toHaveBeenCalledTimes(1)
     expect(capture.close).toHaveBeenCalledTimes(1)
     expect(limit.mock.calls).toEqual([[{ key: 'public-capture' }]])
+  })
+  test('captures anyway when a request never finishes, logging what stayed open', async () => {
+    const { env, ctx } = runtime()
+    const script = { url: () => 'https://ctbk.dev/assets/index.js' }
+    const beacon = { url: () => 'https://static.cloudflareinsights.com/beacon.min.js' }
+    capture.goto.mockImplementation(async () => {
+      const on = Object.fromEntries(capture.on.mock.calls) as Record<string, (req: typeof script) => void>
+      on.request(script)
+      on.request(beacon)
+      on.requestfinished(script)
+    })
+    capture.waitForNetworkIdle.mockRejectedValue(new Error('TimeoutError: Timed out after waiting 3000ms'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const response = await servePublicPage(new Request('https://ctbk.dev/og.jpg?view=%2F%3Fs%3Dg'), env, ctx)
+    expect(response.status).toBe(200)
+    expect(capture.waitForNetworkIdle.mock.calls).toEqual([[{ idleTime: 500, timeout: 3000 }]])
+    expect(warn.mock.calls).toEqual([['Preview network never idled', {
+      view: '/?s=g',
+      open: ['https://static.cloudflareinsights.com/beacon.min.js'],
+      error: 'Error: TimeoutError: Timed out after waiting 3000ms',
+    }]])
+    warn.mockRestore()
   })
   test('limits cold capture work without launching a browser', async () => {
     const { env, ctx, limit } = runtime()
