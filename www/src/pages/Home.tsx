@@ -15,7 +15,7 @@ import { useSectionSpy } from 'use-prms/sections'
 import { embedViewParam } from '../query/embedMap'
 import { selParam } from '../lib/mapSelection'
 import { PlotRelayoutEvent } from 'plotly.js'
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plot } from 'pltly/react'
 import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import css from "../index.module.css"
@@ -24,6 +24,7 @@ import { Checkbox } from "../components/Checkbox"
 import { Checklist } from "../components/Checklist"
 import { Footer } from "../components/Footer"
 import { Tip } from "../components/Tip"
+import { PlotDownload } from "../components/PlotDownload"
 import MonthRangePicker from "../components/MonthRangePicker"
 import { Radios } from "../components/Radios"
 import { useIsInView } from "../hooks/useIsInView"
@@ -228,6 +229,7 @@ export default function Home() {
 
   const stackPercents = stackRelative && stackBy !== 'None'
   const { title } = yAxisLabelDict[yAxis]
+  const plotRef = useRef<HTMLDivElement>(null)
   const subtitle = useMemo(
     () => chartSubtitle({ regions, rideableTypes, userTypes, genders, stackBy, stackPercents }),
     [regions, rideableTypes, userTypes, genders, stackBy, stackPercents],
@@ -342,7 +344,7 @@ export default function Home() {
             </Tip>
           )}
         </div>
-        <div className={css.plot}>
+        <div className={css.plot} ref={plotRef}>
           <Plot
             data={traces}
             layout={layout}
@@ -471,6 +473,8 @@ export default function Home() {
               cb={setRideableTypes}
             />
           </details>
+          <div className={css.legendActions}>
+          <PlotDownload plotRef={plotRef} title={title} subtitle={subtitle} />
           <Tip
             interactive
             placement="bottom"
@@ -489,6 +493,7 @@ export default function Home() {
           >
             <span className={css.examplesTrigger}>Examples ▾</span>
           </Tip>
+          </div>
           </div>
         </div>
         )}

@@ -14,6 +14,7 @@
 !e2e/map-embed.spec.ts
 !e2e/merge-review.spec.ts
 !e2e/month-range.spec.ts
+!e2e/movie-clock.spec.ts
 !e2e/movie-signin.spec.ts
 !e2e/movie-studio.spec.ts
 !e2e/page-previews.spec.ts
@@ -122,12 +123,17 @@
 !server/public-worker.ts
 !server/worker.ts
 !src/chart/YmrgtbChart.tsx
+!src/chart/exportImage.test.ts
+!src/chart/exportImage.ts
 !src/chart/inactive.test.ts
 !src/chart/inactive.ts
+!src/chart/subtitle.test.ts
+!src/chart/subtitle.ts
 !src/chart/ymrgtb-layout.ts
 !src/chart/ymrgtb-traces.test.ts
 !src/chart/ymrgtb-traces.ts
 !src/colors.ts
+!src/components/AppSpeedDial.tsx
 !src/components/BinSelect.tsx
 !src/components/Checkbox.tsx
 !src/components/Checklist.tsx
@@ -148,6 +154,8 @@
 !src/components/PageSectionSpy.tsx
 !src/components/PipelineContext.tsx
 !src/components/PipelineDiagram.tsx
+!src/components/PlotDownload.module.css
+!src/components/PlotDownload.tsx
 !src/components/Radios.tsx
 !src/components/RangeWidthControl.module.css
 !src/components/RangeWidthControl.tsx
@@ -192,6 +200,7 @@
 !src/components/icons/Health.tsx
 !src/components/icons/Home.tsx
 !src/components/icons/Pipeline.tsx
+!src/components/icons/R2.tsx
 !src/components/icons/S3.tsx
 !src/components/icons/Shift.tsx
 !src/components/icons/index.ts
@@ -202,6 +211,7 @@
 !src/components/smgStyle.ts
 !src/components/stationMapCommon.ts
 !src/components/timelapse/DayClock.tsx
+!src/components/timelapse/MovieTimeline.tsx
 !src/components/timelapse/controls.tsx
 !src/components/timelapse/layers.ts
 !src/components/timelapse/rideLayers.test.ts
@@ -273,6 +283,8 @@
 !src/query/movieExport.ts
 !src/query/movieStudio.test.ts
 !src/query/movieStudio.ts
+!src/query/movieTimeline.test.ts
+!src/query/movieTimeline.ts
 !src/query/rideAnimation.test.ts
 !src/query/rideAnimation.ts
 !src/query/ridesMulti.ts

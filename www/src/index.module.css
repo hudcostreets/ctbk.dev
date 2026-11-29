@@ -85,11 +85,16 @@
 }
 /* Out of flow, so the controls below get the row's full width (as a flex
    sibling it claimed a column the controls could never wrap into). */
-.examplesTrigger {
+.legendActions {
     position: absolute;
     top: 0;
     right: 0;
     z-index: 11;  /* above `.controls` */
+    display: flex;
+    align-items: baseline;
+    gap: 0.9em;
+}
+.examplesTrigger {
     cursor: default;
     user-select: none;
     white-space: nowrap;
