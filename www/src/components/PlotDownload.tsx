@@ -1,13 +1,15 @@
-/** "Image ▾" menu for a Plotly chart: download the current view as PNG/SVG,
- *  rendered client-side from the live figure (title + subtitle baked in, page
- *  controls left out), or copy a link to the view's server-rendered preview
- *  (the image link unfurlers show). */
+/** Download-icon menu for a Plotly chart: download the current view as
+ *  PNG/SVG, rendered client-side from the live figure (title + subtitle baked
+ *  in, page controls left out), or copy a link to the view's server-rendered
+ *  preview (the image link unfurlers show). Absent from captures. */
 import {
   autoUpdate, flip, FloatingPortal, offset, shift,
   useClick, useDismiss, useFloating, useInteractions, useRole,
 } from '@floating-ui/react'
 import { usePlotlyLoader } from 'pltly/react'
 import { useState, type RefObject } from 'react'
+import { MdOutlineFileDownload } from 'react-icons/md'
+import { useCaptureMode } from './OgCapture'
 import css from './PlotDownload.module.css'
 import { exportLayout, slug } from '../chart/exportImage'
 import { useTheme } from '../contexts/ThemeContext'
@@ -25,6 +27,7 @@ type Format = 'png' | 'svg'
 const PREVIEW_HOSTS = new Set(['ctbk.dev', 'dev.ctbk.dev'])
 
 export function PlotDownload({ plotRef, title, subtitle }: { plotRef: RefObject<HTMLDivElement>, title: string, subtitle?: string }) {
+  const capture = useCaptureMode()
   const [open, setOpen] = useState(false)
   const [size, setSize] = useState<SizeId>('social')
   const [format, setFormat] = useState<Format>('png')
@@ -67,9 +70,12 @@ export function PlotDownload({ plotRef, title, subtitle }: { plotRef: RefObject<
     fn().catch((e: unknown) => setStatus(`Failed: ${e instanceof Error ? e.message : String(e)}`))
   }
 
+  if (capture) return null
   return (
     <>
-      <button type="button" ref={refs.setReference} className={css.trigger} {...getReferenceProps()}>Image ▾</button>
+      <button type="button" ref={refs.setReference} className={css.trigger} aria-label="Download or share this chart" {...getReferenceProps()}>
+        <MdOutlineFileDownload aria-hidden />
+      </button>
       {open && (
         <FloatingPortal>
           <div ref={refs.setFloating} style={floatingStyles} className={css.menu} {...getFloatingProps()}>

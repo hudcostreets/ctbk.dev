@@ -136,3 +136,37 @@ test.describe('Home chart updates', () => {
     )
   })
 })
+
+/** Automated captures (page previews, `scrns` `?screenshot` images) frame the
+ *  chart at 1200×630: no corner widget, and title + subtitle + plot + legend
+ *  fit the frame. Interactive views keep the widget and the image menu. */
+test.describe('Home chart captures', () => {
+  test.use({ viewport: { width: 1200, height: 630 } })
+
+  const CAPTURES = [
+    '/?s=g&g=mf&d=1406-2102&pct&c&screenshot',
+    '/?s=g&g=mf&d=1406-2102&pct&c&__og=1',
+  ]
+  for (const url of CAPTURES) {
+    test(`${url}: no corner widget or image menu; legend inside the frame`, async ({ page }) => {
+      await page.goto(url)
+      await page.waitForFunction(() => document.querySelectorAll('.js-plotly-plot .legendtext').length > 0)
+      await expect(page.locator('.kbd-speed-dial')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Download or share this chart' })).toHaveCount(0)
+      const bottom = await page.locator('.js-plotly-plot').evaluate(el => Math.round(el.getBoundingClientRect().bottom))
+      expect(bottom).toBeLessThanOrEqual(630)
+    })
+  }
+
+  test('interactive view keeps the corner widget, image menu in the title row', async ({ page }) => {
+    await page.goto('/?s=g&g=mf&d=1406-2102&pct&c')
+    await page.waitForFunction(() => document.querySelectorAll('.js-plotly-plot .legendtext').length > 0)
+    await expect(page.locator('.kbd-speed-dial')).toHaveCount(1)
+    const trigger = page.getByRole('button', { name: 'Download or share this chart' })
+    const [h1, btn] = await Promise.all([page.locator('h1').boundingBox(), trigger.boundingBox()])
+    // Level with the title, at the plot's right edge.
+    expect(btn!.y).toBeLessThan(h1!.y + h1!.height)
+    const plotRight = await page.locator('.js-plotly-plot').evaluate(el => Math.round(el.getBoundingClientRect().right))
+    expect(Math.round(btn!.x + btn!.width)).toBe(plotRight)
+  })
+})

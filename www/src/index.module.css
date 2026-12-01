@@ -39,8 +39,18 @@
     min-height: 10em;
 }
 
+/* Full width (`.main` centers its children), with symmetric side room so the
+   centered title never runs under the download icon at its right. */
 .titleContainer {
+    position: relative;
+    align-self: stretch;
+    padding: 0 2.2rem;
     text-align: center;
+}
+.titleActions {
+    position: absolute;
+    top: 0.55rem;
+    right: 0;
 }
 .title {
     font-size: 2em;
@@ -61,6 +71,15 @@
     background: rgba(208, 128, 0, 0.15);
     color: inherit;
     cursor: pointer;
+}
+
+/* Captures (`useCaptureMode`) start the title at the top edge, so a 1200×630
+   frame holds title, subtitle, plot and legend. */
+.capture .main {
+    padding-top: 0;
+}
+.capture .title {
+    margin-top: 0;
 }
 
 .controls {

@@ -2,6 +2,15 @@ import { useEffect } from 'react'
 import { useIsFetching } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 
+/** Automated capture of this view: a page preview (`__og=1`, see `captureView`)
+ *  or a `?screenshot` image (`scrns.config.json`). Floating widgets and menus
+ *  that only make sense interactively render nothing. */
+export function useCaptureMode(): boolean {
+  const { search } = useLocation()
+  const params = new URLSearchParams(search)
+  return params.has('screenshot') || params.get('__og') === '1'
+}
+
 /** A screenshot uses the normal page and data hooks. Readiness excludes lazy
  * route placeholders and in-flight queries; no substitute chart is rendered. */
 export function OgCapture() {

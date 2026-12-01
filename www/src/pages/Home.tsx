@@ -25,6 +25,7 @@ import { Checklist } from "../components/Checklist"
 import { Footer } from "../components/Footer"
 import { Tip } from "../components/Tip"
 import { PlotDownload } from "../components/PlotDownload"
+import { useCaptureMode } from "../components/OgCapture"
 import MonthRangePicker from "../components/MonthRangePicker"
 import { Radios } from "../components/Radios"
 import { useIsInView } from "../hooks/useIsInView"
@@ -139,6 +140,7 @@ export default function Home() {
   const controlsOpen = !controlsClosed
   const setControlsOpen = (open: boolean) => setControlsClosed(!open)
   const [screenshotMode] = useUrlState('screenshot', boolParam)  // Hides gear/controls for screenshots
+  const capture = useCaptureMode()
   const [showLegend, setShowLegend] = useState<boolean | null>(null)
   const showLegendValue = showLegend === null ? (stackBy !== 'None' || rollingAvgs.length > 0) : showLegend
   const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 800)
@@ -333,11 +335,14 @@ export default function Home() {
   const isDurationActive = (dur: string) => currentDuration === dur
 
   return (
-    <div id="plot" className={css.container} data-og-page-ready="true">
+    <div id="plot" className={capture ? `${css.container} ${css.capture}` : css.container} data-og-page-ready="true">
       <main className={css.main}>
         <div className={css.titleContainer}>
           <h1 className={css.title}>{title}</h1>
           {subtitle && <p className={css.subtitle}>{subtitle}</p>}
+          <div className={css.titleActions}>
+            <PlotDownload plotRef={plotRef} title={title} subtitle={subtitle} />
+          </div>
           {api === 'dev' && (
             <Tip content="Data is coming from the dev API worker (`?api=dev`). Click to switch back to prod.">
               <button type="button" className={css.apiChip} onClick={() => setApi('prod')}>dev API ×</button>
@@ -474,7 +479,6 @@ export default function Home() {
             />
           </details>
           <div className={css.legendActions}>
-          <PlotDownload plotRef={plotRef} title={title} subtitle={subtitle} />
           <Tip
             interactive
             placement="bottom"

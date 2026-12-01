@@ -1,13 +1,14 @@
 /** The app's corner widget: use-kbd's `SpeedDial`, with search always
  *  visible and a chevron for the rest (GitHub, theme, shortcuts). One per
  *  page: `/stations` renders `MapSpeedDial` (positioned above its panels)
- *  instead of the global `AppSpeedDial`. */
+ *  instead of the global `AppSpeedDial`. Neither renders in captures. */
 import { useMemo } from 'react'
 import { FaGithub, FaHome, FaMap } from 'react-icons/fa'
 import { MdBrightnessAuto, MdDarkMode, MdLightMode } from 'react-icons/md'
 import { useNavigate } from 'react-router-dom'
 import { SpeedDial, type SpeedDialAction, type SpeedDialProps } from 'use-kbd'
 import { stringParam, useUrlState } from 'use-prms'
+import { useCaptureMode } from './OgCapture'
 import { SpeedDialTip } from './Tip'
 import { useTheme, type Theme } from '../contexts/ThemeContext'
 
@@ -28,6 +29,7 @@ const THEMES: Record<Theme, { next: Theme, label: string, icon: JSX.Element }> =
 }
 
 export function AppSpeedDial(props: Props) {
+  const capture = useCaptureMode()
   const { theme, setTheme } = useTheme()
   const actions = useMemo((): SpeedDialAction[] => [
     GITHUB,
@@ -38,11 +40,13 @@ export function AppSpeedDial(props: Props) {
       onClick: () => setTheme(THEMES[theme].next),
     },
   ], [theme, setTheme])
+  if (capture) return null
   return <SpeedDial actions={actions} TooltipRenderer={SpeedDialTip} {...props} />
 }
 
 /** `/stations` variant: adds Home, and cycles Light → Dark → OSM tiles. */
 export function MapSpeedDial(props: Props) {
+  const capture = useCaptureMode()
   const { actualTheme, setTheme } = useTheme()
   const navigate = useNavigate()
   const [tileCode, setTileCode] = useUrlState('t', stringParam('a'))
@@ -61,5 +65,6 @@ export function MapSpeedDial(props: Props) {
       },
     },
   ], [state, navigate, setTheme, setTileCode])
+  if (capture) return null
   return <SpeedDial actions={actions} TooltipRenderer={SpeedDialTip} {...props} />
 }
