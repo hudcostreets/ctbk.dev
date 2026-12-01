@@ -29,6 +29,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from time import sleep
 
 from click import argument, option
 from utz import err
@@ -47,6 +48,7 @@ GEN_RE = re.compile(r'(\d+)\.json')
 VARIANT_RE = re.compile(r'(\d+)-[0-9a-f]{64}\.json')
 DAY_RE = re.compile(r'\d{4}-\d\d-\d\d')
 HEAD_TS_RE = re.compile(rb'\{\s*"ts"\s*:\s*(\d+)')
+BODY_READ_ATTEMPTS = 4
 
 
 def manifest_key(day: str) -> str:
@@ -167,7 +169,7 @@ class R2:
         self.bucket = 'ctbk'
         self.cli = boto3.client(
             's3', endpoint_url=self.endpoint, aws_access_key_id=akid, aws_secret_access_key=sk,
-            region_name='auto', config=Config(max_pool_connections=max(jobs, 10), retries={'max_attempts': 8, 'mode': 'adaptive'}),
+            region_name='auto', config=Config(max_pool_connections=max(jobs, 10), read_timeout=20, retries={'max_attempts': 8, 'mode': 'adaptive'}),
         )
         self.pool = ThreadPoolExecutor(jobs)
 
@@ -203,15 +205,27 @@ class R2:
         uniq = set(pc.unique(ts).to_pylist())
         return uniq, {'key': key, 'etag': head['ETag'].strip('"'), 'size': head['ContentLength'], 'rows': len(ts), 'lus': len(uniq)}
 
+    def get_body(self, key: str, **kw) -> bytes:
+        """`get_object` + body read, retried as a unit: botocore's retries end once
+        the response headers arrive, so a stall mid-body would otherwise fail the run."""
+        from botocore.exceptions import IncompleteReadError, ReadTimeoutError, ResponseStreamingError
+        for attempt in range(1, BODY_READ_ATTEMPTS + 1):
+            try:
+                return self.cli.get_object(Bucket=self.bucket, Key=key, **kw)['Body'].read()
+            except (ReadTimeoutError, ResponseStreamingError, IncompleteReadError) as e:
+                if attempt == BODY_READ_ATTEMPTS:
+                    raise
+                err(f'{key}: {type(e).__name__} reading body; retry {attempt}/{BODY_READ_ATTEMPTS - 1}')
+                sleep(attempt)
+
     def head_ts(self, key: str) -> int:
-        body = self.cli.get_object(Bucket=self.bucket, Key=key, Range='bytes=0-63')['Body'].read()
-        if m := HEAD_TS_RE.match(body):
+        if m := HEAD_TS_RE.match(self.get_body(key, Range='bytes=0-63')):
             return int(m[1])
-        return int(json.loads(self.cli.get_object(Bucket=self.bucket, Key=key)['Body'].read())['ts'])
+        return int(json.loads(self.get_body(key))['ts'])
 
     def get_json(self, key: str) -> dict | None:
         try:
-            return json.loads(self.cli.get_object(Bucket=self.bucket, Key=key)['Body'].read())
+            return json.loads(self.get_body(key))
         except self.cli.exceptions.NoSuchKey:
             return None
 

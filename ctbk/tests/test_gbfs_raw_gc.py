@@ -1,6 +1,10 @@
 from datetime import date
 
-from ctbk.gbfs_raw_gc import DayPlan, gc_days, merge_manifest, plan_day
+import pytest
+from botocore.exceptions import ReadTimeoutError
+
+from ctbk import gbfs_raw_gc
+from ctbk.gbfs_raw_gc import R2, DayPlan, gc_days, merge_manifest, plan_day
 
 DAY = '2026-08-01'
 T0 = 1_785_542_400  # 2026-08-01T00:00Z
@@ -91,3 +95,52 @@ def test_merge_manifest_accumulates_partial_runs():
 def test_gc_days_cutoff():
     days = {'2026-08-24', '2026-08-25', '2026-08-26', '2026-11-23'}
     assert gc_days(date(2026, 11, 24), 90, days) == ['2026-08-24', '2026-08-25']
+
+
+class StallingBody:
+    def __init__(self, data: bytes, stall: bool):
+        self.data, self.stall = data, stall
+
+    def read(self) -> bytes:
+        if self.stall:
+            raise ReadTimeoutError(endpoint_url='https://r2.example')
+        return self.data
+
+
+class StallingClient:
+    """`get_object` whose first `stalls` responses time out mid-body, as R2 did
+    in GBFS Daily Compaction run 46685204896 (botocore's own retries had already
+    ended: they stop once the response headers arrive)."""
+    def __init__(self, stalls: int):
+        self.stalls = stalls
+        self.calls: list[dict] = []
+
+    def get_object(self, **kw) -> dict:
+        self.calls.append(kw)
+        return {'Body': StallingBody(b'{"ts": 1785542446, "data": {', stall=len(self.calls) <= self.stalls)}
+
+
+def r2_with(cli: StallingClient) -> R2:
+    r2 = R2.__new__(R2)
+    r2.cli, r2.bucket = cli, 'ctbk'
+    return r2
+
+
+KEY = f'gbfs/status/{DAY}/00-00.json'
+
+
+def test_head_ts_retries_body_stall(monkeypatch):
+    sleeps: list[int] = []
+    monkeypatch.setattr(gbfs_raw_gc, 'sleep', sleeps.append)
+    cli = StallingClient(stalls=2)
+    assert r2_with(cli).head_ts(KEY) == ts(0, 0, 46)
+    assert cli.calls == [{'Bucket': 'ctbk', 'Key': KEY, 'Range': 'bytes=0-63'}] * 3
+    assert sleeps == [1, 2]
+
+
+def test_head_ts_gives_up_after_attempts(monkeypatch):
+    monkeypatch.setattr(gbfs_raw_gc, 'sleep', lambda _: None)
+    cli = StallingClient(stalls=gbfs_raw_gc.BODY_READ_ATTEMPTS)
+    with pytest.raises(ReadTimeoutError):
+        r2_with(cli).head_ts(KEY)
+    assert len(cli.calls) == gbfs_raw_gc.BODY_READ_ATTEMPTS
