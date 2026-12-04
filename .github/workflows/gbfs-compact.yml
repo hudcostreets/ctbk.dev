@@ -13,6 +13,14 @@ on:
         type: boolean
         default: false
 
+# One run at a time: `compact-r2.py` re-syncs whole per-station month files, so
+# overlapping runs (a late cron firing during a dispatched one) would drop each
+# other's appends. A queued run superseding another loses nothing, since each run
+# builds every pending day.
+concurrency:
+  group: gbfs-compact
+  cancel-in-progress: false
+
 jobs:
   compact:
     runs-on: ubuntu-latest
@@ -37,36 +45,60 @@ jobs:
           uv sync --frozen
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
-      - name: Determine date
+      # The days this run builds, oldest first: the dispatched `date`, else every
+      # closed day of the last week whose compaction is unfinished
+      # (`ctbk gbfs pending-days`). GitHub fires this cron hours late and has
+      # dropped a day's trigger outright, so "yesterday at run time" skips days;
+      # a run that failed partway is finished by the next one. Ascending order
+      # also matters to `empty build`, which seeds each day from the previous
+      # day's carry.
+      - name: Determine days
         id: date
-        run: |
-          if [ -n "${{ inputs.date }}" ]; then
-            DATE="${{ inputs.date }}"
-          else
-            DATE=$(date -u -d yesterday +%Y-%m-%d)
-          fi
-          echo "date=$DATE" >> "$GITHUB_OUTPUT"
-          # Trigger /d1 build on the 1st of each month (yesterday = last day of prev month)
-          DOM=$(date -u -d "$DATE +1 day" +%d)
-          echo "trigger_d1=$([ "$DOM" = "01" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          # Trigger /mo1 build on Jan 1 (yesterday = Dec 31)
-          NEXT_MONTH=$(date -u -d "$DATE +1 day" +%m)
-          echo "trigger_mo1=$([ "$NEXT_MONTH" = "01" ] && [ "$DOM" = "01" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "ym=$(echo $DATE | cut -c 1-7)" >> "$GITHUB_OUTPUT"
-          echo "year=$(echo $DATE | cut -c 1-4)" >> "$GITHUB_OUTPUT"
-
-      - name: Compact WAL → parquet
-        run: python3 gbfs/compact-r2.py all ${{ steps.date.outputs.date }} ${{ inputs.force && '--force' || '' }}
-
-      # Empty/full station bitmaps (`specs/avail-empty-bitmaps.md`): the day's four
-      # planes → `empty-v1/` Zarr day-shards, from the daily parquet just written.
-      # `-V` range-reads one hour of every shard back through the reference reader.
-      - name: Build empty-v1 bitmaps for the day
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: ctbk gbfs empty build -C -V ${{ inputs.force && '-f' || '' }} ${{ steps.date.outputs.date }}
+          DATE: ${{ inputs.date }}
+        run: |
+          if [ -n "$DATE" ]; then
+            DAYS="$DATE"
+          else
+            DAYS=$(ctbk gbfs pending-days -k 7 | xargs)
+          fi
+          echo "days: ${DAYS:-none pending}"
+          echo "days=$DAYS" >> "$GITHUB_OUTPUT"
+          echo "last=${DAYS##* }" >> "$GITHUB_OUTPUT"
+          # A month's last day closes its /d1; Dec 31 also closes the year's /mo1.
+          YMS= YEARS=
+          for d in $DAYS; do
+            case $(date -u -d "$d +1 day" +%m-%d) in
+              01-01) YMS="$YMS ${d:0:7}"; YEARS="$YEARS ${d:0:4}" ;;
+              *-01) YMS="$YMS ${d:0:7}" ;;
+            esac
+          done
+          echo "yms=${YMS# }" >> "$GITHUB_OUTPUT"
+          echo "years=${YEARS# }" >> "$GITHUB_OUTPUT"
+
+      - name: Compact WAL → parquet
+        if: steps.date.outputs.days != ''
+        env:
+          DAYS: ${{ steps.date.outputs.days }}
+        run: |
+          for d in $DAYS; do
+            python3 gbfs/compact-r2.py all "$d" ${{ inputs.force && '--force' || '' }}
+          done
+
+      # Empty/full station bitmaps (`specs/avail-empty-bitmaps.md`): the day's four
+      # planes → `empty-v1/` Zarr day-shards, from the daily parquet just written.
+      # `-V` range-reads one hour of every shard back through the reference reader.
+      - name: Build empty-v1 bitmaps for the days
+        if: steps.date.outputs.days != ''
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DAYS: ${{ steps.date.outputs.days }}
+        run: ctbk gbfs empty build -C -V ${{ inputs.force && '-f' || '' }} $DAYS
 
       # SMG source (`specs/avail-smg-pyramid.md`): `empty build` above also wrote the
       # day's `gbfs/smg/<day>.parquet`. This self-heals any day that has a status
@@ -74,11 +106,13 @@ jobs:
       # step existed) — a no-op when nothing is missing — so the fill below never
       # sees a real source hole.
       - name: Build any missing gbfs/smg day parquets
+        if: steps.date.outputs.days != ''
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: ctbk gbfs smg backfill -C -k ${{ inputs.force && format('-F -f {0}', steps.date.outputs.date) || '' }} -t ${{ steps.date.outputs.date }}
+          LAST: ${{ steps.date.outputs.last }}
+        run: ctbk gbfs smg backfill -C -k ${{ inputs.force && '-F -f "$LAST"' || '' }} -t "$LAST"
 
       # SMG pyramid: a declarative Batch gap-fill (`-f`) builds only the rungs the new
       # day completes, into the REAL prefix (`-p smg-v1` — the default would be the
@@ -89,48 +123,62 @@ jobs:
       # trailing rungs over today's not-yet-existing source parquet (an open period)
       # instead of writing them as 0-row shards — nothing to sweep, exit 0, and the
       # next day's run builds them. An absent CLOSED day (a compaction that never
-      # ran) fails this step BEFORE anything is written (pyrmts ≥ a174254, exit 4);
-      # the `smg backfill` step above is what heals that, so a failure here means
-      # the day has no status parquet either. Memory budget: the submitter (pyrmts ≥ c594d6b)
+      # ran) fails this step BEFORE anything is written (pyrmts ≥ a174254, exit 4).
+      # The steps above compact and build every pending day of the last week, so a
+      # failure here means a hole older than that: compact it with a dispatch
+      # (`date`), then force-rebuild the day after it, which was seeded without it.
+      # Memory budget: the submitter (pyrmts ≥ c594d6b)
       # pins `-b` to 70% of the job definition's memory, so the engine's in-container
       # detection (which misreads Fargate's host memory) is never consulted.
       # HCCS Batch (`pyrmts-engine` queue); the job def carries the R2 creds
       # as Secrets Manager refs, so none are passed here.
       - name: Fill smg-v1 pyramid (Batch)
+        if: steps.date.outputs.days != ''
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CTBK_REGISTRY_SECRET: ${{ secrets.CTBK_REGISTRY_SECRET }}
         run: .github/scripts/hccs-aws.sh ctbk gbfs engine submit -C smg-v1 -p smg-v1 -x ctbk_engine_src:smg_daily -f -W -w 1h
 
-      - name: Build /h1 avail-agg for the day
+      - name: Build /h1 avail-agg for the days
+        if: steps.date.outputs.days != ''
+        env:
+          DAYS: ${{ steps.date.outputs.days }}
         run: |
-          python3 -c "from ctbk.avail_agg import AvailAggH1Day; AvailAggH1Day('${{ steps.date.outputs.date }}').create()"
-          aws s3 cp "r2/ctbk/avail/agg/h1/${{ steps.date.outputs.date }}.parquet" \
-                    "s3://ctbk/avail/agg/h1/${{ steps.date.outputs.date }}.parquet" \
-                    --endpoint-url "$AWS_ENDPOINT_URL"
+          for d in $DAYS; do
+            python3 -c "from ctbk.avail_agg import AvailAggH1Day; AvailAggH1Day('$d').create()"
+            aws s3 cp "r2/ctbk/avail/agg/h1/$d.parquet" "s3://ctbk/avail/agg/h1/$d.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
+          done
 
-      - name: Build /day raw bundle for the day
+      # Last per-day output: its presence is what marks a day done for `pending-days`.
+      - name: Build /day raw bundle for the days
+        if: steps.date.outputs.days != ''
+        env:
+          DAYS: ${{ steps.date.outputs.days }}
         run: |
-          python3 -c "from ctbk.avail_raw_day import AvailRawDay; AvailRawDay('${{ steps.date.outputs.date }}').create()"
-          aws s3 cp "r2/ctbk/gbfs/avail/raw/day/${{ steps.date.outputs.date }}.parquet" \
-                    "s3://ctbk/gbfs/avail/raw/day/${{ steps.date.outputs.date }}.parquet" \
-                    --endpoint-url "$AWS_ENDPOINT_URL"
+          for d in $DAYS; do
+            python3 -c "from ctbk.avail_raw_day import AvailRawDay; AvailRawDay('$d').create()"
+            aws s3 cp "r2/ctbk/gbfs/avail/raw/day/$d.parquet" "s3://ctbk/gbfs/avail/raw/day/$d.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
+          done
 
-      - name: Build /d1 avail-agg for closed month
-        if: ${{ steps.date.outputs.trigger_d1 == 'true' }}
+      - name: Build /d1 avail-agg for closed months
+        if: steps.date.outputs.yms != ''
+        env:
+          YMS: ${{ steps.date.outputs.yms }}
         run: |
-          python3 -c "from ctbk.avail_agg import AvailAggD1Month; AvailAggD1Month('${{ steps.date.outputs.ym }}').create()"
-          aws s3 cp "r2/ctbk/avail/agg/d1/${{ steps.date.outputs.ym }}.parquet" \
-                    "s3://ctbk/avail/agg/d1/${{ steps.date.outputs.ym }}.parquet" \
-                    --endpoint-url "$AWS_ENDPOINT_URL"
+          for ym in $YMS; do
+            python3 -c "from ctbk.avail_agg import AvailAggD1Month; AvailAggD1Month('$ym').create()"
+            aws s3 cp "r2/ctbk/avail/agg/d1/$ym.parquet" "s3://ctbk/avail/agg/d1/$ym.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
+          done
 
-      - name: Build /mo1 avail-agg for closed year
-        if: ${{ steps.date.outputs.trigger_mo1 == 'true' }}
+      - name: Build /mo1 avail-agg for closed years
+        if: steps.date.outputs.years != ''
+        env:
+          YEARS: ${{ steps.date.outputs.years }}
         run: |
-          python3 -c "from ctbk.avail_agg import AvailAggMo1Year; AvailAggMo1Year(${{ steps.date.outputs.year }}).create()"
-          aws s3 cp "r2/ctbk/avail/agg/mo1/${{ steps.date.outputs.year }}.parquet" \
-                    "s3://ctbk/avail/agg/mo1/${{ steps.date.outputs.year }}.parquet" \
-                    --endpoint-url "$AWS_ENDPOINT_URL"
+          for y in $YEARS; do
+            python3 -c "from ctbk.avail_agg import AvailAggMo1Year; AvailAggMo1Year($y).create()"
+            aws s3 cp "r2/ctbk/avail/agg/mo1/$y.parquet" "s3://ctbk/avail/agg/mo1/$y.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
+          done
 
       # Raw JSON retention (`ctbk/gbfs_raw_gc.py`): delete the minute JSONs
       # (WAL aliases, generations, 1.1 backup polls) of days past 90, each day
