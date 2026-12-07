@@ -1,0 +1,10 @@
+outs:
+- md5: 957f1765ed7e8c2f89ee5bbff288941e
+  size: 58631
+  hash: md5
+  path: in_202611.parquet
+meta:
+  computation:
+    cmd: ctbk smh create -w0 -g in 202611
+    deps:
+      /s3/ctbk/normalized/202611.parquet: 804aaa4dd83491c3578d65df2d770c69

@@ -1,0 +1,10 @@
+outs:
+- md5: 6dfd7673aa14271ce4ff0fe8543ace1c
+  size: 5875
+  hash: md5
+  path: ymrgtb_cd_202611.parquet
+meta:
+  computation:
+    cmd: ctbk agg create -w0 -g ymrgtb -a cd 202611
+    deps:
+      /s3/ctbk/normalized/202611.parquet: 804aaa4dd83491c3578d65df2d770c69

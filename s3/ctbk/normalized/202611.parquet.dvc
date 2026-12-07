@@ -1,0 +1,11 @@
+outs:
+- md5: 804aaa4dd83491c3578d65df2d770c69
+  size: 127824039
+  hash: md5
+  path: 202611.parquet
+meta:
+  computation:
+    cmd: ctbk cons create -w0 202611
+    deps:
+      '202610': b1c93c66511651a629e3316b515a09aa
+      '202611': 6dcc4af6e0e83bfcc7f6100ab7666425

@@ -1,0 +1,11 @@
+outs:
+- md5: e2a2fbea33a917154901751af021c8a0
+  size: 5478307
+  hash: md5
+  path: se_c.json
+meta:
+  computation:
+    cmd: ctbk spj create -w0 202611
+    deps:
+      stations.json: de8cdf927fa574c1397c63ea7d9b98fe
+      /s3/ctbk/aggregated/se_c_202611.parquet: ae11bdcc1c9534d5b1b83dbf20267843

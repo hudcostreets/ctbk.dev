@@ -160,7 +160,8 @@
     "202607": "https://data.ctbk.dev/.dvc/files/md5/6f/5ceb027288d20db30526a480b9fd36",
     "202608": "https://data.ctbk.dev/.dvc/files/md5/4a/51a5341d45057096dbc4bddb4a5acb",
     "202609": "https://data.ctbk.dev/.dvc/files/md5/58/660b429af5d591a501bfb2810dec15",
-    "202610": "https://data.ctbk.dev/.dvc/files/md5/b2/c107ccc00c5f23d2483f632e83fc3f"
+    "202610": "https://data.ctbk.dev/.dvc/files/md5/b2/c107ccc00c5f23d2483f632e83fc3f",
+    "202611": "https://data.ctbk.dev/.dvc/files/md5/de/8cdf927fa574c1397c63ea7d9b98fe"
   },
   "pairs": {
     "201306": "https://data.ctbk.dev/.dvc/files/md5/1e/c626edd0e96b38fbaedf0a806b79bf",
@@ -323,7 +324,8 @@
     "202607": "https://data.ctbk.dev/.dvc/files/md5/fa/a9abaaed740fffd2d83c228b105c34",
     "202608": "https://data.ctbk.dev/.dvc/files/md5/bb/4220ae05c1e451fa974da02f968e00",
     "202609": "https://data.ctbk.dev/.dvc/files/md5/84/0a63df91a4ae5a59ca6cd0f83dd95c",
-    "202610": "https://data.ctbk.dev/.dvc/files/md5/7e/79b0183f04e42873a7f790c1b584a8"
+    "202610": "https://data.ctbk.dev/.dvc/files/md5/7e/79b0183f04e42873a7f790c1b584a8",
+    "202611": "https://data.ctbk.dev/.dvc/files/md5/e2/a2fbea33a917154901751af021c8a0"
   },
-  "latestMonth": "202610"
+  "latestMonth": "202611"
 }
