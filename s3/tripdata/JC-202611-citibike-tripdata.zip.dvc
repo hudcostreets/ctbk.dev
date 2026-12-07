@@ -1,0 +1,12 @@
+md5: 708dc59f101b7e4a037fb537a79cb8c9
+frozen: true
+deps:
+- etag: cbea8ceb265ae18a67cf18411c30f490
+  size: 3383434
+  hash: md5
+  path: s3://tripdata/JC-202611-citibike-tripdata.zip
+outs:
+- md5: cbea8ceb265ae18a67cf18411c30f490
+  size: 3383434
+  hash: md5
+  path: JC-202611-citibike-tripdata.zip
