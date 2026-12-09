@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: 'Date to compact (YYYY-MM-DD, default: yesterday)'
+        description: 'Day(s) to compact (YYYY-MM-DD, space-separated, oldest first; default: every pending day)'
         required: false
       force:
         description: 'Rebuild an already-compacted day (status parquet, empty bitmaps, SMG day parquet); invalidate its smg-v1 / avail-v6 range first so the fills rebuild'
@@ -126,7 +126,9 @@ jobs:
       # ran) fails this step BEFORE anything is written (pyrmts ≥ a174254, exit 4).
       # The steps above compact and build every pending day of the last week, so a
       # failure here means a hole older than that: compact it with a dispatch
-      # (`date`), then force-rebuild the day after it, which was seeded without it.
+      # (`date`), then force-rebuild every day after it, in order (`date` takes a
+      # space-separated list). The empty bitmaps carry an offline station's last
+      # state from day to day, so the lost seed spreads until the station reports.
       # Memory budget: the submitter (pyrmts ≥ c594d6b)
       # pins `-b` to 70% of the job definition's memory, so the engine's in-container
       # detection (which misreads Fargate's host memory) is never consulted.
