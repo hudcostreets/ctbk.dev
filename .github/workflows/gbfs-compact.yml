@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: 'Day(s) to compact (YYYY-MM-DD, space-separated, oldest first; default: every pending day)'
+        description: 'Day(s) to compact (YYYY-MM-DD, space-separated), as well as every pending day'
         required: false
       force:
         description: 'Rebuild an already-compacted day (status parquet, empty bitmaps, SMG day parquet); invalidate its smg-v1 / avail-v6 range first so the fills rebuild'
@@ -45,13 +45,14 @@ jobs:
           uv sync --frozen
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
-      # The days this run builds, oldest first: the dispatched `date`, else every
-      # closed day of the last week whose compaction is unfinished
+      # The days this run builds, oldest first: every closed day of the last week
+      # whose compaction is unfinished, plus the dispatched `date`s
       # (`ctbk gbfs pending-days`). GitHub fires this cron hours late and has
       # dropped a day's trigger outright, so "yesterday at run time" skips days;
       # a run that failed partway is finished by the next one. Ascending order
       # also matters to `empty build`, which seeds each day from the previous
-      # day's carry.
+      # day's carry. No pipe around `pending-days`: this shell has no `pipefail`,
+      # so its failure would read as "none pending" and pass.
       - name: Determine days
         id: date
         env:
@@ -60,11 +61,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DATE: ${{ inputs.date }}
         run: |
-          if [ -n "$DATE" ]; then
-            DAYS="$DATE"
-          else
-            DAYS=$(ctbk gbfs pending-days -k 7 | xargs)
-          fi
+          DAYS=$(ctbk gbfs pending-days -k 7 $DATE)
+          DAYS=$(echo $DAYS)
           echo "days: ${DAYS:-none pending}"
           echo "days=$DAYS" >> "$GITHUB_OUTPUT"
           echo "last=${DAYS##* }" >> "$GITHUB_OUTPUT"
