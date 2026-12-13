@@ -21,14 +21,14 @@ GBFS API Worker (`gbfs/api`), secret `SLACK_BOT_TOKEN` (prod, and dev per `wrang
 
 ## Status
 
-Done in code, not yet pushed (the pushes must follow the token switch: without the overrides, the Crash Bot token would post as "NJ Crash Bot" even in the channel):
+Done 2026-12-13. The `ctbk` app (`A0CS394N7T8`, bot `B0CS8UR6X8C`) posts everything ctbk sends to #ctbk-bot.
 - **Scopes audit**: `chat:write` only. Calls are `chat.postMessage` (GHA via `thrds` 0.4.0 `post` / `sync`, the `slack-notify` action, the Worker) and `chat.update` (the Worker's health report and resolved alerts). No `conversations.*` reads: `www.yml` and `tripdata.yml` call `sync(Thread(...))` without a `thread_ts`, so `thrds` only posts, and the Worker keeps its message IDs in R2. `auth.test` needs no scope.
 - **Overrides dropped** everywhere (`username` / `icon_emoji` in `ci.yml`, `www.yml`, `tripdata.yml`, `.github/actions/slack-notify`, `gbfs/api/src/{alerts,healthReport}.ts`), so no `chat:write.customize`.
-- **Manifest**: `slack-manifest.yml`, name and bot display name `ctbk` (pending Ryan's OK).
-- **Icon**: `www/public/slack/icon.svg` plus a 1024px `icon.png`: a bike under a bar chart, on `#123047`. Checked at 36px on dark and light backgrounds.
+- **Manifest**: `slack-manifest.yml`, name and bot display name `ctbk`. The app was created from it; the live App Manifest page shows the same YAML plus three Slack defaults (`pkce_enabled`, `is_mcp_enabled`, `app_level_token_rotation_enabled`, all `false`).
+- **Icon**: `www/public/slack/icon.svg` plus a 1024px `icon.png`: a bike under a bar chart, on `#123047`. Checked at 36px on dark and light backgrounds; uploaded under Basic Information → Display Information.
 - **`cant_update_message`**: `healthReport.ts` `edited()` turns that refusal into `false`. A current-month OP the app can't edit starts a new thread from today's reply (the old message IDs are dropped, so nothing retries them); a closed month's old thread is left as is; a resolved incident it can't edit gets a reply in its thread instead. Tests: `alerts.test.ts` "after a switch of Slack apps…", `healthReport.test.ts` "leaves a previous month alone…".
-
-Remaining: steps 3, 4 and 6 below.
+- **Rollout order**: the Actions secret first, then the push (`aacfce5e`, deployed to prod by `gbfs.yml`), then the Worker secrets (prod and dev). Swapping the Worker token before the new code was live would have made the old code throw on every refresh of the Crash Bot's December OP.
+- **Verified**: the `www.yml` deploy post (11:12 EST) and the Worker's new December OP and day reply (11:25 EST) are from `B0CS8UR6X8C`. `auth.test` on `.envrc`'s token returns `ctbk`. Of the nine `ctbk-gbfs-*` Workers, only `ctbk-gbfs-api` and `ctbk-gbfs-api-dev` hold `SLACK_BOT_TOKEN`, both replaced; the repo's only Slack secret is `SLACK_BOT_TOKEN`, replaced; no local env file besides `.envrc` mentions Slack.
 
 ## Plan
 
