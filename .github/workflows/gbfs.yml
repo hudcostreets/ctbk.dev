@@ -112,11 +112,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_GHA_D1_RO_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - name: Notify Slack — failure
-        if: failure()
+      - name: Notify Slack — outcome
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *D1 schema drift check recovered*"
           text: ":x: *D1 schema drift check failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"
 
   deploy:
@@ -191,9 +193,12 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - name: Notify Slack — failure
-        if: failure()
+      - name: Notify Slack — outcome
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          key: ${{ github.workflow }}/${{ github.job }}/${{ matrix.worker }}
+          recovered: ":white_check_mark: *GBFS worker deploy `${{ matrix.worker }}` recovered*"
           text: ":x: *GBFS worker deploy `${{ matrix.worker }}` failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

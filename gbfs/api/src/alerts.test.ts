@@ -345,6 +345,7 @@ class FakeSlack {
 	}
 	async edit(ts: string, text: string) { this.calls.push({ kind: 'edit', ts, text }); this.refuse(ts); }
 	async postUrgent(text: string, parent: string) { this.calls.push({ kind: 'urgent', parent, text }); return { id: 'incident' }; }
+	async editUrgent(ts: string, text: string) { this.calls.push({ kind: 'edit-urgent', ts, text }); this.refuse(ts); }
 	shape() { return this.calls.map(({ kind, ts, parent }) => ({ kind, ...(ts ? { ts } : {}), ...(parent ? { parent } : {}) })); }
 }
 
@@ -388,7 +389,7 @@ describe('runAlerts monthly delivery', () => {
 		await runAlerts(r2, 'tok', [{ ...critical, check: () => false }], undefined, slack);
 		expect(slack.shape()).toEqual([
 			{ kind: 'op' }, { kind: 'daily', parent: 'month' }, { kind: 'urgent', parent: 'month' },
-			{ kind: 'edit-op', ts: 'month' }, { kind: 'edit', ts: 'day-2' }, { kind: 'edit', ts: 'incident' },
+			{ kind: 'edit-op', ts: 'month' }, { kind: 'edit', ts: 'day-2' }, { kind: 'edit-urgent', ts: 'incident' },
 		]);
 		expect(slack.calls.at(-1)!.text).toBe('boom\n:white_check_mark: *Resolved* — condition cleared · 2026-05-24 12:01 UTC');
 		expect(r2.state().firing).toEqual({});
@@ -453,7 +454,7 @@ describe('runAlerts monthly delivery', () => {
 		expect((await runAlerts(r2, 'tok', [{ ...rule, check: () => false }], undefined, slack)).length).toBe(1);
 		expect(slack.shape()).toEqual([
 			{ kind: 'edit-op', ts: 'old-month' }, { kind: 'op' }, { kind: 'daily', parent: 'month' },
-			{ kind: 'edit', ts: 'old-incident' }, { kind: 'daily', parent: 'old-month' },
+			{ kind: 'edit-urgent', ts: 'old-incident' }, { kind: 'daily', parent: 'old-month' },
 		]);
 		expect(slack.calls.at(-1)!.text).toBe('boom\n:white_check_mark: *Resolved* — condition cleared · 2026-05-24 12:00 UTC');
 		const report = r2.state().report!;

@@ -17,12 +17,16 @@ features:
 oauth_config:
   scopes:
     bot:
-      # Post, and edit or delete its own posts. Nothing reads channel history:
-      # the Worker keeps its message IDs in R2, and the workflows' `thrds`
-      # `sync` calls start new threads. Posts carry no `username` / `icon_*`
-      # overrides (which would need `chat:write.customize`), so the app's own
-      # name and icon show, on mobile too.
+      # Post, and edit or delete its own posts.
       - chat:write
+      # Per-message sender: a status emoji as the avatar and the message's
+      # title as the name. Without this scope Slack silently drops both.
+      # Mobile push notifications and the Activity feed still show the app.
+      - chat:write.customize
+      # Workflow notices find the thread they continue (the open failure
+      # streak, the current deploy run) in #ctbk-bot's recent history. The
+      # Worker keeps its message IDs in R2 and reads nothing.
+      - channels:history
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false

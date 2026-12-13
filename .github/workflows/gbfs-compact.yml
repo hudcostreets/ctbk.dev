@@ -193,9 +193,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: ctbk gbfs raw-gc -k 90
 
-      - name: Notify Slack — failure
-        if: failure()
+      - name: Notify Slack — outcome
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *GBFS daily compaction recovered*"
           text: ":x: *GBFS daily compaction (${{ github.event_name }}) failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

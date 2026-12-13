@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HealthSlackClient, dailyReportText, monthlyReportText, reportBlocks, updateHealthReport } from './healthReport';
+import { HealthSlackClient, dailyReportText, monthlyReportText, reportBlocks, sender, updateHealthReport } from './healthReport';
 import type { HealthReportState } from './healthReport';
 import type { FeedHealth } from './health';
 
@@ -15,7 +15,7 @@ describe('health report content', () => {
 			editReport: async (id: string, text: string) => { edits.push([id, text]); },
 			edit: async (id: string, text: string) => { edits.push([id, text]); },
 			postReport: async () => ({ id: 'new-month' }), post: async () => ({ id: 'new-day' }),
-			postUrgent: async () => ({ id: 'urgent' }),
+			postUrgent: async () => ({ id: 'urgent' }), editUrgent: async () => {},
 		};
 		const snapshot = { generatedAt: Date.parse('2026-06-01T00:01:00Z') / 1000, feed: {
 			latestPoll: null, drift: null, todayCount: 0, todayExpected: 0, last7Days: [],
@@ -40,7 +40,7 @@ describe('health report content', () => {
 			edit: async (id: string) => { calls.push(`edit ${id}`); throw new Error('Slack API error: cant_update_message'); },
 			postReport: async () => { calls.push('postReport'); return { id: 'new-month' }; },
 			post: async (_text: string, parent?: string) => { calls.push(`post ${parent}`); return { id: 'new-day' }; },
-			postUrgent: async () => ({ id: 'urgent' }),
+			postUrgent: async () => ({ id: 'urgent' }), editUrgent: async () => {},
 		};
 		const snapshot = { generatedAt: Date.parse('2026-06-01T00:01:00Z') / 1000, feed: {
 			latestPoll: null, drift: null, todayCount: 0, todayExpected: 0, last7Days: [], coverageHistory: [],
@@ -56,7 +56,7 @@ describe('health report content', () => {
 		const previous: HealthReportState = { month: '2026-06', threadTs: 'op', days: {} };
 		const slack = {
 			editReport: async () => { throw new Error('Slack API error: ratelimited'); },
-			edit: async () => {}, postReport: async () => ({ id: 'new' }), post: async () => ({ id: 'day' }), postUrgent: async () => ({ id: 'urgent' }),
+			edit: async () => {}, postReport: async () => ({ id: 'new' }), post: async () => ({ id: 'day' }), postUrgent: async () => ({ id: 'urgent' }), editUrgent: async () => {},
 		};
 		const snapshot = { generatedAt: 0, feed: { latestPoll: null, drift: null, todayCount: 0, todayExpected: 0, last7Days: [], coverageHistory: [] } satisfies FeedHealth };
 		await expect(updateHealthReport(slack, previous, {}, [], snapshot, '2026-06-01T00:01:00Z', async () => {})).rejects.toThrow('Slack API error: ratelimited');
@@ -103,6 +103,57 @@ describe('Slack health image transport', () => {
 		expect(reportBlocks('Updated', 'https://ctbk.dev/card.png?v=2')).toEqual([
 			{ type: 'section', text: { type: 'mrkdwn', text: 'Updated' } },
 			{ type: 'image', image_url: 'https://ctbk.dev/card.png?v=2', alt_text: 'Recent GBFS minute coverage: primary, backup, combined. Gaps and backup recovery are separate.' },
+		]);
+	});
+});
+
+const STALE = ':rotating_light: *Both GBFS feeds stale or unobserved* — freshest upstream observation 6.0 min; neither feed protects new data (threshold: 5 min)';
+const section = (text: string) => ({ type: 'section', text: { type: 'mrkdwn', text } });
+
+describe('incident sender', () => {
+	it('moves the leading emoji to the avatar and the bold title to the name', () => {
+		expect(sender(STALE)).toEqual({
+			icon_emoji: ':rotating_light:',
+			username: 'Both GBFS feeds stale or unobserved',
+			blocks: [section('freshest upstream observation 6.0 min; neither feed protects new data (threshold: 5 min)')],
+		});
+	});
+
+	it('keeps later lines, e.g. the resolution an edit appends', () => {
+		expect(sender(`${STALE}\n:white_check_mark: *Resolved* — fresh again · 2026-12-11 16:13 UTC`).blocks).toEqual([
+			section('freshest upstream observation 6.0 min; neither feed protects new data (threshold: 5 min)\n:white_check_mark: *Resolved* — fresh again · 2026-12-11 16:13 UTC'),
+		]);
+	});
+
+	it('names are plain text, at most 80 characters; linked titles stay in the body; no leading emoji, no sender', () => {
+		expect(sender(':warning: *`rides_tl` extend _failed_*').username).toBe('rides_tl extend failed');
+		expect(sender(`:x: *${'x'.repeat(100)}*`).username).toBe(`${'x'.repeat(79)}…`);
+		expect(sender(':x: *<u|feed> stale* — now')).toEqual({ icon_emoji: ':x:', blocks: [section('*<u|feed> stale* — now')] });
+		expect(sender('Combined loss')).toEqual({});
+	});
+});
+
+describe('Slack incident transport', () => {
+	it('posts an incident as its status and edits resend its blocks', async () => {
+		const calls: Array<{ method: string; payload: unknown }> = [];
+		const slack = new HealthSlackClient({ token: 'test', channel: 'channel', fetch: async (input, init) => {
+			calls.push({ method: String(input).split('/').at(-1)!, payload: JSON.parse(init!.body as string) });
+			return new Response(JSON.stringify({ ok: true, ts: 'incident' }));
+		} });
+		const resolved = `${STALE}\n:white_check_mark: *Resolved* — fresh again`;
+		await slack.postUrgent(STALE, 'month');
+		await slack.editUrgent('incident', resolved);
+		expect(calls).toEqual([
+			{ method: 'chat.postMessage', payload: {
+				channel: 'channel', text: STALE, icon_emoji: ':rotating_light:', username: 'Both GBFS feeds stale or unobserved',
+				blocks: [section('freshest upstream observation 6.0 min; neither feed protects new data (threshold: 5 min)')],
+				thread_ts: 'month', reply_broadcast: true, unfurl_links: false, unfurl_media: false,
+			} },
+			{ method: 'chat.update', payload: {
+				channel: 'channel', ts: 'incident', text: resolved,
+				blocks: [section('freshest upstream observation 6.0 min; neither feed protects new data (threshold: 5 min)\n:white_check_mark: *Resolved* — fresh again')],
+				unfurl_links: false, unfurl_media: false,
+			} },
 		]);
 	});
 });

@@ -443,10 +443,11 @@ export async function runAlerts(
 				if (event.severity === 'critical') entry.incidentTs = (await slack.postUrgent(entry.firingText, entry.threadTs)).id;
 			} else {
 				const prior = event.priorEntry!;
-				const ts = prior.incidentTs ?? (prior.delivery === undefined ? prior.threadTs : undefined);
+				const legacy = prior.delivery === undefined ? prior.threadTs : undefined;
 				const text = `${prior.firingText}\n:white_check_mark: *Resolved* — ${event.description} · ${batch.at.slice(0, 16).replace('T', ' ')} UTC`;
 				// Another app's message: say so in its thread instead.
-				if (ts && !await edited(() => slack.edit(ts, text))) await slack.post(text, prior.threadTs);
+				const edit = prior.incidentTs ? () => slack.editUrgent(prior.incidentTs!, text) : legacy ? () => slack.edit(legacy, text) : undefined;
+				if (edit && !await edited(edit)) await slack.post(text, prior.threadTs);
 			}
 			event.delivered = true;
 			await checkpoint();

@@ -1,27 +1,39 @@
 name: Slack notify
-description: Post one message to #ctbk-bot; fails the step if Slack rejects it.
+description: >-
+  Report a job's outcome to #ctbk-bot (`notify.py`). A failure posts `text`; repeat failures reply in the
+  first one's thread and count there, and the next success closes it with `recovered`. A success with no
+  open failure posts nothing. Fails the step if Slack rejects a post.
 inputs:
   text:
-    description: Message (Slack mrkdwn)
+    description: 'The failure notice (Slack mrkdwn, `:emoji: *Title* — …`; the emoji and title become the sender)'
     required: true
   token:
     description: Slack bot token (`secrets.SLACK_BOT_TOKEN`)
     required: true
+  outcome:
+    description: '`job.status` or a step''s `outcome`: `failure` posts `text`, `success` closes an open failure, anything else posts nothing'
+    default: failure
+  recovered:
+    description: The notice that closes an open failure (a run link is appended)
+    default: ':white_check_mark: *${{ github.workflow }} recovered*'
+  key:
+    description: Streak key; matrix jobs add the matrix value
+    default: ${{ github.workflow }}/${{ github.job }}
 runs:
   using: composite
   steps:
+    - uses: astral-sh/setup-uv@v7
     - shell: bash
       env:
+        SLACK_BOT_TOKEN: ${{ inputs.token }}
         TEXT: ${{ inputs.text }}
-        TOKEN: ${{ inputs.token }}
+        RECOVERED: ${{ inputs.recovered }} — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|run>
+        OUTCOME: ${{ inputs.outcome }}
+        KEY: ${{ inputs.key }}
       run: |
-        payload=$(jq -n --arg text "$TEXT" \
-          '{channel: "C0B5MKF28NP", text: $text}')
-        resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
-          -H "Authorization: Bearer $TOKEN" \
-          -H 'Content-Type: application/json; charset=utf-8' \
-          --data "$payload")
-        if ! jq -e .ok >/dev/null <<<"$resp"; then
-          echo "::error::Slack post failed: $(jq -r .error <<<"$resp")"
-          exit 1
-        fi
+        notify=("$GITHUB_ACTION_PATH/notify.py" -k "$KEY")
+        case "$OUTCOME" in
+          failure) uv run --script "${notify[@]}" -- "$TEXT" ;;
+          success) uv run --script "${notify[@]}" -c -- "$RECOVERED" ;;
+          *) echo "outcome '$OUTCOME': nothing to report" ;;
+        esac

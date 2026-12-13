@@ -94,50 +94,30 @@ jobs:
           python-version: '3.12'
           enable-cache: true
 
+      # Repeats (the daily sync re-triggers this until the month is whole) reply
+      # in the first one's thread; "processing started" closes it.
       - name: Notify Slack — month incomplete
         if: steps.args.outputs.missing
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           YM: ${{ steps.args.outputs.ym }}
-          MISSING: ${{ steps.args.outputs.missing }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import os
-          from thrds import SlackClient
-          ym, missing, run_url = os.environ['YM'], os.environ['MISSING'], os.environ['RUN_URL']
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).post(
-              f":hourglass_flowing_sand: *tripdata {ym} incomplete* — {missing} zip(s) not yet published; "
-              f"processing deferred until the month completes (daily sync will re-trigger). <{run_url}|run>"
-          )
-          PY
+          TEXT: ":hourglass_flowing_sand: *tripdata ${{ steps.args.outputs.ym }} incomplete* — ${{ steps.args.outputs.missing }} zip(s) not yet published; processing deferred until the month completes (daily sync will re-trigger). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|run>"
+        run: uv run --script .github/actions/slack-notify/notify.py -k "tripdata-incomplete:$YM" -s wait -- "$TEXT"
 
       - name: Notify Slack — processing started
         id: slack_start
         if: steps.args.outputs.args && inputs.quiet != true
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          ARGS: ${{ steps.args.outputs.args }}
           YM: ${{ steps.args.outputs.ym }}
-          REHEARSAL: ${{ steps.args.outputs.rehearsal }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TEXT: ":inbox_tray: *${{ steps.args.outputs.rehearsal && 'Rehearsing' || 'Processing new' }} tripdata month ${{ steps.args.outputs.ym || '?' }}* (`ctbk ${{ steps.args.outputs.args }}`)… <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|run>"
+          COMPLETE: ":white_check_mark: *tripdata ${{ steps.args.outputs.ym }} complete* — processing started. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|run>"
         run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import os
-          from thrds import SlackClient
-          ym = os.environ.get('YM') or '?'
-          args, run_url = os.environ['ARGS'], os.environ['RUN_URL']
-          verb = 'Rehearsing' if os.environ.get('REHEARSAL') else 'Processing new'
-          msg = SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).post(f":inbox_tray: *{verb} tripdata month {ym}* (`ctbk {args}`)… <{run_url}|run>")
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write(f'ts={msg.id}\n')
-          PY
+          ts=$(uv run --script .github/actions/slack-notify/notify.py -- "$TEXT")
+          echo "ts=$ts" >> "$GITHUB_OUTPUT"
+          if [ -n "$YM" ]; then
+            uv run --script .github/actions/slack-notify/notify.py -k "tripdata-incomplete:$YM" -c -- "$COMPLETE"
+          fi
 
       - name: Sync deps + activate venv
         if: steps.args.outputs.args
@@ -227,23 +207,8 @@ jobs:
         if: steps.args.outputs.args && inputs.quiet != true && steps.luc.outputs.luc_moved != '0' && steps.luc.outputs.luc_moved != ''
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          MOVED: ${{ steps.luc.outputs.luc_moved }}
-          MOVED_LIST: ${{ steps.luc.outputs.luc_moved_list }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import os
-          from thrds import SlackClient
-          moved, lst = os.environ['MOVED'], os.environ['MOVED_LIST']
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).post(
-              f":information_source: *station LUC changed* — {moved} station(s) ({lst}); this can reflect nearby stations. "
-              f"Review station identities and frozen-vocabulary write chains before deciding whether historical rebuilding is needed. "
-              f"<{os.environ['RUN_URL']}|run>"
-          )
-          PY
+          TEXT: ":information_source: *station LUC changed* — ${{ steps.luc.outputs.luc_moved }} station(s) (${{ steps.luc.outputs.luc_moved_list }}); this can reflect nearby stations. Review station identities and frozen-vocabulary write chains before deciding whether historical rebuilding is needed. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|run>"
+        run: uv run --script .github/actions/slack-notify/notify.py -- "$TEXT"
 
       - uses: actions/setup-node@v5
         if: steps.args.outputs.args
@@ -308,25 +273,15 @@ jobs:
           HCCS_AWS_DURATION: '14400'
         run: .github/scripts/hccs-aws.sh ctbk gbfs rides-tl-extend ${{ steps.args.outputs.ym }}
 
-      - name: Notify Slack — rides-tl extend failed
-        if: steps.rides_tl.outcome == 'failure' && inputs.quiet != true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          YM: ${{ steps.args.outputs.ym }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import os
-          from thrds import SlackClient
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).post(
-              f":warning: *`rides-tl` extend failed* for {os.environ['YM']} — the month's `rides` fills and the "
-              f"deploy went ahead; re-run `ctbk gbfs rides-tl-extend {os.environ['YM']}` (idempotent). "
-              f"<{os.environ['RUN_URL']}|logs>"
-          )
-          PY
+      - name: Notify Slack — rides-tl extend outcome
+        if: (steps.rides_tl.outcome == 'success' || steps.rides_tl.outcome == 'failure') && inputs.quiet != true
+        uses: ./.github/actions/slack-notify
+        with:
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ steps.rides_tl.outcome }}
+          key: ${{ github.workflow }}/rides-tl
+          recovered: ":white_check_mark: *`rides-tl` extend recovered* for ${{ steps.args.outputs.ym }}"
+          text: ":warning: *`rides-tl` extend failed* for ${{ steps.args.outputs.ym }} — the month's `rides` fills and the deploy went ahead; re-run `ctbk gbfs rides-tl-extend ${{ steps.args.outputs.ym }}` (idempotent). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"
 
       - name: Extend ride animation
         id: ride_animation
@@ -343,11 +298,14 @@ jobs:
           name: monthly-animation-audit
           path: tmp/animation-extend-audit.json
 
-      - name: Notify Slack — animation extend failed
-        if: steps.ride_animation.outcome == 'failure' && inputs.quiet != true
+      - name: Notify Slack — animation extend outcome
+        if: (steps.ride_animation.outcome == 'success' || steps.ride_animation.outcome == 'failure') && inputs.quiet != true
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ steps.ride_animation.outcome }}
+          key: ${{ github.workflow }}/ride-animation
+          recovered: ":white_check_mark: *Ride animation update recovered* for `${{ steps.args.outputs.ym }}`"
           text: ":warning: *Ride animation update failed* for `${{ steps.args.outputs.ym }}` — new animation data may be missing. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"
 
       # One prod deploy at the very end, after `rides` has the month (the
@@ -369,9 +327,10 @@ jobs:
           THREAD_TS: ${{ steps.slack_start.outputs.ts }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import os
-          from thrds import SlackClient
+          uv run --no-project --with-requirements .github/actions/slack-notify/notify.py python - <<'PY'
+          import os, sys
+          sys.path.insert(0, '.github/actions/slack-notify')
+          from notify import post
           ym = os.environ.get('YM') or '?'
           ok = os.environ['STATUS'] == 'success'
           run_url = os.environ['RUN_URL']
@@ -390,8 +349,5 @@ jobs:
               )
           # Failures post top-level: a threaded :x: is invisible at channel
           # level (the 202607 failures sat unnoticed in threads for a day).
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).post(text, thread_id=os.environ['THREAD_TS'] if ok else None)
+          post(text, thread_ts=os.environ['THREAD_TS'] if ok else None)
           PY

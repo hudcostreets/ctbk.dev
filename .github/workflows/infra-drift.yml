@@ -47,9 +47,11 @@ jobs:
           .github/scripts/hccs-aws.sh .venv/bin/pyrmts-ops aws verify \
             'ctbk-avail-cascade-v6-tick=ctbk-avail-cascade-v5@cron(4/5 * * * ? *)'
 
-      - name: Notify Slack — failure
-        if: failure()
+      - name: Notify Slack — outcome
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *Infra drift check recovered*"
           text: ":x: *Infra drift check failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

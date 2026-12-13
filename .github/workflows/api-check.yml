@@ -31,8 +31,10 @@ jobs:
             exit 1
           fi
       - name: Notify Slack
-        if: failure()
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *API contract check recovered*"
           text: "${{ steps.check.outputs.text || ':x: *API contract check failed*' }}\n<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

@@ -28,6 +28,44 @@ export interface HealthSlack {
 	postReport(text: string, imageUrl: string): Promise<{ id: string }>;
 	editReport(ts: string, text: string, imageUrl: string): Promise<unknown>;
 	postUrgent(text: string, threadTs: string): Promise<{ id: string }>;
+	editUrgent(ts: string, text: string): Promise<unknown>;
+}
+
+const LEAD = /^(:[a-z0-9_+-]+:)[ \t]+/;
+const TITLE = /^\*([^*\n<>]+)\*(?:[ \t]+[—–-][ \t]+|[ \t]+|$)/;
+const NAME_MAX = 80;
+
+/** A sender name is plain text: no mrkdwn code / italic / strike markers, at most Slack's 80 characters. */
+function plain(mrkdwn: string): string {
+	const s = mrkdwn.replaceAll('`', '').replace(/(?<!\w)([_~])([^_~]+)\1(?!\w)/g, '$2').trim();
+	return s.length <= NAME_MAX ? s : `${s.slice(0, NAME_MAX - 1).trimEnd()}…`;
+}
+
+export interface Sender {
+	icon_emoji?: string;
+	username?: string;
+	blocks?: { type: 'section'; text: { type: 'mrkdwn'; text: string } }[];
+}
+
+/** A notice sent as its status, as `.github/actions/slack-notify/notify.py` sends the workflows': the leading
+ * emoji is the avatar, the bold title the name, and the channel shows the rest (`blocks`). The `text` stays
+ * whole, for phone notifications and the Activity feed, which show the app instead. Slack fixes the sender at
+ * post time, so it only fits a message whose status never changes: incidents, not the edited daily report. */
+export function sender(text: string): Sender {
+	const nl = text.indexOf('\n');
+	const first = nl < 0 ? text : text.slice(0, nl), rest = nl < 0 ? '' : text.slice(nl + 1);
+	const lead = LEAD.exec(first);
+	if (!lead) return {};
+	const out: Sender = { icon_emoji: lead[1] };
+	let line = first.slice(lead[0].length);
+	const title = TITLE.exec(line);
+	if (title) {
+		out.username = plain(title[1]);
+		line = line.slice(title[0].length);
+	}
+	const body = [line.trim(), rest].filter(Boolean).join('\n');
+	if (body) out.blocks = [{ type: 'section', text: { type: 'mrkdwn', text: body } }];
+	return out;
 }
 
 export function reportBlocks(text: string, imageUrl: string) {
@@ -55,10 +93,18 @@ export class HealthSlackClient extends SlackClient implements HealthSlack {
 	}
 	async postUrgent(text: string, threadTs: string): Promise<{ id: string }> {
 		const result = await this.request('chat.postMessage', {
-			channel: this.channel, text, thread_ts: threadTs, reply_broadcast: true,
+			channel: this.channel, text, ...sender(text), thread_ts: threadTs, reply_broadcast: true,
 			unfurl_links: false, unfurl_media: false,
 		});
 		return { id: result.ts as string };
+	}
+	/** `chat.update` keeps a message's blocks when an update omits them, so an incident's edit resends its own. */
+	async editUrgent(ts: string, text: string): Promise<void> {
+		const { blocks } = sender(text);
+		await this.request('chat.update', {
+			channel: this.channel, ts, text, ...(blocks ? { blocks } : {}),
+			unfurl_links: false, unfurl_media: false,
+		});
 	}
 }
 

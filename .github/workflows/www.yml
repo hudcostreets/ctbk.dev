@@ -203,9 +203,10 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           REPO_SLUG: ${{ github.repository }}
         run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import json, os, subprocess, urllib.request
-          from thrds import SlackClient, Thread
+          uv run --no-project --with-requirements .github/actions/slack-notify/notify.py python - <<'PY'
+          import json, os, subprocess, sys, urllib.request
+          sys.path.insert(0, '.github/actions/slack-notify')
+          from notify import post
           gh_token = os.environ['GITHUB_TOKEN']
           sha = os.environ['SHA']
           short = sha[:7]
@@ -261,12 +262,10 @@ jobs:
               )
               messages = [op_text, bullets]
 
-          # `Thread.sync` posts `messages[0]` as the thread OP, the rest
-          # as replies — no manual `thread_ts` plumbing.
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).sync(Thread(messages=messages))
+          # Consecutive deploys share a thread: the first is posted to the
+          # channel, later ones reply under it (commit list folded in) and its
+          # last line counts them. A failure starts its own thread.
+          post(messages[0], key='www-deploy', replies=tuple(messages[1:]))
           PY
 
       # Failed deploys were previously SILENT (the success notify simply
@@ -281,20 +280,19 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          uv run --no-project --with 'thrds==0.4.0' --python 3.12 python - <<'PY'
-          import os, subprocess
-          from thrds import SlackClient
+          uv run --no-project --with-requirements .github/actions/slack-notify/notify.py python - <<'PY'
+          import os, subprocess, sys
+          sys.path.insert(0, '.github/actions/slack-notify')
+          from notify import post
           sha = os.environ['SHA']
           msg = os.environ.get('MSG') or subprocess.run(
               ['git', 'log', '-1', '--format=%s'], capture_output=True, text=True,
           ).stdout
           subject = msg.splitlines()[0] if msg.strip() else '(no message)'
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).post(
+          post(
               f":x: *ctbk.dev deploy FAILED* — <{os.environ['REPO_URL']}/commit/{sha}|`{sha[:7]}`> {subject}\n"
-              f"<{os.environ['RUN_URL']}|logs>"
+              f"<{os.environ['RUN_URL']}|logs>",
+              key='www-deploy',
           )
           PY
 

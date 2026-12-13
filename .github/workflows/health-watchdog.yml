@@ -42,8 +42,10 @@ jobs:
           fi
           echo "ok: snapshot ${snap_age} min, alerts ${alert_age} min ago"
       - name: Notify Slack
-        if: failure()
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *Health watchdog recovered*"
           text: "${{ steps.check.outputs.text || ':x: *Health watchdog failed*' }} — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

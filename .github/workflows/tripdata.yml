@@ -78,29 +78,17 @@ jobs:
         if: success() && steps.sync.outputs.new_files != ''
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          NEW_FILES: ${{ steps.sync.outputs.new_files }}
-          MONTH: ${{ steps.sync.outputs.month }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          CI_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/ci.yml
-        run: |
-          uv pip install --quiet 'thrds==0.4.0'
-          python - <<'PY'
-          import os
-          from thrds import SlackClient, Thread
-          text = (
-              f":bike: *New Citi Bike tripdata imported* — `{os.environ['MONTH']}`\n"
-              f"Files: `{os.environ['NEW_FILES']}`\n"
-              f"<{os.environ['RUN_URL']}|sync run> · <{os.environ['CI_URL']}|ingest workflow>"
-          )
-          SlackClient(
-              token=os.environ['SLACK_BOT_TOKEN'],
-              channel='C0B5MKF28NP',
-          ).sync(Thread(messages=[text]))
-          PY
+          TEXT: |-
+            :bike: *New Citi Bike tripdata imported* — `${{ steps.sync.outputs.month }}`
+            Files: `${{ steps.sync.outputs.new_files }}`
+            <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|sync run> · <${{ github.server_url }}/${{ github.repository }}/actions/workflows/ci.yml|ingest workflow>
+        run: uv run --script .github/actions/slack-notify/notify.py -- "$TEXT"
 
-      - name: Notify Slack — failure
-        if: failure()
+      - name: Notify Slack — outcome
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *Tripdata bucket sync recovered*"
           text: ":x: *Tripdata bucket sync failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

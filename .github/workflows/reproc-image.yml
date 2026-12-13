@@ -48,9 +48,11 @@ jobs:
       - name: Summary
         run: |
           echo "Pushed \`${{ steps.ref.outputs.image }}\`" >> "$GITHUB_STEP_SUMMARY"
-      - name: Notify Slack — failure
-        if: failure()
+      - name: Notify Slack — outcome
+        if: always()
         uses: ./.github/actions/slack-notify
         with:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *Reproc image build recovered*"
           text: ":x: *Reproc image build failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"
