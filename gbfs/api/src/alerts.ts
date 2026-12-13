@@ -5,7 +5,7 @@
  */
 import type { HealthR2, HealthSnapshot } from './health';
 import { ALERTS_HEARTBEAT_KEY, getHealthSnapshot, HEALTH_SNAPSHOT_KEY } from './health';
-import { updateHealthReport, reportDue, HealthSlackClient, type HealthReportState, type HealthSlack } from './healthReport';
+import { edited, updateHealthReport, reportDue, HealthSlackClient, type HealthReportState, type HealthSlack } from './healthReport';
 
 export { isUsPop } from './health';
 
@@ -51,10 +51,6 @@ const CLAIM_TTL_MS = 5 * 60_000;
 
 /** Slack channel — kept in code (not secret) for grep-ability. */
 const SLACK_CHANNEL = 'C0B5MKF28NP';
-
-/** Bot identity overrides for `#ctbk-bot`. Requires `chat:write.customize`. */
-const SLACK_USERNAME = 'ctbk-bot';
-const SLACK_ICON_EMOJI = ':bike:';
 
 /** Minutes between "now" and the latest WAL poll. Uses snapshot's
  *  `latestPoll.uploadedAt`. Returns Infinity if no poll observed. */
@@ -411,7 +407,7 @@ export async function runAlerts(
 	let claimEtag = await writeState(r2, { ...prev, claim: { at: nowIso } }, etag);
 	if (claimEtag === null) return [];
 	const slack = slackClient ?? new HealthSlackClient({
-		token: slackToken, channel: SLACK_CHANNEL, username: SLACK_USERNAME, iconEmoji: SLACK_ICON_EMOJI,
+		token: slackToken, channel: SLACK_CHANNEL,
 		fetch: (input, init) => fetch(input, init),
 	});
 	const next: AlertState = structuredClone(prev);
@@ -448,7 +444,9 @@ export async function runAlerts(
 			} else {
 				const prior = event.priorEntry!;
 				const ts = prior.incidentTs ?? (prior.delivery === undefined ? prior.threadTs : undefined);
-				if (ts) await slack.edit(ts, `${prior.firingText}\n:white_check_mark: *Resolved* — ${event.description} · ${batch.at.slice(0, 16).replace('T', ' ')} UTC`);
+				const text = `${prior.firingText}\n:white_check_mark: *Resolved* — ${event.description} · ${batch.at.slice(0, 16).replace('T', ' ')} UTC`;
+				// Another app's message: say so in its thread instead.
+				if (ts && !await edited(() => slack.edit(ts, text))) await slack.post(text, prior.threadTs);
 			}
 			event.delivered = true;
 			await checkpoint();

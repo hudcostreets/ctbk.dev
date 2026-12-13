@@ -1,0 +1,29 @@
+# Slack app for this project's notifications (#ctbk-bot in the HCCS workspace):
+# tripdata imports and monthly processing, site deploys, workflow failures, and
+# the GBFS API Worker's health report and alerts. Create it via "Create New App"
+# → "From a manifest" at https://api.slack.com/apps, install it, and invite it
+# to #ctbk-bot. Its Bot User OAuth Token goes in `$SLACK_BOT_TOKEN`: `.envrc`,
+# the repo's Actions secret, and the `gbfs/api` Worker secret. Manifests can't
+# set the app icon: upload `www/public/slack/icon.png` under "Basic Information"
+# → "Display Information".
+display_information:
+  name: ctbk
+  description: Citi Bike data updates and feed health alerts from ctbk.dev
+  background_color: "#123047"
+features:
+  bot_user:
+    display_name: ctbk
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      # Post, and edit or delete its own posts. Nothing reads channel history:
+      # the Worker keeps its message IDs in R2, and the workflows' `thrds`
+      # `sync` calls start new threads. Posts carry no `username` / `icon_*`
+      # overrides (which would need `chat:write.customize`), so the app's own
+      # name and icon show, on mobile too.
+      - chat:write
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

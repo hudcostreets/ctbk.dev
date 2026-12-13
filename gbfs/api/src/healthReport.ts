@@ -43,7 +43,6 @@ export class HealthSlackClient extends SlackClient implements HealthSlack {
 	async postReport(text: string, imageUrl: string): Promise<{ id: string }> {
 		const result = await this.request('chat.postMessage', {
 			channel: this.channel, text, blocks: reportBlocks(text, imageUrl),
-			username: this.username, icon_emoji: this.iconEmoji,
 			unfurl_links: false, unfurl_media: false,
 		});
 		return { id: result.ts as string };
@@ -57,10 +56,21 @@ export class HealthSlackClient extends SlackClient implements HealthSlack {
 	async postUrgent(text: string, threadTs: string): Promise<{ id: string }> {
 		const result = await this.request('chat.postMessage', {
 			channel: this.channel, text, thread_ts: threadTs, reply_broadcast: true,
-			username: this.username, icon_emoji: this.iconEmoji,
 			unfurl_links: false, unfurl_media: false,
 		});
 		return { id: result.ts as string };
+	}
+}
+
+/** Run a Slack edit; false if Slack refuses it because another app posted the
+ * message (everything from before ctbk had its own app, `specs/slack-app.md`). */
+export async function edited(edit: () => Promise<unknown>): Promise<boolean> {
+	try {
+		await edit();
+		return true;
+	} catch (e) {
+		if (e instanceof Error && e.message === 'Slack API error: cant_update_message') return false;
+		throw e;
 	}
 }
 
@@ -125,11 +135,13 @@ export async function updateHealthReport(
 		for (const coverage of snapshot.feed.coverageHistory ?? []) {
 			if (coverage.date.startsWith(closed.month)) (closed.days[coverage.date] ??= freshDay()).coverage = coverage;
 		}
-		await slack.editReport(closed.threadTs!, monthlyReportText(closed, {}, now, true), imageUrl);
-		for (const [dayDate, row] of Object.entries(closed.days)) {
-			if (!row.messageTs) continue;
-			const text = dailyReportText(dayDate, row, true);
-			if (text !== row.body) await slack.edit(row.messageTs, text);
+		// Another app's thread stays as that app last left it.
+		if (await edited(() => slack.editReport(closed.threadTs!, monthlyReportText(closed, {}, now, true), imageUrl))) {
+			for (const [dayDate, row] of Object.entries(closed.days)) {
+				if (!row.messageTs) continue;
+				const text = dailyReportText(dayDate, row, true);
+				if (text !== row.body) await slack.edit(row.messageTs, text);
+			}
 		}
 	}
 	const report: HealthReportState = previous?.month === month ? structuredClone(previous) : { month, days: {} };
@@ -152,10 +164,18 @@ export async function updateHealthReport(
 		day.conditions[id] ??= { starts: 0, active: true, changedAt: entry.firingSince, text: entry.firingText };
 	}
 	const body = monthlyReportText(report, firing, now);
+	if (report.threadTs && !await edited(() => slack.editReport(report.threadTs!, body, imageUrl))) {
+		// Another app's thread: continue the month in a new one, from today's reply.
+		delete report.threadTs;
+		for (const row of Object.values(report.days)) {
+			delete row.messageTs;
+			delete row.body;
+		}
+	}
 	if (!report.threadTs) {
 		report.threadTs = (await slack.postReport(body, imageUrl)).id;
 		await checkpoint(report);
-	} else await slack.editReport(report.threadTs, body, imageUrl);
+	}
 	for (const [dayDate, row] of Object.entries(report.days).sort(([a], [b]) => a.localeCompare(b))) {
 		if (dayDate !== date && !row.messageTs) continue;
 		const text = dailyReportText(dayDate, row, dayDate !== date);

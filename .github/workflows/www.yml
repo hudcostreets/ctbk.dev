@@ -266,8 +266,6 @@ jobs:
           SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).sync(Thread(messages=messages))
           PY
 
@@ -294,8 +292,6 @@ jobs:
           SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).post(
               f":x: *ctbk.dev deploy FAILED* — <{os.environ['REPO_URL']}/commit/{sha}|`{sha[:7]}`> {subject}\n"
               f"<{os.environ['RUN_URL']}|logs>"

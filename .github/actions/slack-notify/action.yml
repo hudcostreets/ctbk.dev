@@ -1,5 +1,5 @@
 name: Slack notify
-description: Post one message to #ctbk-bot (as ctbk-bot); fails the step if Slack rejects it.
+description: Post one message to #ctbk-bot; fails the step if Slack rejects it.
 inputs:
   text:
     description: Message (Slack mrkdwn)
@@ -16,7 +16,7 @@ runs:
         TOKEN: ${{ inputs.token }}
       run: |
         payload=$(jq -n --arg text "$TEXT" \
-          '{channel: "C0B5MKF28NP", text: $text, username: "ctbk-bot", icon_emoji: ":bike:"}')
+          '{channel: "C0B5MKF28NP", text: $text}')
         resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
           -H "Authorization: Bearer $TOKEN" \
           -H 'Content-Type: application/json; charset=utf-8' \

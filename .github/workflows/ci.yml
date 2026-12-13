@@ -109,8 +109,6 @@ jobs:
           SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).post(
               f":hourglass_flowing_sand: *tripdata {ym} incomplete* — {missing} zip(s) not yet published; "
               f"processing deferred until the month completes (daily sync will re-trigger). <{run_url}|run>"
@@ -136,8 +134,6 @@ jobs:
           msg = SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).post(f":inbox_tray: *{verb} tripdata month {ym}* (`ctbk {args}`)… <{run_url}|run>")
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'ts={msg.id}\n')
@@ -242,8 +238,6 @@ jobs:
           SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).post(
               f":information_source: *station LUC changed* — {moved} station(s) ({lst}); this can reflect nearby stations. "
               f"Review station identities and frozen-vocabulary write chains before deciding whether historical rebuilding is needed. "
@@ -327,8 +321,6 @@ jobs:
           SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).post(
               f":warning: *`rides-tl` extend failed* for {os.environ['YM']} — the month's `rides` fills and the "
               f"deploy went ahead; re-run `ctbk gbfs rides-tl-extend {os.environ['YM']}` (idempotent). "
@@ -401,7 +393,5 @@ jobs:
           SlackClient(
               token=os.environ['SLACK_BOT_TOKEN'],
               channel='C0B5MKF28NP',
-              username='ctbk-bot',
-              icon_emoji=':bike:',
           ).post(text, thread_id=os.environ['THREAD_TS'] if ok else None)
           PY

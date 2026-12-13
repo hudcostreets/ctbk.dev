@@ -334,13 +334,16 @@ class FakeR2 {
 class FakeSlack {
 	calls: Array<{ kind: string; ts?: string; parent?: string; text: string }> = [];
 	failDaily = false;
+	/** Messages another Slack app posted: editing them fails the way Slack does. */
+	foreign = new Set<string>();
+	refuse(ts: string) { if (this.foreign.has(ts)) throw new Error('Slack API error: cant_update_message'); }
 	async postReport(text: string) { this.calls.push({ kind: 'op', text }); return { id: 'month' }; }
-	async editReport(ts: string, text: string) { this.calls.push({ kind: 'edit-op', ts, text }); }
+	async editReport(ts: string, text: string) { this.calls.push({ kind: 'edit-op', ts, text }); this.refuse(ts); }
 	async post(text: string, parent?: string) {
 		if (this.failDaily) throw new Error('daily post failed');
 		this.calls.push({ kind: 'daily', parent, text }); return { id: `day-${this.calls.length}` };
 	}
-	async edit(ts: string, text: string) { this.calls.push({ kind: 'edit', ts, text }); }
+	async edit(ts: string, text: string) { this.calls.push({ kind: 'edit', ts, text }); this.refuse(ts); }
 	async postUrgent(text: string, parent: string) { this.calls.push({ kind: 'urgent', parent, text }); return { id: 'incident' }; }
 	shape() { return this.calls.map(({ kind, ts, parent }) => ({ kind, ...(ts ? { ts } : {}), ...(parent ? { parent } : {}) })); }
 }
@@ -435,5 +438,31 @@ describe('runAlerts monthly delivery', () => {
 		await runAlerts(r2, 'tok', [], undefined, slack);
 		expect(slack.shape().slice(2)).toEqual([{ kind: 'op' }, { kind: 'daily', parent: 'month' }, { kind: 'edit', ts: 'legacy-op' }]);
 		expect(r2.state().firing).toEqual({});
+	});
+
+	it('after a switch of Slack apps, restarts the month in a new thread and replies to an incident it cannot edit', async () => {
+		const { r2, slack } = await init();
+		slack.foreign = new Set(['old-month', 'old-day-23', 'old-day-24', 'old-incident']);
+		await r2.put('gbfs/alerts/state.json', JSON.stringify({
+			firing: { always: { firingSince: '2026-05-24T09:00:00.000Z', threadTs: 'old-month', firingText: 'boom', delivery: 'report', incidentTs: 'old-incident' } },
+			report: { month: '2026-05', threadTs: 'old-month', updatedAt: '2026-05-24T11:00:00.000Z', days: {
+				'2026-05-23': { coverage: null, conditions: {}, messageTs: 'old-day-23', body: 'day 23' },
+				'2026-05-24': { coverage: null, conditions: {}, messageTs: 'old-day-24', body: 'day 24' },
+			} },
+		}));
+		expect((await runAlerts(r2, 'tok', [{ ...rule, check: () => false }], undefined, slack)).length).toBe(1);
+		expect(slack.shape()).toEqual([
+			{ kind: 'edit-op', ts: 'old-month' }, { kind: 'op' }, { kind: 'daily', parent: 'month' },
+			{ kind: 'edit', ts: 'old-incident' }, { kind: 'daily', parent: 'old-month' },
+		]);
+		expect(slack.calls.at(-1)!.text).toBe('boom\n:white_check_mark: *Resolved* — condition cleared · 2026-05-24 12:00 UTC');
+		const report = r2.state().report!;
+		expect([report.threadTs, Object.entries(report.days).map(([d, row]) => [d, row.messageTs])]).toEqual(['month', [['2026-05-23', undefined], ['2026-05-24', 'day-3']]]);
+		expect(r2.state().firing).toEqual({});
+		// Nothing left points at the old app's messages: a later refresh edits only the new OP
+		// (today's reply text is unchanged, so it isn't re-sent).
+		vi.advanceTimersByTime(15 * 60_000);
+		await runAlerts(r2, 'tok', [], undefined, slack);
+		expect(slack.shape().slice(5)).toEqual([{ kind: 'edit-op', ts: 'month' }]);
 	});
 });

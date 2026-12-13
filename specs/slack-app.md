@@ -19,6 +19,17 @@ GBFS API Worker (`gbfs/api`), secret `SLACK_BOT_TOKEN` (prod, and dev per `wrang
 - `src/alerts.ts`: `SLACK_USERNAME = 'ctbk-bot'`, `SLACK_ICON_EMOJI = ':bike:'`, firing/resolved alerts
 - `src/healthReport.ts`: the monthly health OP, edited in place with `chat.update`, with weekly/daily replies. OP and reply IDs are persisted (R2 outbox, per `specs/done/gbfs-loss-alerts.md`)
 
+## Status
+
+Done in code, not yet pushed (the pushes must follow the token switch: without the overrides, the Crash Bot token would post as "NJ Crash Bot" even in the channel):
+- **Scopes audit**: `chat:write` only. Calls are `chat.postMessage` (GHA via `thrds` 0.4.0 `post` / `sync`, the `slack-notify` action, the Worker) and `chat.update` (the Worker's health report and resolved alerts). No `conversations.*` reads: `www.yml` and `tripdata.yml` call `sync(Thread(...))` without a `thread_ts`, so `thrds` only posts, and the Worker keeps its message IDs in R2. `auth.test` needs no scope.
+- **Overrides dropped** everywhere (`username` / `icon_emoji` in `ci.yml`, `www.yml`, `tripdata.yml`, `.github/actions/slack-notify`, `gbfs/api/src/{alerts,healthReport}.ts`), so no `chat:write.customize`.
+- **Manifest**: `slack-manifest.yml`, name and bot display name `ctbk` (pending Ryan's OK).
+- **Icon**: `www/public/slack/icon.svg` plus a 1024px `icon.png`: a bike under a bar chart, on `#123047`. Checked at 36px on dark and light backgrounds.
+- **`cant_update_message`**: `healthReport.ts` `edited()` turns that refusal into `false`. A current-month OP the app can't edit starts a new thread from today's reply (the old message IDs are dropped, so nothing retries them); a closed month's old thread is left as is; a resolved incident it can't edit gets a reply in its thread instead. Tests: `alerts.test.ts` "after a switch of Slack apps…", `healthReport.test.ts` "leaves a previous month alone…".
+
+Remaining: steps 3, 4 and 6 below.
+
 ## Plan
 
 1. **Manifest**: add `slack-manifest.yml` at the repo root, modeled on PATH's (below). Ask Ryan for the app name; "ctbk" or "Citi Bike Data" are candidates, and the bot display name should match it.

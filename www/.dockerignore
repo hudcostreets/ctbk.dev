@@ -71,6 +71,8 @@
 !public/plots/rides_by_user_type_pct.json
 !public/plots/rides_by_user_type_pct.png
 !public/screenshots/.gitignore
+!public/slack/icon.png
+!public/slack/icon.svg
 !public/tiles/alidade_smooth_dark/12/1203/1537.png
 !public/tiles/alidade_smooth_dark/12/1203/1538.png
 !public/tiles/alidade_smooth_dark/12/1203/1539.png

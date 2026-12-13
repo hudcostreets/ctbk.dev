@@ -30,6 +30,38 @@ describe('health report content', () => {
 		expect(previous.days['2026-05-31'].coverage).toEqual(partial);
 	});
 
+	it('leaves a previous month alone when its thread belongs to another Slack app', async () => {
+		const previous: HealthReportState = { month: '2026-05', threadTs: 'old-month', days: {
+			'2026-05-31': { coverage: null, conditions: {}, messageTs: 'old-day' },
+		} };
+		const calls: string[] = [];
+		const slack = {
+			editReport: async (id: string) => { calls.push(`editReport ${id}`); throw new Error('Slack API error: cant_update_message'); },
+			edit: async (id: string) => { calls.push(`edit ${id}`); throw new Error('Slack API error: cant_update_message'); },
+			postReport: async () => { calls.push('postReport'); return { id: 'new-month' }; },
+			post: async (_text: string, parent?: string) => { calls.push(`post ${parent}`); return { id: 'new-day' }; },
+			postUrgent: async () => ({ id: 'urgent' }),
+		};
+		const snapshot = { generatedAt: Date.parse('2026-06-01T00:01:00Z') / 1000, feed: {
+			latestPoll: null, drift: null, todayCount: 0, todayExpected: 0, last7Days: [], coverageHistory: [],
+		} satisfies FeedHealth };
+		const report = await updateHealthReport(slack, previous, {}, [], snapshot, '2026-06-01T00:01:00Z', async () => {});
+		expect(calls).toEqual(['editReport old-month', 'postReport', 'post new-month']);
+		expect(report).toEqual({ month: '2026-06', threadTs: 'new-month', updatedAt: '2026-06-01T00:01:00Z', days: {
+			'2026-06-01': { coverage: null, conditions: {}, messageTs: 'new-day', body: dailyReportText('2026-06-01', { coverage: null, conditions: {} }) },
+		} });
+	});
+
+	it('a Slack error other than an edit refusal still fails the update', async () => {
+		const previous: HealthReportState = { month: '2026-06', threadTs: 'op', days: {} };
+		const slack = {
+			editReport: async () => { throw new Error('Slack API error: ratelimited'); },
+			edit: async () => {}, postReport: async () => ({ id: 'new' }), post: async () => ({ id: 'day' }), postUrgent: async () => ({ id: 'urgent' }),
+		};
+		const snapshot = { generatedAt: 0, feed: { latestPoll: null, drift: null, todayCount: 0, todayExpected: 0, last7Days: [], coverageHistory: [] } satisfies FeedHealth };
+		await expect(updateHealthReport(slack, previous, {}, [], snapshot, '2026-06-01T00:01:00Z', async () => {})).rejects.toThrow('Slack API error: ratelimited');
+	});
+
 	it('shows recovery, episode count, UTC week rollups and measured coverage literally', () => {
 		const day = {
 			coverage: { date: '2026-10-20', settled: 10, primary: 7, backup: 10, combined: 10, recovered: 3, hours: [] },
@@ -56,7 +88,7 @@ describe('health report content', () => {
 describe('Slack health image transport', () => {
 	it('edits replace image blocks with a new URL, retain accessible text, and broadcast only critical replies', async () => {
 		const calls: Array<{ method: string; payload: unknown }> = [];
-		const slack = new HealthSlackClient({ token: 'test', channel: 'channel', username: 'ctbk-bot', iconEmoji: ':bike:', fetch: async (input, init) => {
+		const slack = new HealthSlackClient({ token: 'test', channel: 'channel', fetch: async (input, init) => {
 			calls.push({ method: String(input).split('/').at(-1)!, payload: JSON.parse(init!.body as string) });
 			return new Response(JSON.stringify({ ok: true, ts: 'message' }));
 		} });
@@ -64,9 +96,9 @@ describe('Slack health image transport', () => {
 		await slack.editReport('message', 'Updated', 'https://ctbk.dev/card.png?v=2');
 		await slack.postUrgent('Combined loss', 'month');
 		expect(calls).toEqual([
-			{ method: 'chat.postMessage', payload: { channel: 'channel', text: 'First', blocks: reportBlocks('First', 'https://ctbk.dev/card.png?v=1'), username: 'ctbk-bot', icon_emoji: ':bike:', unfurl_links: false, unfurl_media: false } },
+			{ method: 'chat.postMessage', payload: { channel: 'channel', text: 'First', blocks: reportBlocks('First', 'https://ctbk.dev/card.png?v=1'), unfurl_links: false, unfurl_media: false } },
 			{ method: 'chat.update', payload: { channel: 'channel', ts: 'message', text: 'Updated', blocks: reportBlocks('Updated', 'https://ctbk.dev/card.png?v=2'), unfurl_links: false, unfurl_media: false } },
-			{ method: 'chat.postMessage', payload: { channel: 'channel', text: 'Combined loss', thread_ts: 'month', reply_broadcast: true, username: 'ctbk-bot', icon_emoji: ':bike:', unfurl_links: false, unfurl_media: false } },
+			{ method: 'chat.postMessage', payload: { channel: 'channel', text: 'Combined loss', thread_ts: 'month', reply_broadcast: true, unfurl_links: false, unfurl_media: false } },
 		]);
 		expect(reportBlocks('Updated', 'https://ctbk.dev/card.png?v=2')).toEqual([
 			{ type: 'section', text: { type: 'mrkdwn', text: 'Updated' } },
