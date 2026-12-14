@@ -1,8 +1,10 @@
+# thrds-slack-app: A0CS394N7T8 T028KKV6V4N
 # Slack app for this project's notifications (#ctbk-bot in the HCCS workspace):
 # tripdata imports and monthly processing, site deploys, workflow failures, and
-# the GBFS API Worker's health report and alerts. Create it via "Create New App"
-# → "From a manifest" at https://api.slack.com/apps, install it, and invite it
-# to #ctbk-bot. Its Bot User OAuth Token goes in `$SLACK_BOT_TOKEN`: `.envrc`,
+# the GBFS API Worker's health report and alerts. The first line ties this file
+# to the live app: `slck app diff` (from thrds) shows drift, and `slck app
+# apply` pushes edits made here; a scope change then needs a reinstall. The app
+# is in #ctbk-bot. Its Bot User OAuth Token goes in `$SLACK_BOT_TOKEN`: `.envrc`,
 # the repo's Actions secret, and the `gbfs/api` Worker secret. Manifests can't
 # set the app icon: upload `www/public/slack/icon.png` under "Basic Information"
 # → "Display Information".
