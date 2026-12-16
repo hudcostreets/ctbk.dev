@@ -130,6 +130,7 @@ npm run scrns       # Generate screenshots
 - **CI** (`.github/workflows/ci.yml`): Monthly data ingestion from s3://tripdata
 - **Website** (`.github/workflows/www.yml`): Deploys ctbk.dev (CF Workers Assets) on pushes to `main` touching `www/**` (or dispatch; the monthly pipeline dispatches it once at its end); `www` branch = marker of the live commit
 - **Tests**: `py-tests.yml` (pytest), `api-check.yml` (daily live-API contract check), plus the per-deploy vitest/Playwright gates
+- **Schedules**: GitHub starts scheduled workflows hours late or drops them, so the `ctbk-clock` worker (`gbfs/clock`) starts each one on time via `workflow_dispatch`; each keeps its `schedule:` as a fallback. Adding or changing a `schedule:` cron means updating `gbfs/clock/src/schedules.ts` too; the clock's tests fail until the two match.
 
 ### Monthly Data Updates
 CI (`.github/workflows/ci.yml`) polls for new Citi Bike data monthly and runs the whole pipeline for the new month via a single driver, `ctbk update` (`ctbk/update.py`):

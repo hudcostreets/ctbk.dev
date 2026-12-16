@@ -3,6 +3,11 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 9 * * *'
+# `gbfs/clock` starts this on time, and GitHub's schedule starts it again, late: one at a time, so two imports
+# can't race to commit the same month.
+concurrency:
+  group: tripdata
+  cancel-in-progress: false
 permissions:
   contents: write
   id-token: write  # HCCS AWS via OIDC (`.github/scripts/hccs-aws.sh`): public `s3://tripdata` reads

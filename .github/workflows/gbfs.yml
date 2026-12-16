@@ -10,18 +10,20 @@ on:
       - 'gbfs/compactor/**'
       - 'gbfs/cascade/**'
       - 'gbfs/fetcher/**'
+      - 'gbfs/clock/**'
       - 'gbfs/lib/**'
       - 'www/src/lib/tlGrid.ts'
       - 'www/src/lib/feedHealth.ts'
       - 'www/src/lib/healthCard.ts'
-      - '.github/workflows/gbfs.yml'
+      # Every workflow: `clock`'s schedule table copies their `schedule:` crons, and its tests compare.
+      - '.github/workflows/**'
   workflow_dispatch:
     inputs:
       worker:
         description: 'Worker to deploy (default: all)'
         required: false
         type: choice
-        options: [all, fetcher, worker, poller-v11, loader, api, compactor, cascade]
+        options: [all, fetcher, worker, poller-v11, loader, api, compactor, cascade, clock]
         default: all
       force:
         description: 'Skip the compare-and-swap check (prod is ahead of git / unstamped)'
@@ -40,6 +42,7 @@ jobs:
       compactor: ${{ steps.filter.outputs.compactor }}
       cascade: ${{ steps.filter.outputs.cascade }}
       fetcher: ${{ steps.filter.outputs.fetcher }}
+      clock: ${{ steps.filter.outputs.clock }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
@@ -68,6 +71,9 @@ jobs:
             cascade:
               - 'gbfs/cascade/**'
               - 'gbfs/lib/**'
+            clock:
+              - 'gbfs/clock/**'
+              - '.github/workflows/**'
 
   d1-schema:
     # pyrmts owns the `pyramid_shards` / `pyramid_watermarks` DDL, but nothing
@@ -127,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worker: [fetcher, worker, poller-v11, loader, api, compactor, cascade]
+        worker: [fetcher, worker, poller-v11, loader, api, compactor, cascade, clock]
     steps:
       - name: Check if this worker should deploy
         id: should
@@ -142,6 +148,7 @@ jobs:
               api)       deploy="${{ needs.detect-changes.outputs.api }}";;
               compactor) deploy="${{ needs.detect-changes.outputs.compactor }}";;
               cascade)   deploy="${{ needs.detect-changes.outputs.cascade }}";;
+              clock)     deploy="${{ needs.detect-changes.outputs.clock }}";;
             esac
           elif [ "$want" = "${{ matrix.worker }}" ]; then
             deploy=true

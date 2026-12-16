@@ -1,0 +1,14 @@
+name = "ctbk-clock"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+# Each minute, start whichever workflows in `src/schedules.ts` are due, via `workflow_dispatch`.
+# GitHub's own scheduler starts them hours late or not at all (see `src/index.ts`).
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+REPO = "hudcostreets/ctbk.dev"
+SLACK_CHANNEL = "C0B5MKF28NP"  # #ctbk-bot
+
+# Secrets (`wrangler secret put`): GH_DISPATCH_TOKEN, SLACK_BOT_TOKEN.
