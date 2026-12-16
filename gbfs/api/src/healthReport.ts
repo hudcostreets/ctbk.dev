@@ -126,10 +126,14 @@ const freshDay = (): HealthReportDay => ({ coverage: null, conditions: {} });
 const coverageText = (c: FeedCoverageDay) =>
 	`${c.combined}/${c.settled} minute slots observed · primary ${c.primary} · backup ${c.backup} · backup recovered ${c.recovered} · combined gaps ${c.settled - c.combined}`;
 
+/** A condition's alert text, under its status line: quoted, and without the alert's own status emoji, so a
+ * resolved condition doesn't read as a live warning. */
+const detail = (text: string) => text.replace(LEAD, '').split('\n').map((line) => `>${line}`).join('\n');
+
 export function dailyReportText(date: string, day: HealthReportDay, closed = false): string {
 	const lines = [`*${date} UTC — GBFS health${closed ? ' · status at day end' : ''}*`, day.coverage ? coverageText(day.coverage) : 'Combined minute coverage unknown'];
 	for (const [id, c] of Object.entries(day.conditions).sort(([a], [b]) => a.localeCompare(b))) {
-		lines.push(`${c.active ? ':warning: *Active*' : ':white_check_mark: *Resolved*'} · ${id} · ${c.starts} episode(s) · ${stamp(c.changedAt)}\n${c.text}`);
+		lines.push(`${c.active ? ':warning: *Active*' : ':white_check_mark: *Resolved*'} · ${id} · ${c.starts} episode(s) · ${stamp(c.changedAt)}\n${detail(c.text)}`);
 	}
 	if (Object.keys(day.conditions).length === 0) lines.push('No alert conditions observed by this reporter today.');
 	lines.push('<https://ctbk.dev/health/feed|Feed coverage> · <https://ctbk.dev/health|Pipeline health>');

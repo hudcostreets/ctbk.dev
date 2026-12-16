@@ -163,15 +163,17 @@ const FEED_LAG_RISK_SAMPLES = 3;
 /** Of D1's 10 GB hard cap (writes fail at the cap — the 2026-09 outage). */
 const D1_SIZE_MAX_GB = 8;
 const HOURLY_STALE_MIN = 90;
-/** Max tip lag per served pyramid, by fill cadence: avail tiers extend every
- *  5 min (Lambda ticks), smg-v1
- *  daily after the ~05:00Z compaction, rides monthly after each tripdata
- *  drop (published ~2 weeks into the following month). */
-const PYRAMID_TIP_MAX_HOURS: Record<string, number> = {
-	'avail-v6': 1,
-	'smg-v1': 36,
-	'rides-start': 50 * 24,
-	'rides-end': 50 * 24,
+/** Max tip lag per served pyramid, by its filler's cadence, and the filler an alert names:
+ *  - avail-v6 extends every 5 min, by the cascade Lambda's ticks.
+ *  - smg-v1 extends once a day: `gbfs-compact.yml` (scheduled 00:15Z) Batch-fills the day it just
+ *    compacted, so its tip normally lags at most ~25h. GitHub can start a scheduled run hours late,
+ *    and a start more than ~11h late trips this.
+ *  - rides extend monthly, after each tripdata drop (published ~2 weeks into the following month). */
+const PYRAMID_TIPS: Record<string, { maxHours: number; filler: string }> = {
+	'avail-v6': { maxHours: 1, filler: 'the cascade Lambda (5-min ticks)' },
+	'smg-v1': { maxHours: 36, filler: 'the daily compaction (`gbfs-compact.yml`) and its Batch fill' },
+	'rides-start': { maxHours: 50 * 24, filler: 'the monthly tripdata ingest (`ci.yml`, `rides-extend`)' },
+	'rides-end': { maxHours: 50 * 24, filler: 'the monthly tripdata ingest (`ci.yml`, `rides-extend`)' },
 };
 const STATIONS_STALE_HOURS = 36;
 const SNAPSHOT_STALE_MIN = 15;
@@ -254,12 +256,12 @@ export const DEFAULT_RULES: Rule[] = [
 			return `:warning: *Hourly compaction stale* — last shard ${ageDesc} (threshold: ${HOURLY_STALE_MIN} min)`;
 		},
 	},
-	...Object.entries(PYRAMID_TIP_MAX_HOURS).map(([name, maxH]): Rule => ({
+	...Object.entries(PYRAMID_TIPS).map(([name, { maxHours, filler }]): Rule => ({
 		id: `pyramid-tip-stale:${name}`,
-		description: `\`${name}\` tip lags more than ${fmtAge(maxH).replace(' ago', '')}`,
-		check: (s) => pyramidTipAgeHours(s, name) > maxH,
+		description: `\`${name}\` tip lags more than ${fmtAge(maxHours).replace(' ago', '')}`,
+		check: (s) => pyramidTipAgeHours(s, name) > maxHours,
 		firingText: (s) =>
-			`:warning: *Pyramid tip stale* — \`${name}\` newest shard ends ${fmtAge(pyramidTipAgeHours(s, name))} (threshold: ${fmtAge(maxH).replace(' ago', '')}); its filler (cascade Lambda / Batch fill / monthly ingest) may be down`,
+			`:warning: *Pyramid tip stale* — \`${name}\` newest shard ends ${fmtAge(pyramidTipAgeHours(s, name))} (threshold: ${fmtAge(maxHours).replace(' ago', '')}); its filler, ${filler}, is late or failing`,
 	})),
 	{
 		id: 'stations-stale',

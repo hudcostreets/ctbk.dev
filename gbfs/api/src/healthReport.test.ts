@@ -65,20 +65,26 @@ describe('health report content', () => {
 	it('shows recovery, episode count, UTC week rollups and measured coverage literally', () => {
 		const day = {
 			coverage: { date: '2026-10-20', settled: 10, primary: 7, backup: 10, combined: 10, recovered: 3, hours: [] },
-			conditions: { 'feed-redundancy': { starts: 4, active: false, changedAt: '2026-10-20T08:00:00.000Z', text: 'Primary missing 3/10; backup covers all three.' } },
+			conditions: {
+				'feed-redundancy': { starts: 4, active: false, changedAt: '2026-10-20T08:00:00.000Z', text: ':warning: *GBFS feed redundancy degraded* — primary missing 3/10 recent minute slots' },
+				'pyramid-tip-stale:smg-v1': { starts: 1, active: true, changedAt: '2026-10-20T12:00:00.000Z', text: ':warning: *Pyramid tip stale* — `smg-v1` newest shard ends 36.0h ago\nsecond line' },
+			},
 		};
 		expect(dailyReportText('2026-10-20', day).split('\n')).toEqual([
 			'*2026-10-20 UTC — GBFS health*',
 			'10/10 minute slots observed · primary 7 · backup 10 · backup recovered 3 · combined gaps 0',
 			':white_check_mark: *Resolved* · feed-redundancy · 4 episode(s) · 2026-10-20 08:00 UTC',
-			'Primary missing 3/10; backup covers all three.',
+			'>*GBFS feed redundancy degraded* — primary missing 3/10 recent minute slots',
+			':warning: *Active* · pyramid-tip-stale:smg-v1 · 1 episode(s) · 2026-10-20 12:00 UTC',
+			'>*Pyramid tip stale* — `smg-v1` newest shard ends 36.0h ago',
+			'>second line',
 			'<https://ctbk.dev/health/feed|Feed coverage> · <https://ctbk.dev/health|Pipeline health>',
 		]);
 		const report: HealthReportState = { month: '2026-10', days: { '2026-10-20': day } };
 		expect(monthlyReportText(report, {}, '2026-10-20T08:01:00.000Z').split('\n')).toEqual([
 			'*GBFS health · 2026-10*', ':white_check_mark: No active alert conditions',
 			'Updated 2026-10-20 08:01 UTC · UTC weeks below',
-			'• Week 2026-10-19: 10/10 minute slots across 1 observed day(s); 3 recovered by backup; 4 alert episode(s)',
+			'• Week 2026-10-19: 10/10 minute slots across 1 observed day(s); 3 recovered by backup; 5 alert episode(s)',
 			'Minute slots measure observations, not every upstream generation. Daily replies are edited in place; only critical incidents broadcast.',
 			'<https://ctbk.dev/health|Pipeline health> · <https://ctbk.dev/health/feed|Coverage details>',
 		]);

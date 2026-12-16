@@ -206,10 +206,12 @@ describe('DEFAULT_RULES on a full snapshot', () => {
 		]);
 	});
 
-	it('a missed daily smg fill fires at >36h, a late monthly ingest at >50d', () => {
-		expect(firingIds(fresh({ pyramidTips: tipsAt({ ...HEALTHY_TIPS, 'smg-v1': 37, 'rides-end': 51 * 24 }) }))).toEqual([
-			'pyramid-tip-stale:smg-v1',
-			'pyramid-tip-stale:rides-end',
+	it('a missed daily smg fill fires at >36h, a late monthly ingest at >50d; each names its filler', () => {
+		const late = fresh({ pyramidTips: tipsAt({ ...HEALTHY_TIPS, 'smg-v1': 37, 'rides-end': 51 * 24 }) });
+		const firing = DEFAULT_RULES.filter((r) => r.check(late));
+		expect(firing.map((r) => [r.id, r.firingText(late)])).toEqual([
+			['pyramid-tip-stale:smg-v1', ':warning: *Pyramid tip stale* — `smg-v1` newest shard ends 37.0h ago (threshold: 36.0h); its filler, the daily compaction (`gbfs-compact.yml`) and its Batch fill, is late or failing'],
+			['pyramid-tip-stale:rides-end', ':warning: *Pyramid tip stale* — `rides-end` newest shard ends 51d ago (threshold: 50d); its filler, the monthly tripdata ingest (`ci.yml`, `rides-extend`), is late or failing'],
 		]);
 	});
 
