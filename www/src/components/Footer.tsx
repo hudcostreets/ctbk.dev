@@ -29,7 +29,7 @@ export function Footer({ showPipeline = true, showHome = false }: FooterProps) {
       <Link to="/health" className={css.item}>
         Health: <HealthIcon className={`${css.icon} ${css.health}`} />
       </Link>
-      <a className={css.item} href="https://bsky.app/profile/runsascoded.com" target="_blank" rel="noopener noreferrer">
+      <a className={css.item} href="https://bsky.app/profile/rbw.sh" target="_blank" rel="noopener noreferrer">
         Author: <BlueskyIcon className={`${css.icon} ${css.author}`} />
       </a>
     </nav>
