@@ -15,14 +15,30 @@ declare class HTMLRewriter {
 
 const inFlight = new Map<string, Promise<Response>>()
 const PUBLIC_HOSTS = new Set(['ctbk.dev', 'dev.ctbk.dev'])
+// Unfurlers (Slack, Bluesky, iMessage) don't retry, so a failed capture
+// serves this site card (1200x630, deployed from `public/screenshots/`)
+// instead of an error; it is never stored under the view's cache key.
+const FALLBACK_IMAGE = '/screenshots/ctbk-og-mosaic.jpg'
+const FALLBACK_TTL = 60
+// A capture that never reached `ogReady` is cached briefly, so the next
+// request after a fix (or a slow data source recovering) re-captures.
+const PARTIAL_TTL = 300
 async function version(env: PreviewEnv, origin: string): Promise<string> {
   const response = await env.ASSETS.fetch(new Request(`${origin}/version.json`))
   return response.ok && response.headers.get('content-type')?.includes('application/json')
     ? (await response.json() as { sha?: string }).sha ?? 'unversioned' : 'unversioned'
 }
 
+async function fallback(env: PreviewEnv, origin: string, reason: 'busy' | 'rate-limited' | 'error'): Promise<Response> {
+  const image = await env.ASSETS.fetch(new Request(`${origin}${FALLBACK_IMAGE}`))
+  if (!image.ok) return new Response('Page preview temporarily unavailable\n', { status: 503, headers: { 'retry-after': '30' } })
+  return new Response(image.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': `public, max-age=${FALLBACK_TTL}`, 'x-preview-fallback': reason } })
+}
+
+const head = (request: Request, response: Response) => request.method === 'HEAD' ? new Response(null, response) : response
+
 async function render(view: URL, env: PreviewEnv): Promise<Response> {
-  if (!env.BROWSER) return new Response('Page preview renderer unavailable\n', { status: 503 })
+  if (!env.BROWSER) throw new Error('No BROWSER binding')
   const browser = await puppeteer.launch(env.BROWSER, { guardrails: { allowedDomains: [
     'ctbk.dev', 'dev.ctbk.dev', 'data.ctbk.dev', 'ctbk-gbfs-api.hccs-ctbk.workers.dev', 'ctbk-gbfs-api-dev.hccs-ctbk.workers.dev',
     '*.basemaps.cartocdn.com', 'basemaps.cartocdn.com', 'tiles.stadiamaps.com', '*.tile.openstreetmap.org',
@@ -43,9 +59,14 @@ async function render(view: URL, env: PreviewEnv): Promise<Response> {
       await page.addStyleTag({ content: `html[data-og-capture] body { padding-bottom: ${PREVIEW_HEIGHT}px !important; } html[data-og-capture] :focus { outline: none !important; }` })
       await page.$eval(`[id="${section}"]`, (el) => el.scrollIntoView({ block: 'start' }))
     }
-    await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', { timeout: 25000 })
-    // `ogReady` (route rendered, no queries in flight) is the readiness contract;
-    // network idle only lets images/tiles settle. A request that never
+    // `ogReady` (route rendered, no queries in flight) is the readiness
+    // contract. A view that never reaches it is still captured (and logged,
+    // so the route can be fixed), but only cached for `PARTIAL_TTL`.
+    const ready = await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', { timeout: 25000 }).then(() => true, (error: unknown) => {
+      console.warn('Preview never became ready', { view: view.pathname + view.search, error: String(error) })
+      return false
+    })
+    // Network idle only lets images/tiles settle. A request that never
     // finishes must not fail the capture, but is logged so it can be fixed.
     await page.waitForNetworkIdle({ idleTime: 500, timeout: 3000 }).catch((error: unknown) => {
       console.warn('Preview network never idled', { view: view.pathname + view.search, open: [...open].map(req => req.url()), error: String(error) })
@@ -53,7 +74,9 @@ async function render(view: URL, env: PreviewEnv): Promise<Response> {
     await page.evaluate(async () => { await document.fonts.ready })
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const bytes = await page.screenshot({ type: 'jpeg', quality: 85, captureBeyondViewport: false })
-    return new Response(bytes as unknown as BodyInit, { headers: { 'content-type': 'image/jpeg', 'cache-control': `public, max-age=${previewTtl(view)}`, 'x-preview-view': view.pathname + view.search } })
+    const headers = new Headers({ 'content-type': 'image/jpeg', 'cache-control': `public, max-age=${ready ? previewTtl(view) : PARTIAL_TTL}`, 'x-preview-view': view.pathname + view.search })
+    if (!ready) headers.set('x-preview-partial', '1')
+    return new Response(bytes as unknown as BodyInit, { headers })
   } finally { await browser.close() }
 }
 
@@ -72,26 +95,26 @@ export async function servePublicPage(request: Request, env: PreviewEnv, ctx: Co
     if (hit) {
       // Cache API responses may inherit a larger zone Browser Cache TTL.
       const headers = new Headers(hit.headers)
-      headers.set('cache-control', `public, max-age=${previewTtl(view)}`)
+      headers.set('cache-control', `public, max-age=${hit.headers.has('x-preview-partial') ? PARTIAL_TTL : previewTtl(view)}`)
       return new Response(request.method === 'HEAD' ? null : hit.body, { status: hit.status, headers })
     }
     let pending = inFlight.get(key.href)
     if (!pending) {
       // Bound concurrent cold screenshots per isolate; cache hits remain cheap.
-      if (inFlight.size >= 2) return new Response('Preview renderer busy\n', { status: 503, headers: { 'retry-after': '10' } })
+      if (inFlight.size >= 2) return head(request, await fallback(env, requested.origin, 'busy'))
       pending = (async () => {
         const allowance = await env.OG_RENDER_LIMIT.limit({ key: 'public-capture' })
-        if (!allowance.success) return new Response('Preview capture rate exceeded\n', { status: 429, headers: { 'retry-after': '60' } })
+        if (!allowance.success) return fallback(env, requested.origin, 'rate-limited')
         return render(view, env)
       })().catch((error: unknown) => {
         console.error('Public page preview failed', { view: view.pathname + view.search, error: String(error) })
-        return new Response('Page preview temporarily unavailable\n', { status: 503, headers: { 'retry-after': '30' } })
+        return fallback(env, requested.origin, 'error')
       }).finally(() => { inFlight.delete(key.href) })
       inFlight.set(key.href, pending)
     }
     const response = (await pending).clone()
-    if (response.ok) ctx.waitUntil(caches.default.put(cacheRequest, response.clone()))
-    return request.method === 'HEAD' ? new Response(null, response) : response
+    if (response.ok && !response.headers.has('x-preview-fallback')) ctx.waitUntil(caches.default.put(cacheRequest, response.clone()))
+    return head(request, response)
   }
   const view = publicView(requested)
   const response = await env.ASSETS.fetch(request)

@@ -17,6 +17,7 @@
 !e2e/movie-clock.spec.ts
 !e2e/movie-signin.spec.ts
 !e2e/movie-studio.spec.ts
+!e2e/page-previews-no-webgl.spec.ts
 !e2e/page-previews.spec.ts
 !e2e/ride-animation.spec.ts
 !e2e/shortcuts.spec.ts
@@ -109,6 +110,7 @@
 !scripts/movie-export-server.test.ts
 !scripts/movie-export-server.ts
 !scripts/movie-smoke.mjs
+!scripts/og-smoke.mjs
 !scripts/push-screenshots.py
 !scripts/render-timelapse.mjs
 !scrns.config.json
@@ -257,6 +259,7 @@
 !src/lib/s2geo.ts
 !src/lib/tlGrid.ts
 !src/lib/useMediaQuery.ts
+!src/lib/webgl.ts
 !src/main.tsx
 !src/mdx.d.ts
 !src/pages/CellsDebug.tsx

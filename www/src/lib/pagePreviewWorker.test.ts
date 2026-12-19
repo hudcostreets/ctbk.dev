@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-const capture = vi.hoisted(() => ({ goto: vi.fn(), screenshot: vi.fn(), close: vi.fn(), launch: vi.fn(), waitForNetworkIdle: vi.fn(), on: vi.fn() }))
+const capture = vi.hoisted(() => ({ goto: vi.fn(), screenshot: vi.fn(), close: vi.fn(), launch: vi.fn(), waitForFunction: vi.fn(), waitForNetworkIdle: vi.fn(), on: vi.fn() }))
 vi.mock('@cloudflare/puppeteer', () => ({ default: { launch: capture.launch } }))
 import { servePublicPage } from '../../server/page-previews'
 
@@ -9,13 +9,17 @@ beforeEach(() => {
   vi.clearAllMocks()
   capture.screenshot.mockResolvedValue(new Uint8Array([255, 216, 255, 217]))
   capture.goto.mockResolvedValue(undefined)
+  capture.waitForFunction.mockResolvedValue(undefined)
   capture.waitForNetworkIdle.mockResolvedValue(undefined)
-  capture.launch.mockResolvedValue({ close: capture.close, newPage: async () => ({
-    goto: capture.goto, screenshot: capture.screenshot,
-    setViewport: vi.fn(), setJavaScriptEnabled: vi.fn(), waitForFunction: vi.fn(), waitForNetworkIdle: capture.waitForNetworkIdle, evaluate: vi.fn(), on: capture.on,
-  }) })
+  capture.launch.mockResolvedValue(browser())
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+const browser = () => ({ close: capture.close, newPage: async () => ({
+  goto: capture.goto, screenshot: capture.screenshot,
+  setViewport: vi.fn(), setJavaScriptEnabled: vi.fn(), waitForFunction: capture.waitForFunction, waitForNetworkIdle: capture.waitForNetworkIdle, evaluate: vi.fn(), on: capture.on,
+}) })
+const CARD = [255, 216, 0, 1]
 
 function runtime() {
   const stored = new Map<string, Response>()
@@ -23,11 +27,24 @@ function runtime() {
     match: async (request: Request) => stored.get(request.url)?.clone(),
     put: async (request: Request, response: Response) => { stored.set(request.url, response) },
   } })
-  const assets = { fetch: async () => Response.json({ sha: 'version-a' }) }
+  const assets = { fetch: async (request: Request) => {
+    const { pathname } = new URL(request.url)
+    if (pathname === '/version.json') return Response.json({ sha: 'version-a' })
+    if (pathname === '/screenshots/ctbk-og-mosaic.jpg') return new Response(new Uint8Array(CARD), { headers: { 'content-type': 'image/jpeg' } })
+    return new Response('Not found\n', { status: 404 })
+  } }
   const pending: Promise<unknown>[] = []
   const limit = vi.fn().mockResolvedValue({ success: true })
   return { env: { ASSETS: assets, BROWSER: { fetch }, OG_RENDER_LIMIT: { limit } }, ctx: { waitUntil: (p: Promise<unknown>) => { pending.push(p) } }, stored, pending, limit }
 }
+
+const fields = (response: Response) => ({
+  status: response.status,
+  type: response.headers.get('content-type'),
+  cache: response.headers.get('cache-control'),
+  partial: response.headers.get('x-preview-partial'),
+  fallback: response.headers.get('x-preview-fallback'),
+})
 
 describe('public preview Worker', () => {
   test('rejects external URLs and private paths before launching a browser', async () => {
@@ -77,12 +94,53 @@ describe('public preview Worker', () => {
     }]])
     warn.mockRestore()
   })
+  test('captures a view that never becomes ready, but caches it briefly', async () => {
+    const { env, ctx, stored, pending } = runtime()
+    capture.waitForFunction.mockRejectedValue(new Error('TimeoutError: Waiting failed: 25000ms exceeded'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const request = new Request('https://ctbk.dev/og.jpg?view=%2Fstations')
+    const response = await servePublicPage(request, env, ctx)
+    await Promise.all(pending)
+    expect(fields(response)).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=300', partial: '1', fallback: null })
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([255, 216, 255, 217])
+    expect(warn.mock.calls).toEqual([['Preview never became ready', { view: '/stations', error: 'Error: TimeoutError: Waiting failed: 25000ms exceeded' }]])
+    expect([...stored.keys()]).toEqual(['https://ctbk.dev/og.jpg?view=%2Fstations&v=version-a&at=2'])
+    expect(fields(await servePublicPage(request, env, ctx))).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=300', partial: '1', fallback: null })
+    expect(capture.launch).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+  })
+  test('serves the site card, uncached, when a capture fails', async () => {
+    const { env, ctx, stored, pending } = runtime()
+    capture.launch.mockRejectedValue(new Error('Unable to create new browser: code: 429'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await servePublicPage(new Request('https://ctbk.dev/og.jpg?view=%2F'), env, ctx)
+    await Promise.all(pending)
+    expect(fields(response)).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: 'error' })
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual(CARD)
+    expect(error.mock.calls).toEqual([['Public page preview failed', { view: '/', error: 'Error: Unable to create new browser: code: 429' }]])
+    expect([...stored.keys()]).toEqual([])
+    error.mockRestore()
+  })
   test('limits cold capture work without launching a browser', async () => {
-    const { env, ctx, limit } = runtime()
+    const { env, ctx, stored, limit } = runtime()
     limit.mockResolvedValue({ success: false })
     const response = await servePublicPage(new Request('https://ctbk.dev/og.jpg?view=%2Fstations'), env, ctx)
-    expect({ status: response.status, retry: response.headers.get('retry-after'), text: await response.text() }).toEqual({ status: 429, retry: '60', text: 'Preview capture rate exceeded\n' })
+    expect(fields(response)).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: 'rate-limited' })
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual(CARD)
+    expect([...stored.keys()]).toEqual([])
     expect(capture.launch).toHaveBeenCalledTimes(0)
+  })
+  test('serves the site card while two cold captures are already running', async () => {
+    const { env, ctx } = runtime()
+    let release!: () => void
+    const launched = new Promise<void>((resolve) => { release = resolve })
+    capture.launch.mockImplementation(async () => { await launched; return browser() })
+    const running = ['%2Fstations', '%2Fhealth'].map(view => servePublicPage(new Request(`https://ctbk.dev/og.jpg?view=${view}`), env, ctx))
+    await vi.waitFor(() => expect(capture.launch).toHaveBeenCalledTimes(2))
+    const busy = await servePublicPage(new Request('https://ctbk.dev/og.jpg?view=%2Fpipeline'), env, ctx)
+    expect(fields(busy)).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: 'busy' })
+    release()
+    expect((await Promise.all(running)).map(fields)).toEqual(Array.from({ length: 2 }, () => ({ status: 200, type: 'image/jpeg', cache: expect.stringMatching(/^public, max-age=\d+$/), partial: null, fallback: null })))
   })
   test('restores route freshness on cache hits and HEAD when the cache inflates Browser TTL', async () => {
     const { env, ctx, stored } = runtime()

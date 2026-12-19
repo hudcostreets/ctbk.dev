@@ -7,17 +7,18 @@
  * embeds retain local state. Links to `/stations` preserve the same view.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { LLZ } from 'use-prms'
 import { Link } from 'react-router-dom'
 import { flowArcs, flowLens } from './flowLens'
 import MultiSelectBar from './MultiSelectBar'
 import StationMapGL from './StationMapGL'
+import { useTheme } from '../contexts/ThemeContext'
 import { useSelection } from '../lib/mapSelection'
+import { hasWebGL } from '../lib/webgl'
+import { EMBED_DEFAULT_VIEW, stationsMapHref } from '../query/embedMap'
 import css from '../stations.module.css'
 import type { Stations, StationPairCounts } from './stationMapCommon'
 import type { Map as MaplibreMap } from 'maplibre-gl'
-import { useTheme } from '../contexts/ThemeContext'
-import { EMBED_DEFAULT_VIEW, stationsMapHref } from '../query/embedMap'
+import type { LLZ } from 'use-prms'
 
 const MANIFEST_URL = '/assets/station-urls.json'
 const sameView = (a: LLZ, b: LLZ) => a.lat === b.lat && a.lng === b.lng && a.zoom === b.zoom
@@ -131,7 +132,7 @@ export default function StationMapEmbed({ mapClassName, captionTrailing, selecti
 
   return (
     <>
-      <div className={mapClassName} data-og-page-ready={!!stations && Object.keys(stations).length > 0 && !!map}>
+      <div className={mapClassName} data-og-page-ready={!!stations && Object.keys(stations).length > 0 && (!!map || !hasWebGL())}>
         <StationMapGL
           stations={stations ?? {}}
           pinnedIds={selIds}

@@ -35,3 +35,15 @@ Consequences: every ctbk.dev link unfurl (Slack, Bluesky, iMessage, …) has a b
 - `curl -s -o og.jpg -w '%{http_code} %{content_type}' https://ctbk.dev/og.jpg` gives `200 image/jpeg`; `sips -g pixelWidth -g pixelHeight og.jpg` gives 1200x630; same for the homepage's emitted `og:image` URL (with `view`/`v`/`at` params).
 - A forced render failure (e.g. a bogus `view`) returns a fallback image, not a 503.
 - The smoke check runs in CI or on a schedule, and fails on a non-image response.
+
+## Outcome (2026-12-19)
+
+**Root cause**: Cloudflare Browser Rendering has no WebGL. The homepage's embedded GL station map (`StationMapEmbed`, deck.gl + MapLibre) gated its `data-og-page-ready` on the MapLibre instance existing, which never happens without WebGL, so `ogReady` never fired and `render()` threw after the 25s `waitForFunction`. The map sits just below the 1200x630 preview frame (y≈660), but mounts anyway via its 100px lazy-load margin. Reproduced locally with Chromium's `--disable-webgl --disable-3d-apis`; `/og.jpg?view=/stations` meanwhile returned 200, with an empty map.
+
+**Fix**:
+- `StationMapEmbed` is ready once stations load and either the map exists or `hasWebGL()` (`src/lib/webgl.ts`) is false. Regression test: `e2e/page-previews-no-webgl.spec.ts` (homepage capture reaches `ogReady` with WebGL disabled; failed before the fix).
+- `render()` captures anyway when `ogReady` times out (logs `Preview never became ready`), marked `x-preview-partial: 1` and cached for 5 min instead of the view's TTL.
+- Any other failure, the per-isolate "busy" limit and the rate limit all serve the site card (`/screenshots/ctbk-og-mosaic.jpg`, 1200x630) with `x-preview-fallback: error|busy|rate-limited`, `max-age=60`, never stored under the view's cache key. A missing card falls back to the old 503.
+- `www/scripts/og-smoke.mjs <origin> [views…]` (default `/` and `/stations`) reads each page's emitted `og:image` and fails unless it's a real 1200x630 JPEG capture (no fallback/partial header). It runs as the last step of each www deploy (`www.yml`, which also warms the new deploy's preview cache), failing the job; its outcome posts to #ctbk-bot on its own `www-og` streak (warning, then "OK" closes it).
+
+**Still open**: previews of map views (`/stations`, `/s/*` map sections, `?section=map`) render an empty map, since the GL map can't draw without WebGL. Options: capture with the Leaflet map (`?gl=0` path) when WebGL is missing, or render map previews somewhere with a GPU.
