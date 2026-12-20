@@ -10,7 +10,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { dbgFetch } from '../lib/dbg'
 import type { MemberSeries, MergesAsset } from '../lib/mergeReview'
-import type { Anchor } from './ridesV1'
+import type { Anchor } from './rides'
 import { API_BASE } from './stations'
 
 const DATA_START_ISO = '2013-06-01T00:00:00Z'

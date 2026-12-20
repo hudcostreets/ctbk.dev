@@ -17,6 +17,16 @@ describe('public page previews', () => {
     expect(imageUrl(view, 'abc', 7200000).href).toBe('https://ctbk.dev/og.jpg?view=%2F%3Fs%3Db%26section%3Dstates&v=abc&at=2')
     expect(previewTitle(view)).toBe('Citi Bike station states')
   })
+  test('draws the homepage chart as a share card, and captures every other view', () => {
+    const views = ['https://ctbk.dev/', 'https://ctbk.dev/v2?s=b', 'https://ctbk.dev/?section=plot&y=m', 'https://ctbk.dev/?section=map', 'https://ctbk.dev/stations']
+    expect(views.map(href => imageUrl(publicView(new URL(href))!, 'abc', 7200000).href)).toEqual([
+      'https://ctbk.dev/og.png?view=%2F&v=abc&at=2',
+      'https://ctbk.dev/og.png?view=%2Fv2%3Fs%3Db&v=abc&at=2',
+      'https://ctbk.dev/og.png?view=%2F%3Fsection%3Dplot%26y%3Dm&v=abc&at=2',
+      'https://ctbk.dev/og.jpg?view=%2F%3Fsection%3Dmap&v=abc&at=2',
+      'https://ctbk.dev/og.jpg?view=%2Fstations&v=abc&at=2',
+    ])
+  })
   test('movie preview captures its public renderer and preserves viewport and clip', () => {
     expect(captureView(new URL('https://ctbk.dev/movie?anim&clip=260929T04-260930T04&ll=40.7,-74,12')).href).toBe('https://ctbk.dev/movie?anim=&clip=260929T04-260930T04&ll=40.7%2C-74%2C12&__og=1')
   })

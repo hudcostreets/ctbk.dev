@@ -36,8 +36,19 @@ export function previewTitle(view: URL): string {
   return label ? `Citi Bike station details · ${label}` : 'Citi Bike station details'
 }
 
+/** Views drawn as a share card (`/og.png`, `server/home-card.ts`) rather than captured in a
+ *  browser (`/og.jpg`): the homepage rides chart. */
+export function cardView(view: URL): boolean {
+  return (view.pathname === '/' || view.pathname === '/v2') && (view.searchParams.get('section') ?? 'plot') === 'plot'
+}
+
+/** Where a view's image is served: a drawn card (`/og.png`) or a browser capture (`/og.jpg`). */
+export function imagePath(view: URL): '/og.png' | '/og.jpg' {
+  return cardView(view) ? '/og.png' : '/og.jpg'
+}
+
 export function imageUrl(view: URL, version: string, now = Date.now()): URL {
-  const url = new URL('/og.jpg', view.origin)
+  const url = new URL(imagePath(view), view.origin)
   url.searchParams.set('view', view.pathname + view.search)
   url.searchParams.set('v', version)
   url.searchParams.set('at', String(Math.floor(now / (previewTtl(view) * 1000))))

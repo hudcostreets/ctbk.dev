@@ -10,7 +10,7 @@
  * dev worker. `?screenshot` hides controls for OG/screenshot
  * harness use (see `www/scrns.config.json`).
  */
-import { useUrlState, boolParam, numberArrayParam } from 'use-prms'
+import { useUrlState, boolParam } from 'use-prms'
 import { useSectionSpy } from 'use-prms/sections'
 import { embedViewParam } from '../query/embedMap'
 import { selParam } from '../lib/mapSelection'
@@ -18,6 +18,7 @@ import { PlotRelayoutEvent } from 'plotly.js'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plot } from 'pltly/react'
 import { Link, useLocation, useNavigationType } from 'react-router-dom'
+import { defaultShowLegend, homeMonths, homeParams, homeTheme, homeTitles, homeTraces, stackPercentsOf } from '../chart/homeChart'
 import css from "../index.module.css"
 import controlCss from "../controls.module.css"
 import { Checkbox } from "../components/Checkbox"
@@ -31,31 +32,20 @@ import { Radios } from "../components/Radios"
 import { useIsInView } from "../hooks/useIsInView"
 import { useTheme } from "../contexts/ThemeContext"
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts"
-import { DateRange2Dates, dateRangeParam, parseDuration, isDurationBased, isExplicitRange, formatDuration } from "../date-range"
+import { parseDuration, isDurationBased, isExplicitRange, formatDuration } from "../date-range"
 import {
   Gender,
-  GenderQueryStrings,
-  Genders,
-  codesParam,
   Regions,
-  RegionQueryStrings,
   RideableType,
-  RideableTypeChars,
-  RideableTypes,
   codeParam,
   StackBy,
-  toYM,
   UserTypeDisplayNames,
-  UserTypeQueryStrings,
   UserTypes,
-  YAxis,
-  YAxisQueryStrings,
-  yAxisLabelDict,
 } from '../data'
-import { buildTraces, monthToDate } from '../chart/ymrgtb-traces'
+import { monthToDate } from '../chart/ymrgtb-traces'
 import { buildLayout } from '../chart/ymrgtb-layout'
-import { chartSubtitle } from '../chart/subtitle'
-import { useRidesV1, type Pyramid, type ApiTarget } from '../query/ridesV1'
+import { useRidesV1 } from '../query/ridesV1'
+import type { ApiTarget, Pyramid } from '../query/rides'
 import SmgPanel from '../components/SmgPanel'
 import { BrushProvider } from '../components/smgBrush'
 import { RangeWidthControl, type DurationPreset } from '../components/RangeWidthControl'
@@ -115,39 +105,29 @@ function dateToMonth(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-// `Docking` is per-station-only, irrelevant on the system page.
-type StackByV2 = Exclude<StackBy, 'Docking'>
-const StackByV2QueryStrings: [StackByV2, string][] = [
-  ['None', 'n'],
-  ['Region', 'r'],
-  ['Gender', 'g'],
-  ['User Type', 'u'],
-  ['Rideable Type', 'b'],
-]
-
 export default function Home() {
   const location = useLocation()
   const navType = useNavigationType()
   const { actualTheme, toggleTheme } = useTheme()
 
-  const [yAxis, setYAxis] = useUrlState('y', codeParam<YAxis>('Rides', YAxisQueryStrings))
-  const [stackBy, setStackBy] = useUrlState('s', codeParam<StackByV2>('None', StackByV2QueryStrings))
-  const [stackRelative, setStackRelative] = useUrlState('pct', boolParam)
-  const [regions, setRegions] = useUrlState('r', codesParam(Regions, RegionQueryStrings))
+  const [yAxis, setYAxis] = useUrlState('y', homeParams.y)
+  const [stackBy, setStackBy] = useUrlState('s', homeParams.s)
+  const [stackRelative, setStackRelative] = useUrlState('pct', homeParams.pct)
+  const [regions, setRegions] = useUrlState('r', homeParams.r)
   const [pyramid] = useUrlState<Pyramid>('pyramid', codeParam<Pyramid>('rides', [['rides', 'rides']]))
   const [api, setApi] = useUrlState<ApiTarget>('api', codeParam<ApiTarget>('prod', [['prod', 'prod'], ['dev', 'dev']]))
-  const [userTypes, setUserTypes] = useUrlState('u', codesParam(UserTypes, UserTypeQueryStrings))
-  const [genders, setGenders] = useUrlState('g', codesParam(Genders, GenderQueryStrings))
-  const [rideableTypes, setRideableTypes] = useUrlState('rt', codesParam(RideableTypes, RideableTypeChars))
-  const [dateRange, setDateRange] = useUrlState('d', dateRangeParam())
-  const [rollingAvgs, setRollingAvgs] = useUrlState('avg', numberArrayParam([12]))
+  const [userTypes, setUserTypes] = useUrlState('u', homeParams.u)
+  const [genders, setGenders] = useUrlState('g', homeParams.g)
+  const [rideableTypes, setRideableTypes] = useUrlState('rt', homeParams.rt)
+  const [dateRange, setDateRange] = useUrlState('d', homeParams.d)
+  const [rollingAvgs, setRollingAvgs] = useUrlState('avg', homeParams.avg)
   const [controlsClosed, setControlsClosed] = useUrlState('cc', boolParam)
   const controlsOpen = !controlsClosed
   const setControlsOpen = (open: boolean) => setControlsClosed(!open)
   const [screenshotMode] = useUrlState('screenshot', boolParam)  // Hides gear/controls for screenshots
   const capture = useCaptureMode()
   const [showLegend, setShowLegend] = useState<boolean | null>(null)
-  const showLegendValue = showLegend === null ? (stackBy !== 'None' || rollingAvgs.length > 0) : showLegend
+  const showLegendValue = showLegend === null ? defaultShowLegend({ stackBy, rollingAvgs }) : showLegend
   const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 800)
   const [snapCounter, setSnapCounter] = useState(0)
 
@@ -222,37 +202,23 @@ export default function Home() {
     deps: [data],
   })
 
-  const { start, end } = useMemo(() => {
-    if (!data || data.length === 0) return { start: '', end: '' }
-    const maxDate = data.reduce((max, r) => {
-      const d = new Date(r.Year, r.Month - 1)
-      return d > max ? d : max
-    }, new Date(0))
-    const lastPlusOne = new Date(maxDate)
-    lastPlusOne.setMonth(lastPlusOne.getMonth() + 1)
-    const { start: startD, end: endD } = DateRange2Dates(dateRange, lastPlusOne)
-    return { start: toYM(startD), end: toYM(endD) }
-  }, [data, dateRange])
+  const { start, end } = useMemo(() => homeMonths(data, dateRange), [data, dateRange])
 
-  const stackPercents = stackRelative && stackBy !== 'None'
-  const { title } = yAxisLabelDict[yAxis]
-  const plotRef = useRef<HTMLDivElement>(null)
-  const subtitle = useMemo(
-    () => chartSubtitle({ regions, rideableTypes, userTypes, genders, stackBy, stackPercents }),
-    [regions, rideableTypes, userTypes, genders, stackBy, stackPercents],
+  const chartState = useMemo(
+    () => ({ yAxis, stackBy, stackRelative, regions, userTypes, genders, rideableTypes, dateRange, rollingAvgs }),
+    [yAxis, stackBy, stackRelative, regions, userTypes, genders, rideableTypes, dateRange, rollingAvgs],
   )
+  const stackPercents = stackPercentsOf(chartState)
+  const { title, subtitle } = useMemo(() => homeTitles(chartState), [chartState])
+  const plotRef = useRef<HTMLDivElement>(null)
 
   const isDark = actualTheme === 'dark'
-  const rollingAvgColor = isDark ? '#e0e0e0' : 'black'
-  const lineOutlineColor = isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.15)'
-  const lineDarkenFactor = isDark ? 0.6 : 0.75
+  const theme = useMemo(() => homeTheme(isDark), [isDark])
 
-  const { traces, months, allMonths } = useMemo(() => buildTraces(data ?? null, {
-    yAxis, stackBy: stackBy as StackBy, stackPercents,
-    regions, userTypes, genders, rideableTypes,
-    start, end, rollingAvgs,
-    isDark, rollingAvgColor, lineOutlineColor, lineDarkenFactor,
-  }), [data, yAxis, stackBy, stackPercents, regions, userTypes, genders, rideableTypes, start, end, rollingAvgs, isDark, rollingAvgColor, lineOutlineColor, lineDarkenFactor])
+  const { traces, months, allMonths } = useMemo(
+    () => homeTraces(data ?? null, chartState, { start, end }, theme),
+    [data, chartState, start, end, theme],
+  )
 
   const dataBounds = useMemo(() => {
     if (allMonths.length === 0) return null
@@ -310,8 +276,7 @@ export default function Home() {
     return <div className={css.container} data-og-page-ready="false"><main className={css.main}><h1 className={css.title}>Error: {error.message}</h1></main></div>
   }
 
-  const gridcolor = isDark ? '#505050' : '#ccc'
-  const tickcolor = isDark ? '#e0e0e0' : '#333'
+  const { gridcolor, tickcolor } = theme
 
   const uiRevision = (() => {
     const suffix = `${snapCounter}-${stackPercents}-${yAxis}`

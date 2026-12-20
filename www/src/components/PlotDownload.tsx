@@ -13,7 +13,7 @@ import { useCaptureMode } from './OgCapture'
 import css from './PlotDownload.module.css'
 import { exportLayout, slug } from '../chart/exportImage'
 import { useTheme } from '../contexts/ThemeContext'
-import { publicView } from '../lib/pagePreview'
+import { imagePath, publicView } from '../lib/pagePreview'
 import type { PlotlyHTMLElement } from 'plotly.js'
 
 export const SIZES = [
@@ -59,7 +59,7 @@ export function PlotDownload({ plotRef, title, subtitle }: { plotRef: RefObject<
     const view = publicView(new URL(location.href))
     if (!view) throw new Error(`No public preview for ${location.pathname}`)
     const origin = PREVIEW_HOSTS.has(location.hostname) ? location.origin : 'https://ctbk.dev'
-    const href = new URL('/og.jpg', origin)
+    const href = new URL(imagePath(view), origin)
     href.searchParams.set('view', view.pathname + view.search)
     await navigator.clipboard.writeText(href.href)
     setStatus('Image link copied')

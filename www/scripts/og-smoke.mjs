@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
  * Link-preview check: for each view, read the page's `og:image` and require a
- * real 1200x630 JPEG capture, not the fallback site card (`x-preview-fallback`)
+ * real 1200x630 image: the view's share card (`/og.png`, a PNG) or browser
+ * capture (`/og.jpg`, a JPEG). Not the fallback site card
+ * (`x-preview-fallback`), nor a capture standing in for a card that failed,
  * nor a capture that never reached `ogReady` (`x-preview-partial`), nor an
- * older stored one standing in for a fresh capture that failed or was slow
- * (`x-preview-cache: stale`; retried until the fresh one lands), nor one taken
+ * older stored one standing in for a fresh one that failed or was slow
+ * (`x-preview-cache: stale`; retried until the fresh one lands), nor one made
  * by an earlier deploy. Runs after each www deploy, which also warms the new
  * deploy's previews.
  *
@@ -33,6 +35,12 @@ function jpegSize(buf) {
   return null
 }
 
+/** Width/height from a PNG's IHDR, or null if not a PNG. */
+function pngSize(buf) {
+  if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) return null
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+}
+
 async function check(view) {
   const page = await fetch(new URL(view, origin), { headers })
   const html = await page.text()
@@ -46,17 +54,19 @@ async function check(view) {
   const fallback = response.headers.get('x-preview-fallback')
   const served = response.headers.get('x-preview-cache')
   const version = response.headers.get('x-preview-version')
-  const size = jpegSize(buf)
+  const card = new URL(image).pathname === '/og.png'
+  const size = type === 'image/png' ? pngSize(buf) : jpegSize(buf)
   const problems = [
     response.status !== 200 && `status ${response.status}`,
-    type !== 'image/jpeg' && `content-type ${type}`,
+    !['image/jpeg', 'image/png'].includes(type) && `content-type ${type}`,
+    card && type !== 'image/png' && !fallback && 'card fell back to the browser capture',
     fallback && `fallback card (${fallback})`,
     response.headers.get('x-preview-partial') && 'captured before ogReady',
     served === 'stale' && `stale capture (${response.headers.get('x-preview-stale')})`,
     !fallback && version !== new URL(image).searchParams.get('v') && `captured by deploy ${version}`,
-    !size ? 'not a JPEG' : (size.width !== 1200 || size.height !== 630) && `${size.width}x${size.height}`,
+    !size ? `not a ${type === 'image/png' ? 'PNG' : 'JPEG'}` : (size.width !== 1200 || size.height !== 630) && `${size.width}x${size.height}`,
   ].filter(Boolean)
-  const detail = `${image} (${secs}s, ${buf.length} bytes, ${served ?? 'uncached'}; capture: ${response.headers.get('x-preview-timing') ?? '-'})`
+  const detail = `${image} (${secs}s, ${buf.length} bytes, ${served ?? 'uncached'}; ${card ? 'card' : 'capture'}: ${response.headers.get('x-preview-timing') ?? '-'})`
   // Busy, rate-limited and stale responses each clear on their own.
   if (problems.length) return { retry: ['busy', 'rate-limited'].includes(fallback) || served === 'stale', message: `${problems.join(', ')}: ${detail}` }
   console.log(`OK    ${view}  ${detail}`)

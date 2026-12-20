@@ -52,6 +52,9 @@
 !public/assets/warning.png
 !public/data/annualized_pcts.json
 !public/favicon.ico
+!public/fonts/Inter-400.ttf
+!public/fonts/Inter-600.ttf
+!public/fonts/README.md
 !public/img/ride_durations_202303_10s.png
 !public/img/ride_durations_202303_1m.png
 !public/img/stations-by-creation-date.png
@@ -118,6 +121,9 @@
 !scrns.timelapse.json
 !server/batch-renderer.test.ts
 !server/batch-renderer.ts
+!server/chart-card.ts
+!server/home-card.test.ts
+!server/home-card.ts
 !server/movie-jobs.test.ts
 !server/movie-jobs.ts
 !server/movie-schema.sql
@@ -126,10 +132,13 @@
 !server/page-previews.ts
 !server/preview-env.d.ts
 !server/public-worker.ts
+!server/wasm.d.ts
 !server/worker.ts
 !src/chart/YmrgtbChart.tsx
 !src/chart/exportImage.test.ts
 !src/chart/exportImage.ts
+!src/chart/homeChart.test.ts
+!src/chart/homeChart.ts
 !src/chart/inactive.test.ts
 !src/chart/inactive.ts
 !src/chart/subtitle.test.ts
@@ -293,6 +302,7 @@
 !src/query/movieTimeline.ts
 !src/query/rideAnimation.test.ts
 !src/query/rideAnimation.ts
+!src/query/rides.ts
 !src/query/ridesMulti.ts
 !src/query/ridesTable.ts
 !src/query/ridesV1.ts

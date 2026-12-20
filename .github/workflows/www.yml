@@ -304,9 +304,10 @@ jobs:
           git fetch --no-tags --depth=1 origin www || true
           git push --force origin HEAD:refs/heads/www
 
-      # Link previews (`/og.jpg`) are rendered by Cloudflare Browser Rendering,
-      # which fails differently from a local browser (no WebGL), and a broken
-      # capture degrades to the fallback card rather than an error. Runs last,
+      # Link previews are drawn in the worker (`/og.png`, the homepage chart)
+      # or captured by Cloudflare Browser Rendering (`/og.jpg`), which fails
+      # differently from a local browser (no WebGL); a broken one degrades to
+      # a capture or the fallback card rather than an error. Runs last,
       # after the deploy is recorded as live, and fails the job when the
       # deployed site's previews aren't real captures.
       - name: Link-preview check
@@ -330,7 +331,7 @@ jobs:
           from notify import post
           sha, run = os.environ['SHA'][:7], os.environ['RUN_URL']
           if os.environ['OUTCOME'] == 'failure':
-              post(f":warning: *ctbk.dev link previews* aren't real captures after deploying `{sha}` (`/og.jpg`). <{run}|logs>", key='www-og')
+              post(f":warning: *ctbk.dev link previews* aren't real captures after deploying `{sha}`. <{run}|logs>", key='www-og')
           else:
               post(f":white_check_mark: *ctbk.dev link previews* OK after deploying `{sha}`. <{run}|logs>", key='www-og', close_only=True)
           PY

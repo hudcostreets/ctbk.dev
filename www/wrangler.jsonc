@@ -10,13 +10,15 @@
   "main": "server/public-worker.ts",
   "compatibility_date": "2026-10-20",
   "compatibility_flags": ["nodejs_compat"],
+  // Share cards (`server/home-card.ts`) bundle a renderer: resvg's wasm, react-dom/server, opentype.js.
+  "minify": true,
   "browser": { "binding": "BROWSER" },
   "ratelimits": [{ "name": "OG_RENDER_LIMIT", "namespace_id": "2026102001", "simple": { "limit": 10, "period": 60 } }],
   "assets": {
     "binding": "ASSETS",
     "directory": "./dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/v2", "/stations", "/stations/*", "/s/*", "/timelapse", "/movie", "/health", "/health/feed", "/pipeline", "/og.jpg"]
+    "run_worker_first": ["/", "/v2", "/stations", "/stations/*", "/s/*", "/timelapse", "/movie", "/health", "/health/feed", "/pipeline", "/og.jpg", "/og.png"]
   },
   // NOTE: the `ctbk.dev` custom domain is deliberately NOT declared here
   // (`routes` + `custom_domain`): it's attached once via the dashboard and
@@ -42,7 +44,7 @@
         "binding": "ASSETS",
         "directory": "./dist",
         "not_found_handling": "single-page-application",
-        "run_worker_first": ["/", "/v2", "/stations", "/stations/*", "/s/*", "/timelapse", "/movie", "/health", "/health/feed", "/pipeline", "/og.jpg"]
+        "run_worker_first": ["/", "/v2", "/stations", "/stations/*", "/s/*", "/timelapse", "/movie", "/health", "/health/feed", "/pipeline", "/og.jpg", "/og.png"]
       },
       "observability": {
         "enabled": true

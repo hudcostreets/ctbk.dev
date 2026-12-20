@@ -27,7 +27,7 @@ import {
   type ClusterStats, type Decision, type Flag, type Member, type MergesAsset, type Repair, type Verdict,
 } from '../lib/mergeReview'
 import { useClusterSeries, useMergesAsset } from '../query/mergeReview'
-import type { Anchor } from '../query/ridesV1'
+import type { Anchor } from '../query/rides'
 import css from './MergeReview.module.css'
 
 const { max, round } = Math

@@ -1,5 +1,6 @@
 import puppeteer, { type Browser, type BrowserWorker } from '@cloudflare/puppeteer'
-import { captureView, imageUrl, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewTitle, previewTtl, publicView } from '../src/lib/pagePreview'
+import { renderHomeCard, type ResvgWasm } from './home-card'
+import { captureView, cardView, imageUrl, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewTitle, previewTtl, publicView } from '../src/lib/pagePreview'
 
 export interface PreviewEnv {
   ASSETS: { fetch(request: Request): Promise<Response> }
@@ -14,6 +15,7 @@ declare class HTMLRewriter {
 }
 
 const inFlight = new Map<string, Promise<Response>>()
+const cardsInFlight = new Map<string, Promise<Response>>()
 const PUBLIC_HOSTS = new Set(['ctbk.dev', 'dev.ctbk.dev'])
 // Unfurlers (Slack, Bluesky, iMessage) don't retry, so a failed capture
 // serves this site card (1200x630, deployed from `public/screenshots/`)
@@ -157,53 +159,87 @@ function capture(view: URL, env: PreviewEnv, sha: string, key: Request): Promise
   pending = (async () => {
     const allowance = await env.OG_RENDER_LIMIT.limit({ key: 'public-capture' })
     if (!allowance.success) throw new RateLimited()
-    const response = await render(view, env, sha)
-    const stored = new Headers(response.headers)
-    stored.set('cache-control', `public, max-age=${STORE_TTL}`)
-    await caches.default.put(key, new Response(response.clone().body, { headers: stored }))
-    return response
+    return store(key, await render(view, env, sha))
   })().finally(() => { inFlight.delete(key.url) })
   inFlight.set(key.url, pending)
   return pending
 }
 
-export async function servePublicPage(request: Request, env: PreviewEnv, ctx: Context): Promise<Response> {
+/** Keep `response` under `key` for `STORE_TTL`. */
+async function store(key: Request, response: Response): Promise<Response> {
+  const headers = new Headers(response.headers)
+  headers.set('cache-control', `public, max-age=${STORE_TTL}`)
+  await caches.default.put(key, new Response(response.clone().body, { headers }))
+  return response
+}
+
+/** Draw `view`'s share card and store it under `key`, shared by concurrent requests in this isolate. */
+function card(view: URL, env: PreviewEnv, sha: string, key: Request, wasm: ResvgWasm): Promise<Response> {
+  let pending = cardsInFlight.get(key.url)
+  if (pending) return pending
+  pending = (async () => {
+    const { png, timing } = await renderHomeCard(view, env, wasm)
+    return store(key, new Response(png as unknown as BodyInit, { headers: {
+      'content-type': 'image/png', 'x-preview-view': view.pathname + view.search,
+      'x-preview-version': sha, 'x-preview-captured': new Date().toISOString(), 'x-preview-timing': timing.join(', '),
+    } }))
+  })().finally(() => { cardsInFlight.delete(key.url) })
+  cardsInFlight.set(key.url, pending)
+  return pending
+}
+
+/** What the worker needs to draw share cards (`public-worker.ts`). */
+export interface Cards { wasm: ResvgWasm }
+
+const IMAGE_PATHS = new Set(['/og.png', '/og.jpg'])
+
+/** A view's preview image (its share card with `wasm`, else its browser
+ *  capture): the stored copy while fresh; else a new one, which the stored
+ *  copy stands in for if it can't be had in time. A card with neither falls
+ *  back to the capture; a capture, to the site card. */
+async function servePreview(request: Request, env: PreviewEnv, ctx: Context, sha: string, view: URL, wasm: ResvgWasm | null): Promise<Response> {
+  const kind = wasm ? 'card' : 'capture'
+  // One stored image per view; the image URL's `v`/`at` only bust unfurler caches.
+  const key = new Request(new URL(`/og.${wasm ? 'png' : 'jpg'}?${new URLSearchParams({ view: view.pathname + view.search })}`, view.origin).href)
+  const stored = await caches.default.match(key)
+  const body = (image: Response) => request.method === 'HEAD' ? null : image.body
+  if (stored && fresh(stored, view, sha)) return served(stored, view, 'hit', body(stored))
+  const pending = wasm ? card(view, env, sha, key, wasm) : capture(view, env, sha, key)
+  let reason: 'busy' | 'rate-limited' | 'error' | 'slow' = 'busy'
+  if (pending !== 'busy') {
+    ctx.waitUntil(pending.catch(() => {}))
+    try {
+      const result = await (stored ? within(pending, FRESH_DEADLINE_MS) : pending)
+      if (result !== 'slow') {
+        const response = result.clone()
+        return served(response, view, 'miss', body(response))
+      }
+      reason = 'slow'
+      console.warn('Preview missed its deadline; serving the stored one', { kind, view: view.pathname + view.search, deadlineMs: FRESH_DEADLINE_MS })
+    } catch (error) {
+      reason = error instanceof RateLimited ? 'rate-limited' : 'error'
+      if (reason === 'error') console.error('Public page preview failed', { kind, view: view.pathname + view.search, error: String(error) })
+    }
+  }
+  if (stored) {
+    const response = served(stored, view, 'stale', body(stored))
+    response.headers.set('x-preview-stale', reason)
+    return response
+  }
+  if (wasm) return servePreview(request, env, ctx, sha, view, null)
+  return head(request, await fallback(env, view.origin, reason === 'slow' ? 'error' : reason))
+}
+
+export async function servePublicPage(request: Request, env: PreviewEnv, ctx: Context, cards?: Cards): Promise<Response> {
   const requested = new URL(request.url)
   if (!['GET', 'HEAD'].includes(request.method)) return env.ASSETS.fetch(request)
   const sha = await version(env, requested.origin)
-  if (requested.pathname === '/og.jpg') {
+  if (IMAGE_PATHS.has(requested.pathname)) {
     const relative = requested.searchParams.get('view') ?? '/'
     if (!relative.startsWith('/') || relative.startsWith('//')) return new Response('Invalid public view\n', { status: 400 })
     const view = publicView(new URL(relative, requested.origin))
     if (!view || view.origin !== requested.origin || !PUBLIC_HOSTS.has(view.hostname)) return new Response('Invalid public view\n', { status: 400 })
-    // One stored capture per view; the image URL's `v`/`at` only bust unfurler caches.
-    const key = new Request(new URL(`/og.jpg?${new URLSearchParams({ view: view.pathname + view.search })}`, view.origin).href)
-    const stored = await caches.default.match(key)
-    const body = (image: Response) => request.method === 'HEAD' ? null : image.body
-    if (stored && fresh(stored, view, sha)) return served(stored, view, 'hit', body(stored))
-    const pending = capture(view, env, sha, key)
-    let reason: 'busy' | 'rate-limited' | 'error' | 'slow' = 'busy'
-    if (pending !== 'busy') {
-      ctx.waitUntil(pending.catch(() => {}))
-      try {
-        const result = await (stored ? within(pending, FRESH_DEADLINE_MS) : pending)
-        if (result !== 'slow') {
-          const response = result.clone()
-          return served(response, view, 'miss', body(response))
-        }
-        reason = 'slow'
-        console.warn('Preview capture missed its deadline; serving the stored one', { view: view.pathname + view.search, deadlineMs: FRESH_DEADLINE_MS })
-      } catch (error) {
-        reason = error instanceof RateLimited ? 'rate-limited' : 'error'
-        if (reason === 'error') console.error('Public page preview failed', { view: view.pathname + view.search, error: String(error) })
-      }
-    }
-    if (stored) {
-      const response = served(stored, view, 'stale', body(stored))
-      response.headers.set('x-preview-stale', reason)
-      return response
-    }
-    return head(request, await fallback(env, requested.origin, reason === 'slow' ? 'error' : reason))
+    return servePreview(request, env, ctx, sha, view, requested.pathname === '/og.png' && cardView(view) && cards ? cards.wasm : null)
   }
   const view = publicView(requested)
   const response = await env.ASSETS.fetch(request)

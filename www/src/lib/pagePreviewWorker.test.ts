@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const capture = vi.hoisted(() => ({ goto: vi.fn(), screenshot: vi.fn(), close: vi.fn(), disconnect: vi.fn(), launch: vi.fn(), connect: vi.fn(), sessions: vi.fn(), waitForFunction: vi.fn(), waitForNetworkIdle: vi.fn(), on: vi.fn() }))
 vi.mock('@cloudflare/puppeteer', () => ({ default: { launch: capture.launch, connect: capture.connect, sessions: capture.sessions } }))
+const card = vi.hoisted(() => ({ render: vi.fn() }))
+vi.mock('../../server/home-card', () => ({ renderHomeCard: card.render }))
 import { servePublicPage } from '../../server/page-previews'
 
 beforeEach(() => {
@@ -24,6 +26,10 @@ const browser = () => ({ close: capture.close, disconnect: capture.disconnect, n
 }) })
 const CARD = [255, 216, 0, 1]
 const SHOT = [255, 216, 255, 217]
+const PNG = [137, 80, 78, 71]
+const WASM = new Uint8Array([0, 97, 115, 109])
+const cards = { wasm: WASM }
+const CARD_TIMING = ['data;dur=0', 'layout;dur=0', 'raster;dur=0']
 // Fake time stands still, so every phase takes 0ms.
 const TIMING = 'launch;dur=0, load;dur=0, ready;dur=0, settle;dur=0, shot;dur=0'
 
@@ -109,7 +115,7 @@ describe('public preview Worker', () => {
     const response = await servePublicPage(new Request('https://ctbk.dev/og.jpg?view=%2Fstations'), env, ctx)
     expect(fields(response)).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: 'error', served: null })
     expect({ disconnect: capture.disconnect.mock.calls.length, close: capture.close.mock.calls.length }).toEqual({ disconnect: 0, close: 1 })
-    expect(error.mock.calls).toEqual([['Public page preview failed', { view: '/stations', error: 'Error: Protocol error: Target closed' }]])
+    expect(error.mock.calls).toEqual([['Public page preview failed', { kind: 'capture', view: '/stations', error: 'Error: Protocol error: Target closed' }]])
     error.mockRestore()
   })
   test('captures anyway when a request never finishes, logging what stayed open', async () => {
@@ -157,7 +163,7 @@ describe('public preview Worker', () => {
     await Promise.all(pending)
     expect(fields(response)).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: 'error', served: null })
     expect(await bytes(response)).toEqual(CARD)
-    expect(error.mock.calls).toEqual([['Public page preview failed', { view: '/', error: 'Error: Unable to create new browser: code: 429' }]])
+    expect(error.mock.calls).toEqual([['Public page preview failed', { kind: 'capture', view: '/', error: 'Error: Unable to create new browser: code: 429' }]])
     expect([...stored.keys()]).toEqual([])
     error.mockRestore()
   })
@@ -223,7 +229,7 @@ describe('public preview Worker', () => {
     await vi.advanceTimersByTimeAsync(10000)
     const first = await serving
     expect({ ...fields(first), stale: first.headers.get('x-preview-stale'), bytes: await bytes(first) }).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: null, served: 'stale', stale: 'slow', bytes: CARD })
-    expect(warn.mock.calls).toEqual([['Preview capture missed its deadline; serving the stored one', { view: '/health', deadlineMs: 10000 }]])
+    expect(warn.mock.calls).toEqual([['Preview missed its deadline; serving the stored one', { kind: 'capture', view: '/health', deadlineMs: 10000 }]])
     release()
     await Promise.all(pending)
     const next = await servePublicPage(request, env, ctx)
@@ -238,8 +244,41 @@ describe('public preview Worker', () => {
     const first = await servePublicPage(new Request('https://ctbk.dev/og.jpg?view=%2Fhealth'), env, ctx)
     await Promise.all(pending)
     expect({ ...fields(first), stale: first.headers.get('x-preview-stale'), bytes: await bytes(first) }).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=60', partial: null, fallback: null, served: 'stale', stale: 'error', bytes: CARD })
-    expect(error.mock.calls).toEqual([['Public page preview failed', { view: '/health', error: 'Error: Unable to create new browser: code: 429' }]])
+    expect(error.mock.calls).toEqual([['Public page preview failed', { kind: 'capture', view: '/health', error: 'Error: Unable to create new browser: code: 429' }]])
     expect(await bytes(stored.get('https://ctbk.dev/og.jpg?view=%2Fhealth')!.clone())).toEqual(CARD)
+    error.mockRestore()
+  })
+  test('draws a homepage chart view as a share card, stored per view, without a browser', async () => {
+    const { env, ctx, stored, pending, limit } = runtime()
+    card.render.mockResolvedValue({ png: new Uint8Array(PNG), timing: CARD_TIMING })
+    const request = new Request('https://ctbk.dev/og.png?view=%2F%3Fs%3Db%26y%3Dm&v=caller-cache-bust')
+    const response = await servePublicPage(request, env, ctx, cards)
+    await Promise.all(pending)
+    expect({ ...fields(response), bytes: await bytes(response), timing: response.headers.get('x-preview-timing') }).toEqual({
+      status: 200, type: 'image/png', cache: 'public, max-age=3600', partial: null, fallback: null, served: 'miss', bytes: PNG, timing: 'data;dur=0, layout;dur=0, raster;dur=0',
+    })
+    expect(card.render.mock.calls.map(([view, , wasm]) => [(view as URL).href, wasm])).toEqual([['https://ctbk.dev/?s=b&y=m', WASM]])
+    expect([...stored.keys()]).toEqual(['https://ctbk.dev/og.png?view=%2F%3Fs%3Db%26y%3Dm'])
+    const cached = await servePublicPage(request, env, ctx, cards)
+    expect({ ...fields(cached), bytes: await bytes(cached) }).toEqual({ status: 200, type: 'image/png', cache: 'public, max-age=3600', partial: null, fallback: null, served: 'hit', bytes: PNG })
+    expect({ cards: card.render.mock.calls.length, launches: capture.launch.mock.calls.length, limits: limit.mock.calls.length }).toEqual({ cards: 1, launches: 0, limits: 0 })
+  })
+  test('captures a view without a card in the browser, even at its card URL', async () => {
+    const { env, ctx, stored, pending } = runtime()
+    const response = await servePublicPage(new Request('https://ctbk.dev/og.png?view=%2Fstations'), env, ctx, cards)
+    await Promise.all(pending)
+    expect({ ...fields(response), bytes: await bytes(response) }).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=3600', partial: null, fallback: null, served: 'miss', bytes: SHOT })
+    expect({ cards: card.render.mock.calls.length, stored: [...stored.keys()] }).toEqual({ cards: 0, stored: ['https://ctbk.dev/og.jpg?view=%2Fstations'] })
+  })
+  test('falls back to the browser capture when a card fails and none is stored', async () => {
+    const { env, ctx, stored, pending } = runtime()
+    card.render.mockRejectedValue(new Error('/api/rides: HTTP 503'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await servePublicPage(new Request('https://ctbk.dev/og.png?view=%2F'), env, ctx, cards)
+    await Promise.all(pending)
+    expect({ ...fields(response), bytes: await bytes(response) }).toEqual({ status: 200, type: 'image/jpeg', cache: 'public, max-age=3600', partial: null, fallback: null, served: 'miss', bytes: SHOT })
+    expect(error.mock.calls).toEqual([['Public page preview failed', { kind: 'card', view: '/', error: 'Error: /api/rides: HTTP 503' }]])
+    expect([...stored.keys()]).toEqual(['https://ctbk.dev/og.jpg?view=%2F'])
     error.mockRestore()
   })
 })

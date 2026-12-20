@@ -14,7 +14,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { dbgFetch } from '../lib/dbg'
 import { API_BASE, durationToS } from './stations'
-import type { Anchor } from './ridesV1'
+import type { Anchor } from './rides'
 
 const { ceil, max: mathMax, round } = Math
 

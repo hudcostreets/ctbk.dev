@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["server/page-previews.ts", "server/public-worker.ts", "src/lib/pagePreview.ts"]
+  "include": ["server/page-previews.ts", "server/public-worker.ts", "server/wasm.d.ts", "src/lib/pagePreview.ts"]
 }
