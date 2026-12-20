@@ -1,7 +1,8 @@
 /** Public URL state shared by metadata generation and the capture renderer. */
 import { pageSectionLabel, pageSections } from './pageSections'
+import { urlTheme } from '../contexts/theme'
 const PUBLIC_PATH = /^(?:\/(?:v2|stations|timelapse|movie|health(?:\/feed)?|pipeline)?|\/(?:s|stations)\/[a-zA-Z0-9+._-]+)$/
-const VISUAL_KEYS = new Set(('section theme y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to').split(' '))
+const VISUAL_KEYS = new Set(('section y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to').split(' '))
 export const PREVIEW_WIDTH = 1200
 export const PREVIEW_HEIGHT = 630
 export const PREVIEW_TTL = 3600
@@ -13,10 +14,10 @@ export function publicView(input: URL): URL | null {
   const sections = pageSections(input.pathname)
   for (const [key, value] of input.searchParams) {
     if (key === 'section' && !sections.some(section => section.id === value)) continue
-    // Dark is the default (`DEFAULT_THEME`), so only `light` changes the image.
-    if (key === 'theme' && value !== 'light') continue
     if (VISUAL_KEYS.has(key) && value.length <= 1024) url.searchParams.append(key, value)
   }
+  // Dark is the default (`DEFAULT_THEME`), so only light changes the image.
+  if (urlTheme(input.searchParams) === 'light') url.searchParams.set('lm', '')
   // Backend selection is a known public enum/flag, never an arbitrary URL.
   const api = input.searchParams.get('api')
   if ((input.pathname === '/' || input.pathname === '/v2') && (api === 'prod' || api === 'dev')) url.searchParams.set('api', api)

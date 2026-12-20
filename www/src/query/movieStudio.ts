@@ -1,6 +1,7 @@
 import { DAY_MS, formatT, formatYmd, frameIndex, frameStartMs, parseT, parseYmd } from './timelapseFrames'
 import { movieGrid } from './timelapseMovie'
 import { parseLength } from './timelapseLinked'
+import { THEME_PARAMS, urlTheme } from '../contexts/theme'
 import { canonBin } from '../lib/tlGrid'
 
 export type MovieSettings = { start: number; end: number; seconds: number; fps: number; width: number; height: number }
@@ -31,7 +32,8 @@ export function studioQuery(input: URLSearchParams, s: MovieSettings): URLSearch
   if (![s.width, s.height].every((n) => Number.isInteger(n) && n >= 256 && n <= 1920 && n % 2 === 0) || s.width * s.height > 2_073_600) throw new Error('Use even dimensions from 256 to 1920, up to 1920×1080 pixels.')
   const speed = (after - first) / s.seconds
   const grid = movieGrid(after - first, speed, s.fps)
-  for (const key of ['mv', 'pv', 'len', 'lru', 'fpb', 't', 'lp', 'job', '__og']) p.delete(key)
+  const light = urlTheme(p) === 'light'
+  for (const key of ['mv', 'pv', 'len', 'lru', 'fpb', 't', 'lp', 'job', '__og', ...THEME_PARAMS]) p.delete(key)
   p.set('b', bin)
   p.set('d', `${formatYmd(s.start)}-${formatYmd(s.end - 1)}`)
   p.set('clip', `${formatT(s.start)}-${formatT(s.end)}`)
@@ -40,6 +42,7 @@ export function studioQuery(input: URLSearchParams, s: MovieSettings): URLSearch
   p.set('mlen', String(grid.seconds))
   p.set('mw', String(s.width))
   p.set('mh', String(s.height))
+  if (light) p.set('lm', '')
   return p
 }
 

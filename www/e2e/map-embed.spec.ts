@@ -102,7 +102,7 @@ test.describe('Home map embed', () => {
     const url = new URL(href!, page.url())
     expect({ path: url.pathname, params: Object.fromEntries(url.searchParams) }).toEqual({
       path: '/stations',
-      params: { theme: 'light', sel: `${a.id},${b.id}`, ll: '40.758-73.965 12.00', m: manifest.latestMonth.slice(2) },
+      params: { sel: `${a.id},${b.id}`, ll: '40.758-73.965 12.00', m: manifest.latestMonth.slice(2) },
     })
   })
 })

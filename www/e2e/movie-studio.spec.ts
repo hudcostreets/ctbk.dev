@@ -26,7 +26,7 @@ test('movie preview steps, scrubs and exports the exact viewport and clip', asyn
     await route.fulfill({ status: 202, json: { id: 'test-job', state: 'queued', frame: 0, frames: 900 } })
   })
   await page.route('**/__movies/jobs/test-job', (route) => route.fulfill({ json: { id: 'test-job', state: 'complete', frame: 900, frames: 900 } }))
-  await page.goto('/movie?anim=1&b=1m&d=260929-260930&len=60&clip=260929T04-260930T04&ll=40.745-73.985+12.15&theme=dark&cfps=30')
+  await page.goto('/movie?anim=1&b=1m&d=260929-260930&len=60&clip=260929T04-260930T04&ll=40.745-73.985+12.15&dm&cfps=30')
   const frame = page.frameLocator('iframe')
   await expect(page.getByRole('button', { name: 'Play movie preview', exact: true })).toBeEnabled({ timeout: 120000 })
   await expect(frame.getByTestId('ride-active')).toHaveText('81 rides in progress')
@@ -50,7 +50,7 @@ test('movie preview steps, scrubs and exports the exact viewport and clip', asyn
   await page.getByRole('button', { name: 'Pause movie preview', exact: true }).click()
   await page.getByRole('button', { name: 'Export MP4', exact: true }).click()
   const { query } = submitted as { query: string }
-  expect(Object.fromEntries(new URLSearchParams(query))).toEqual({ anim: '1', b: '1m', d: '260929-260930', clip: '260929T04-260930T04', ll: '40.745000-73.985000 12.150', theme: 'dark', cfps: '30', sp: '48', mlen: '30', mw: '1080', mh: '1350' })
+  expect(Object.fromEntries(new URLSearchParams(query))).toEqual({ anim: '1', b: '1m', d: '260929-260930', clip: '260929T04-260930T04', ll: '40.745000-73.985000 12.150', cfps: '30', sp: '48', mlen: '30', mw: '1080', mh: '1350' })
   await expect(page.getByTestId('movie-export-status')).toHaveText('MP4 readyDownload MP4')
   await expect(page.getByRole('link', { name: 'Download MP4', exact: true })).toHaveAttribute('href', '/__movies/jobs/test-job/file?download=1')
   expect(errors).toEqual([])

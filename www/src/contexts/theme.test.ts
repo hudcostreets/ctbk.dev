@@ -13,12 +13,18 @@ describe('initialTheme', () => {
       ['', { [THEME_KEY]: 'system', [LEGACY_THEME_KEY]: 'light' }],
       ['', { [THEME_KEY]: 'light' }],
       ['', { [THEME_KEY]: 'bogus' }],
+      ['?lm', { [THEME_KEY]: 'dark' }],
+      ['?dm', { [THEME_KEY]: 'light' }],
+      ['?sys', { [THEME_KEY]: 'light' }],
+      ['?dm&lm', {}],
       ['?theme=light', { [THEME_KEY]: 'dark' }],
       ['?theme=dark', { [THEME_KEY]: 'light' }],
       ['?theme=system', { [THEME_KEY]: 'light' }],
     ]
     expect(cases.map(([search, entries]) => initialTheme(search, storage(entries)))).toEqual([
-      'dark', 'dark', 'light', 'dark', 'system', 'light', 'dark', 'light', 'dark', 'light',
+      'dark', 'dark', 'light', 'dark', 'system', 'light', 'dark',
+      'light', 'dark', 'system', 'light',
+      'light', 'dark', 'light',
     ])
   })
 })

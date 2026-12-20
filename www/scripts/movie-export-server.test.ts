@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream'
 import { ChildProcess } from 'node:child_process'
 import { movieExportMiddleware, type Launch } from './movie-export-server'
 
-const query = 'anim=1&b=1m&d=260929-260930&clip=260929T04-260930T04&ll=40.745-73.985+12.15&theme=dark&sp=48&cfps=30&mlen=30&mw=1080&mh=1350'
+const query = 'anim=1&b=1m&d=260929-260930&clip=260929T04-260930T04&ll=40.745-73.985+12.15&sp=48&cfps=30&mlen=30&mw=1080&mh=1350'
 describe('localhost movie export API', () => {
   let root: string, server: Server, origin: string, close: () => void
   let child: ChildProcess

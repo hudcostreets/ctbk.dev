@@ -5,6 +5,7 @@
 import { CARD_CHART, chartCardSvg, ensureWasm, FONT_FILES, fontMeasureText, parseFonts, svgToPng, type CardFonts, type CardInput } from './chart-card'
 import { defaultShowLegend, homeChartState, homeMonths, homeTheme, homeTitles, homeTraces, stackPercentsOf } from '../src/chart/homeChart'
 import { buildLayout } from '../src/chart/ymrgtb-layout'
+import { urlTheme } from '../src/contexts/theme'
 import { Regions } from '../src/data'
 import { fetchRides, regionCovers, RIDES_API, STATIONS_REGIONAL, type ApiTarget, type RegionCovers, type StationsRegional } from '../src/query/rides'
 import type { ProcessedRow } from '../src/chart/ymrgtb-traces'
@@ -58,7 +59,7 @@ function cardRides(env: CardEnv, origin: string, api: ApiTarget, now = Date.now(
 /** The card for a homepage view (`cardView`), from the page's rows. */
 export function homeCardInput(view: URL, data: ProcessedRow[]): CardInput {
   const state = homeChartState(view.searchParams)
-  const theme = homeTheme(view.searchParams.get('theme') !== 'light')
+  const theme = homeTheme(urlTheme(view.searchParams) !== 'light')
   const { traces, months } = homeTraces(data, state, homeMonths(data, state.dateRange), theme)
   const layout = buildLayout({
     months, plotWidth: CARD_CHART.width, stackPercents: stackPercentsOf(state), showLegend: defaultShowLegend(state),

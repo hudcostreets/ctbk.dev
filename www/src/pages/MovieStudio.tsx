@@ -23,7 +23,8 @@ export default function MovieStudio() {
   const [initial] = useState(() => studioDefaults(params))
   const [query, setQuery] = useState(() => {
     const p = studioQuery(params, initial)
-    p.set('theme', actualTheme)
+    if (actualTheme === 'light') p.set('lm', '')
+    else p.delete('lm')
     return p.toString()
   })
   const currentQuery = useRef(query)

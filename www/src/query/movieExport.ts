@@ -1,5 +1,6 @@
 import { studioDefaults, studioQuery, type MovieSettings } from './movieStudio'
 import { parseT } from './timelapseFrames'
+import { THEME_PARAMS } from '../contexts/theme'
 
 export type MovieJob = {
   id: string
@@ -23,7 +24,7 @@ export type MovieCapabilities = {
   email?: string
 }
 
-const allowedParams = new Set(['anim', 'b', 'd', 'clip', 'sp', 'cfps', 'mlen', 'mw', 'mh', 'll', 'theme', 'flow', 'clr', 'trail', 'w', 'wk', 'st', 'sz', 'src', 'cap'])
+const allowedParams = new Set(['anim', 'b', 'd', 'clip', 'sp', 'cfps', 'mlen', 'mw', 'mh', 'll', ...THEME_PARAMS, 'flow', 'clr', 'trail', 'w', 'wk', 'st', 'sz', 'src', 'cap'])
 
 /** The browser, local renderer and hosted queue share one immutable render plan. */
 export function movieRequest(input: unknown): { query: string; settings: MovieSettings } {

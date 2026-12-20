@@ -22,26 +22,26 @@ test('section links preserve chart filters and reader scrolling updates the shar
 })
 
 test('Pipeline and health sections restore from server-visible links', async ({ page }) => {
-  for (const path of ['/pipeline?section=source-data&theme=dark&__og=1', '/health?section=feed&theme=dark&__og=1']) {
+  for (const path of ['/pipeline?section=source-data&dm&__og=1', '/health?section=feed&dm&__og=1']) {
     await page.goto(path)
     const section = new URL(page.url()).searchParams.get('section')!
     await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', undefined, { timeout: 30000 })
     await expect.poll(() => page.locator(`[id="${section}"]`).evaluate(el => Math.round(el.getBoundingClientRect().top))).toBe(0)
-    expect(await page.evaluate(() => ({ section: new URLSearchParams(location.search).get('section'), theme: new URLSearchParams(location.search).get('theme') }))).toEqual({ section, theme: 'dark' })
+    expect(await page.evaluate(() => ({ section: new URLSearchParams(location.search).get('section'), dm: new URLSearchParams(location.search).has('dm') }))).toEqual({ section, dm: true })
   }
-  await page.goto('/pipeline?theme=dark#serving')
+  await page.goto('/pipeline?dm#serving')
   await expect.poll(() => page.evaluate(() => ({ section: new URLSearchParams(location.search).get('section'), hash: location.hash }))).toEqual({ section: 'serving', hash: '' })
-  await expect(page.getByRole('link', { name: 'Source Data', exact: true })).toHaveAttribute('href', '/pipeline?theme=dark&section=source-data')
+  await expect(page.getByRole('link', { name: 'Source Data', exact: true })).toHaveAttribute('href', '/pipeline?section=source-data&dm')
 })
 
 test('feed metrics share section, range and width without clearing other params', async ({ page }) => {
-  await page.goto('/health/feed?section=intervals&from=2026-10-18&to=2026-10-19&wide&theme=dark&__og=1')
+  await page.goto('/health/feed?section=intervals&from=2026-10-18&to=2026-10-19&wide&dm&__og=1')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true')
   await expect.poll(() => anchorDistance(page, 'intervals')).toBe(0)
   await page.getByRole('button', { name: '▣ wide', exact: true }).click()
-  expect(await page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))).toEqual({ section: 'intervals', from: '2026-10-18', to: '2026-10-19', theme: 'dark', __og: '1' })
+  expect(await page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))).toEqual({ section: 'intervals', from: '2026-10-18', to: '2026-10-19', dm: '', __og: '1' })
   await page.getByRole('button', { name: '7d', exact: true }).click()
-  expect(await page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))).toEqual({ section: 'intervals', theme: 'dark', __og: '1', span: '7d' })
+  expect(await page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))).toEqual({ section: 'intervals', dm: '', __og: '1', span: '7d' })
   await page.reload()
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true')
   await expect.poll(() => anchorDistance(page, 'intervals')).toBe(0)
@@ -49,7 +49,7 @@ test('feed metrics share section, range and width without clearing other params'
 
 test('station trip section survives canonical redirects and preserves chart filters', async ({ page }) => {
   test.setTimeout(60000)
-  await page.goto('/s/JC014?r=2h&section=trips&ts=b&theme=dark&__og=1')
+  await page.goto('/s/JC014?r=2h&section=trips&ts=b&dm&__og=1')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', undefined, { timeout: 45000 })
   await expect(page.locator('#trips .js-plotly-plot')).toHaveCount(1)
   await expect.poll(() => page.locator('#trips').evaluate(el => Math.round(el.getBoundingClientRect().top))).toBe(0)
@@ -78,14 +78,14 @@ test('a homepage capture loads only what is inside its frame', async ({ page }) 
 })
 
 test('embedded map links and reload preserve selection, camera, and Home filters', async ({ page }) => {
-  await page.goto('/?r=jh&s=b&section=map&mapSel=JC014,JC009&mapLl=40.724-74.04+14.00&theme=dark&__og=1')
+  await page.goto('/?r=jh&s=b&section=map&mapSel=JC014,JC009&mapLl=40.724-74.04+14.00&dm&__og=1')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true')
   await expect(page.getByTestId('source-info').getByText('2 selected sources', { exact: true })).toHaveCount(1)
   const compare = page.getByRole('link', { name: 'Compare on the stations page →' })
   const fullscreen = page.getByRole('link', { name: 'Full screen version →' })
   const manifest = await (await page.request.get('/assets/station-urls.json')).json()
   const before = await fullscreen.getAttribute('href')
-  expect(before).toBe(`/stations?theme=dark&sel=JC014%2CJC009&ll=40.724-74.040+14.00&m=${manifest.latestMonth.slice(2)}`)
+  expect(before).toBe(`/stations?sel=JC014%2CJC009&ll=40.724-74.040+14.00&m=${manifest.latestMonth.slice(2)}`)
   await expect(compare).toHaveAttribute('href', before!)
   const canvas = page.locator('.maplibregl-canvas').first()
   const box = await canvas.boundingBox()

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { movieJobs, MOVIE_LIMITS, MovieRendererMissing, MovieSubmissionRejected, type MovieAudit, type MovieIdentity, type MovieRenderer, type MovieStore, type StoredMovie } from './movie-jobs'
 
-const query = 'anim=1&b=1m&d=260929-260930&clip=260929T04-260930T04&ll=40.745-73.985+12.15&theme=dark&sp=48&cfps=30&mlen=30&mw=1080&mh=1350'
+const query = 'anim=1&b=1m&d=260929-260930&clip=260929T04-260930T04&ll=40.745-73.985+12.15&sp=48&cfps=30&mlen=30&mw=1080&mh=1350'
 const job: StoredMovie = { id: '00000000-0000-0000-0000-000000000001', owner: 'viewer@example.test', state: 'queued', frame: 0, frames: 900, width: 1080, height: 1350, fps: 30, seconds: 30, query, createdAt: '2026-10-20T12:00:00.000Z' }
 describe('hosted movie jobs', () => {
   let identity: MovieIdentity | null

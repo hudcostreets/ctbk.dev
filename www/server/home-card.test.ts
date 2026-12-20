@@ -51,8 +51,8 @@ describe('homepage share card', () => {
   })
   test('is dark unless the view asks for light', () => {
     const rows = RECORDS.map(r => apiRowToProcessed(r, 'NYC'))
-    const dark = ['/', '/?theme=light', '/?theme=dark'].map(path => homeCardInput(new URL(path, 'https://ctbk.dev'), rows).isDark)
-    expect(dark).toEqual([true, false, true])
+    const dark = ['/', '/?lm', '/?dm', '/?theme=light'].map(path => homeCardInput(new URL(path, 'https://ctbk.dev'), rows).isDark)
+    expect(dark).toEqual([true, false, true, false])
   })
   test('keeps the legend clear of the date labels, at every tick spacing', () => {
     // Monthly data from 2013-06 to 2026-11, stacked by region

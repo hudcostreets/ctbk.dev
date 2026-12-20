@@ -15,7 +15,7 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => initialTheme(window.location.search, localStorage))
 
-  /** A visitor's pick persists; the default and a `?theme=` link don't. */
+  /** A visitor's pick persists; the default and a `?lm` / `?dm` / `?sys` link don't. */
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next)
     localStorage.setItem(THEME_KEY, next)

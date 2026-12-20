@@ -28,15 +28,15 @@ describe('public page previews', () => {
     ])
   })
   test('keeps only a light theme, since dark is the default', () => {
-    const views = ['/?theme=light&y=m', '/?theme=dark&y=m', '/?theme=system&y=m', '/?y=m']
-    expect(views.map(path => publicView(new URL(path, 'https://ctbk.dev'))!.search)).toEqual(['?theme=light&y=m', '?y=m', '?y=m', '?y=m'])
+    const views = ['/?lm&y=m', '/?dm&y=m', '/?sys&y=m', '/?theme=light&y=m', '/?theme=dark&y=m', '/?y=m']
+    expect(views.map(path => publicView(new URL(path, 'https://ctbk.dev'))!.search)).toEqual(['?lm=&y=m', '?y=m', '?y=m', '?lm=&y=m', '?y=m', '?y=m'])
   })
   test('movie preview captures its public renderer and preserves viewport and clip', () => {
     expect(captureView(new URL('https://ctbk.dev/movie?anim&clip=260929T04-260930T04&ll=40.7,-74,12')).href).toBe('https://ctbk.dev/movie?anim=&clip=260929T04-260930T04&ll=40.7%2C-74%2C12&__og=1')
   })
   test('long public pages preserve valid plot sections and range filters while rejecting unknown anchors', () => {
     const views = [
-      'https://ctbk.dev/health?section=feed&theme=dark',
+      'https://ctbk.dev/health?section=feed&dm',
       'https://ctbk.dev/health/feed?section=intervals&from=2026-10-18&to=2026-10-19&wide',
       'https://ctbk.dev/pipeline?section=serving',
       'https://ctbk.dev/s/Columbus%2BDrive?section=trips&ts=b',
