@@ -13,6 +13,8 @@ export function publicView(input: URL): URL | null {
   const sections = pageSections(input.pathname)
   for (const [key, value] of input.searchParams) {
     if (key === 'section' && !sections.some(section => section.id === value)) continue
+    // Dark is the default (`DEFAULT_THEME`), so only `light` changes the image.
+    if (key === 'theme' && value !== 'light') continue
     if (VISUAL_KEYS.has(key) && value.length <= 1024) url.searchParams.append(key, value)
   }
   // Backend selection is a known public enum/flag, never an arbitrary URL.

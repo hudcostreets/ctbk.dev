@@ -106,7 +106,7 @@ export function useKeyboardShortcuts({
 
   // Other (shift+ prefix)
   useAction('other:settings', { label: 'Toggle controls panel', group: 'Other', defaultBindings: ['shift+c'], handler: () => setControlsOpen(!controlsOpen) })
-  useAction('other:theme', { label: 'Cycle theme (system/light/dark)', group: 'Other', defaultBindings: ['shift+t'], handler: toggleTheme })
+  useAction('other:theme', { label: 'Cycle theme (dark/light/system)', group: 'Other', defaultBindings: ['shift+t'], handler: toggleTheme })
 
   // Region toggles
   useAction('region:jc', { label: 'Toggle region: Jersey City', group: 'Region', defaultBindings: ['j'], handler: () => setRegions(toggleItem(regions, 'JC')) })

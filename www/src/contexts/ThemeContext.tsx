@@ -1,6 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
+import { initialTheme, LEGACY_THEME_KEY, NEXT_THEME, THEME_KEY, type Theme } from './theme'
 
-export type Theme = 'light' | 'dark' | 'system'
+export type { Theme }
 
 interface ThemeContextType {
   theme: Theme
@@ -11,22 +12,15 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 
-// Check URL param for theme override (?theme=light or ?theme=dark)
-function getUrlThemeOverride(): Theme | null {
-  const params = new URLSearchParams(window.location.search)
-  const theme = params.get('theme')
-  if (theme === 'light' || theme === 'dark') return theme
-  return null
-}
-
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    // URL param takes precedence over localStorage
-    const urlTheme = getUrlThemeOverride()
-    if (urlTheme) return urlTheme
-    const stored = localStorage.getItem('ctbk-theme')
-    return (stored as Theme) || 'system'
-  })
+  const [theme, setThemeState] = useState<Theme>(() => initialTheme(window.location.search, localStorage))
+
+  /** A visitor's pick persists; the default and a `?theme=` link don't. */
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next)
+    localStorage.setItem(THEME_KEY, next)
+    localStorage.removeItem(LEGACY_THEME_KEY)
+  }, [])
 
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(() => {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -34,11 +28,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const actualTheme = theme === 'system' ? systemTheme : theme
 
-  const toggleTheme = useCallback(() => {
-    // Cycle: system -> light -> dark -> system
-    const next: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' }
-    setTheme(next[theme])
-  }, [theme])
+  const toggleTheme = useCallback(() => setTheme(NEXT_THEME[theme]), [theme, setTheme])
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
@@ -51,9 +41,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    localStorage.setItem('ctbk-theme', theme)
     document.documentElement.setAttribute('data-theme', actualTheme)
-  }, [theme, actualTheme])
+  }, [actualTheme])
 
   return (
     <ThemeContext.Provider value={{ theme, actualTheme, setTheme, toggleTheme }}>

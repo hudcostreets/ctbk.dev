@@ -234,6 +234,8 @@
 !src/components/timelapse/useTimelapse.ts
 !src/contexts/FlagsContext.tsx
 !src/contexts/ThemeContext.tsx
+!src/contexts/theme.test.ts
+!src/contexts/theme.ts
 !src/controls.module.css
 !src/data.ts
 !src/date-range.ts

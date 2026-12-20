@@ -22,24 +22,24 @@ const GITHUB: SpeedDialAction = {
   external: true,
 }
 
-const THEMES: Record<Theme, { next: Theme, label: string, icon: JSX.Element }> = {
-  system: { next: 'light', label: 'System', icon: <MdBrightnessAuto /> },
-  light: { next: 'dark', label: 'Light', icon: <MdLightMode /> },
-  dark: { next: 'system', label: 'Dark', icon: <MdDarkMode /> },
+const THEMES: Record<Theme, { label: string, icon: JSX.Element }> = {
+  dark: { label: 'Dark', icon: <MdDarkMode /> },
+  light: { label: 'Light', icon: <MdLightMode /> },
+  system: { label: 'System', icon: <MdBrightnessAuto /> },
 }
 
 export function AppSpeedDial(props: Props) {
   const capture = useCaptureMode()
-  const { theme, setTheme } = useTheme()
+  const { theme, toggleTheme } = useTheme()
   const actions = useMemo((): SpeedDialAction[] => [
     GITHUB,
     {
       key: 'theme',
       label: `Theme: ${THEMES[theme].label} (click to cycle)`,
       icon: THEMES[theme].icon,
-      onClick: () => setTheme(THEMES[theme].next),
+      onClick: toggleTheme,
     },
-  ], [theme, setTheme])
+  ], [theme, toggleTheme])
   if (capture) return null
   return <SpeedDial actions={actions} TooltipRenderer={SpeedDialTip} {...props} />
 }

@@ -16,10 +16,15 @@
     <!-- Prevent FOUC: set theme and critical CSS before React loads -->
     <script>
       (function() {
-        // Check URL param first (?theme=light or ?theme=dark)
-        var params = new URLSearchParams(window.location.search);
-        var urlTheme = params.get('theme');
-        var theme = (urlTheme === 'light' || urlTheme === 'dark') ? urlTheme : localStorage.getItem('ctbk-theme') || 'system';
+        // `initialTheme` (src/contexts/theme.ts): ?theme=light|dark, the visitor's pick, a
+        // light/dark under the old key, else dark.
+        var url = new URLSearchParams(window.location.search).get('theme');
+        var stored = localStorage.getItem('ctbk:theme');
+        var legacy = localStorage.getItem('ctbk-theme');
+        var theme = (url === 'light' || url === 'dark') ? url
+          : (stored === 'light' || stored === 'dark' || stored === 'system') ? stored
+          : (legacy === 'light' || legacy === 'dark') ? legacy
+          : 'dark';
         var actual = theme;
         if (theme === 'system') {
           actual = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';

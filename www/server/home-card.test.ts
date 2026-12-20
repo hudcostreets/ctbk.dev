@@ -49,6 +49,11 @@ describe('homepage share card', () => {
       'Classic', 'Classic (12mo)', 'Electric', 'Electric (12mo)',
     ])
   })
+  test('is dark unless the view asks for light', () => {
+    const rows = RECORDS.map(r => apiRowToProcessed(r, 'NYC'))
+    const dark = ['/', '/?theme=light', '/?theme=dark'].map(path => homeCardInput(new URL(path, 'https://ctbk.dev'), rows).isDark)
+    expect(dark).toEqual([true, false, true])
+  })
   test('keeps the legend clear of the date labels, at every tick spacing', () => {
     // Monthly data from 2013-06 to 2026-11, stacked by region
     const records = Array.from({ length: 162 }, (_, i) => ({ dt: Date.UTC(2013, 5 + i), gender: 'unknown', user_type: 'Subscriber', bike_type: 'classic_bike', count: 1000 + i, duration: 60_000 }))

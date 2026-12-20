@@ -103,7 +103,7 @@ export function useStationsKeyboardShortcuts({
   })
 
   useAction('stations:theme', {
-    label: 'Theme (system/light/dark)',
+    label: 'Theme (dark/light/system)',
     group: 'Other',
     defaultBindings: ['t'],
     handler: toggleTheme,
