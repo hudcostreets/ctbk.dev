@@ -68,6 +68,15 @@ test('capture readiness waits for the real chart and legacy heading links become
   await expect(page.getByText('Bike Type', { exact: true })).toHaveCount(0)
 })
 
+test('a homepage capture loads only what is inside its frame', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 630 })
+  const offFrame: string[] = []
+  page.on('request', request => { if (request.url().includes('/api/avail-v3')) offFrame.push(new URL(request.url()).pathname) })
+  await page.goto('/?__og=1&screenshot')
+  await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', undefined, { timeout: 30000 })
+  expect({ offFrame, map: await page.locator('.maplibregl-canvas').count(), states: await page.locator('[data-smg]').count() }).toEqual({ offFrame: [], map: 0, states: 0 })
+})
+
 test('embedded map links and reload preserve selection, camera, and Home filters', async ({ page }) => {
   await page.goto('/?r=jh&s=b&section=map&mapSel=JC014,JC009&mapLl=40.724-74.04+14.00&theme=dark&__og=1')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true')

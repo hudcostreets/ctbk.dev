@@ -110,6 +110,7 @@
 !scripts/movie-export-server.test.ts
 !scripts/movie-export-server.ts
 !scripts/movie-smoke.mjs
+!scripts/og-profile.mjs
 !scripts/og-smoke.mjs
 !scripts/push-screenshots.py
 !scripts/render-timelapse.mjs

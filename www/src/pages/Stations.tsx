@@ -20,6 +20,7 @@ import { useCanHover, useWide } from '../lib/useMediaQuery'
 import { useTotalsQuery, type Side } from '../query/rollups'
 import { assignRoutes, useFlowRoutes, useSystemFlows } from '../query/flowRoutes'
 import { timeRangeParam } from '../time-range'
+import { hasWebGL } from '../lib/webgl'
 import css from "../stations.module.css"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -43,7 +44,7 @@ const StationsTimeMode = lazy(() => import('../components/StationsTimeMode'))
 
 /** `?gl=`: the GL map (deck.gl + MapLibre) is the default; `?gl=0` falls back
  *  to the Leaflet `StationMap`. Old `?gl=1` (and bare `?gl`) links still
- *  decode to GL. */
+ *  decode to GL. Without WebGL, the page uses Leaflet regardless. */
 const glParam: Param<boolean> = {
   encode: (v) => (v ? undefined : '0'),
   decode: (raw) => raw !== '0' && raw !== 'false',
@@ -153,7 +154,10 @@ export default function Stations() {
   const [flow, setFlow] = useUrlState('flow', stringParam())
   const [network, setNetwork] = useUrlState('network', boolParam)
   const streetRoutes = flow === 'routes'
-  const [gl] = useUrlState('gl', glParam)
+  // Without WebGL (some browsers; Cloudflare's preview renderer) the GL map
+  // can't draw, so the Leaflet map stands in.
+  const [glWanted] = useUrlState('gl', glParam)
+  const gl = glWanted && hasWebGL()
   // Time mode (GL only): `/api/tl` frames drive the circles, with the
   // timelapse dock (`StationsTimeMode`, lazy); `b`/`d`/`tt`/`sp`/`st`/`lp`/`sz`
   // hold its state (`tt`, not `t`: that's the tile code here).

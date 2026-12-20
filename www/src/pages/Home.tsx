@@ -15,7 +15,7 @@ import { useSectionSpy } from 'use-prms/sections'
 import { embedViewParam } from '../query/embedMap'
 import { selParam } from '../lib/mapSelection'
 import { PlotRelayoutEvent } from 'plotly.js'
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plot } from 'pltly/react'
 import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import css from "../index.module.css"
@@ -83,26 +83,31 @@ export const RideableTypesExample = "/?y=m&s=b&rt=ce&d=2002-"
 
 const StationMapEmbed = lazy(() => import("../components/StationMapEmbed"))
 
+/** Mounts `children` once they near the viewport, so a below-the-fold panel
+ *  loads (and fetches) only on approach. A capture (`__og`, `?screenshot`)
+ *  mounts only what's inside its frame, so off-frame queries don't hold up
+ *  `ogReady`; while `capturing` (the capture's target section), the
+ *  placeholder reports not-ready until the real content replaces it. */
+function WhenInView({ section, margin, placeholder, children }: { section: string; margin: string; placeholder: string; children: ReactNode }) {
+  const capture = useCaptureMode()
+  const location = useLocation()
+  const capturing = new URLSearchParams(location.search).get('section') === section
+  const [ref, isInView] = useIsInView<HTMLDivElement>(capture ? '0px' : margin)
+  const empty = <div className={placeholder} data-og-page-ready={capturing ? false : undefined} />
+  return <div ref={ref}>{isInView ? <Suspense fallback={empty}>{children}</Suspense> : empty}</div>
+}
+
 function LazyStationMap() {
   const [selection, setSelection] = useUrlState('mapSel', selParam, { push: true })
   const [view, setView] = useUrlState('mapLl', embedViewParam)
-  const location = useLocation()
-  const capturingMap = new URLSearchParams(location.search).get('section') === 'map'
+  const fullScreen = (href: string) => <Link to={href}>Full screen version →</Link>
   // Small lead margin: the GL map's chunks (deck.gl + MapLibre, ~0.5 MB gz)
   // should load only once the map is about to scroll into view, not with the
   // above-the-fold content (the map starts ~850px down on desktop and phone).
-  const [ref, isInView] = useIsInView<HTMLDivElement>('100px')
-  const fullScreen = (href: string) => <Link to={href}>Full screen version →</Link>
   return (
-    <div ref={ref}>
-      {isInView ? (
-        <Suspense fallback={<div className={css.map} data-og-page-ready={capturingMap ? false : undefined} />}>
-          <StationMapEmbed mapClassName={css.map} captionTrailing={fullScreen} selection={selection} onSelectionChange={setSelection} view={view} onViewChange={setView} />
-        </Suspense>
-      ) : (
-        <div className={css.map} data-og-page-ready={capturingMap ? false : undefined} />
-      )}
-    </div>
+    <WhenInView section="map" margin="100px" placeholder={css.map}>
+      <StationMapEmbed mapClassName={css.map} captionTrailing={fullScreen} selection={selection} onSelectionChange={setSelection} view={view} onViewChange={setView} />
+    </WhenInView>
   )
 }
 
@@ -512,18 +517,20 @@ export default function Home() {
 
           <h3 id="states">Station states</h3>
           <p>Every station-minute since April 2026, classified from the live GBFS feed: OK, no e-bikes, full, empty, offline, or unmeasured (drag to pan; click a legend entry to solo it). Rebuilt daily from the <Link to="/health/feed">feed archive</Link>.</p>
-          <BrushProvider>
-            <SmgPanel
-              sel={SMG_SYSTEM_SEL}
-              fromS={smgFromS}
-              toS={smgToS}
-              onPan={onSmgPan}
-              clampMinS={SMG_GENESIS_S}
-              clampMaxS={smgNowS}
-              height={300}
-              toolbar={<RangeWidthControl value={smgRange} onChange={setSmgRange} presets={SMG_RANGE_PRESETS} />}
-            />
-          </BrushProvider>
+          <WhenInView section="states" margin="600px" placeholder={css.statesPlaceholder}>
+            <BrushProvider>
+              <SmgPanel
+                sel={SMG_SYSTEM_SEL}
+                fromS={smgFromS}
+                toS={smgToS}
+                onPan={onSmgPan}
+                clampMinS={SMG_GENESIS_S}
+                clampMaxS={smgNowS}
+                height={300}
+                toolbar={<RangeWidthControl value={smgRange} onChange={setSmgRange} presets={SMG_RANGE_PRESETS} />}
+              />
+            </BrushProvider>
+          </WhenInView>
 
           <hr />
 

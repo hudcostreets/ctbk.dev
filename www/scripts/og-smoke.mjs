@@ -2,8 +2,11 @@
 /**
  * Link-preview check: for each view, read the page's `og:image` and require a
  * real 1200x630 JPEG capture, not the fallback site card (`x-preview-fallback`)
- * nor a capture that never reached `ogReady` (`x-preview-partial`). Runs after
- * each www deploy, which also warms the new deploy's preview cache.
+ * nor a capture that never reached `ogReady` (`x-preview-partial`), nor an
+ * older stored one standing in for a fresh capture that failed or was slow
+ * (`x-preview-cache: stale`; retried until the fresh one lands), nor one taken
+ * by an earlier deploy. Runs after each www deploy, which also warms the new
+ * deploy's previews.
  *
  *   node scripts/og-smoke.mjs https://ctbk.dev [view ...]   # default views: / /stations
  */
@@ -41,16 +44,21 @@ async function check(view) {
   const secs = ((Date.now() - start) / 1000).toFixed(1)
   const type = response.headers.get('content-type')
   const fallback = response.headers.get('x-preview-fallback')
+  const served = response.headers.get('x-preview-cache')
+  const version = response.headers.get('x-preview-version')
   const size = jpegSize(buf)
   const problems = [
     response.status !== 200 && `status ${response.status}`,
     type !== 'image/jpeg' && `content-type ${type}`,
     fallback && `fallback card (${fallback})`,
     response.headers.get('x-preview-partial') && 'captured before ogReady',
+    served === 'stale' && `stale capture (${response.headers.get('x-preview-stale')})`,
+    !fallback && version !== new URL(image).searchParams.get('v') && `captured by deploy ${version}`,
     !size ? 'not a JPEG' : (size.width !== 1200 || size.height !== 630) && `${size.width}x${size.height}`,
   ].filter(Boolean)
-  const detail = `${image} (${secs}s, ${buf.length} bytes)`
-  if (problems.length) return { retry: fallback === 'busy' || fallback === 'rate-limited', message: `${problems.join(', ')}: ${detail}` }
+  const detail = `${image} (${secs}s, ${buf.length} bytes, ${served ?? 'uncached'}; capture: ${response.headers.get('x-preview-timing') ?? '-'})`
+  // Busy, rate-limited and stale responses each clear on their own.
+  if (problems.length) return { retry: ['busy', 'rate-limited'].includes(fallback) || served === 'stale', message: `${problems.join(', ')}: ${detail}` }
   console.log(`OK    ${view}  ${detail}`)
   return null
 }
@@ -58,13 +66,14 @@ async function check(view) {
 let failed = 0
 for (const view of views) {
   let result = await check(view)
-  if (result?.retry) {
-    await sleep(15000)
+  for (let attempt = 1; result?.retry && attempt <= 6; attempt += 1) {
+    console.log(`WAIT  ${view}  ${result.message}`)
+    await sleep(10000)
     result = await check(view)
   }
   if (result) {
     failed += 1
-    console.log(`FAIL  ${view}  ${typeof result === 'string' ? result : result.message}`)
+    console.log(`FAIL  ${view}  ${result.message}`)
   }
 }
 process.exit(failed ? 1 : 0)

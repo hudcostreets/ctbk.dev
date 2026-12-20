@@ -39,6 +39,18 @@
     min-height: 10em;
 }
 
+/* The Station states panel's rendered height (toolbar, chart, legend), held
+   until it mounts so sections below it don't move. */
+.statesPlaceholder {
+    width: 100%;
+    height: 403px;
+}
+@media (max-width: 600px) {
+    .statesPlaceholder {
+        height: 459px;
+    }
+}
+
 /* Full width (`.main` centers its children), with symmetric side room so the
    centered title never runs under the download icon at its right. */
 .titleContainer {
