@@ -1,4 +1,5 @@
 export { BlueskyIcon } from './Bluesky'
+export { ChangesIcon } from './Changes'
 export { CommandIcon } from './Command'
 export { GitHubIcon } from './GitHub'
 export { HealthIcon } from './Health'

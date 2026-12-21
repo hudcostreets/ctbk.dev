@@ -1,8 +1,8 @@
 /** Public URL state shared by metadata generation and the capture renderer. */
 import { pageSectionLabel, pageSections } from './pageSections'
 import { urlTheme } from '../contexts/theme'
-const PUBLIC_PATH = /^(?:\/(?:v2|stations|timelapse|movie|health(?:\/feed)?|pipeline)?|\/(?:s|stations)\/[a-zA-Z0-9+._-]+)$/
-const VISUAL_KEYS = new Set(('section y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to').split(' '))
+const PUBLIC_PATH = /^(?:\/(?:v2|stations|changes|timelapse|movie|health(?:\/feed)?|pipeline)?|\/(?:s|stations)\/[a-zA-Z0-9+._-]+)$/
+const VISUAL_KEYS = new Set(('section y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to k').split(' '))
 export const PREVIEW_WIDTH = 1200
 export const PREVIEW_HEIGHT = 630
 export const PREVIEW_TTL = 3600
@@ -32,6 +32,7 @@ export function previewTitle(view: URL): string {
     return ({ map: 'Citi Bike stations and destinations', states: 'Citi Bike station states', pipeline: 'Citi Bike data pipeline' } as Record<string, string>)[section ?? ''] ?? 'Citi Bike rides'
   }
   if (view.pathname === '/stations') return 'Citi Bike station map'
+  if (view.pathname === '/changes') return 'Citi Bike station changes'
   if (view.pathname === '/timelapse' || view.pathname === '/movie') return view.searchParams.has('anim') ? 'Citi Bike ride animation' : 'Citi Bike over time'
   const label = pageSectionLabel(view)
   if (view.pathname.startsWith('/health')) return label ? `Citi Bike health · ${label}` : 'Citi Bike feed and pipeline health'

@@ -42,6 +42,7 @@ describe('public page previews', () => {
       'https://ctbk.dev/s/Columbus%2BDrive?section=trips&ts=b',
       'https://ctbk.dev/stations/JC014?section=states',
       'https://ctbk.dev/health?section=not-a-section',
+      'https://ctbk.dev/changes?k=mc&lm#2026-12',
     ].map(href => publicView(new URL(href))!)
     expect(views.map(view => ({ path: view.pathname, query: view.search, title: previewTitle(view) }))).toEqual([
       { path: '/health', query: '?section=feed', title: 'Citi Bike health · Feed coverage' },
@@ -50,6 +51,7 @@ describe('public page previews', () => {
       { path: '/s/Columbus%2BDrive', query: '?section=trips&ts=b', title: 'Citi Bike station details · Monthly trips' },
       { path: '/stations/JC014', query: '?section=states', title: 'Citi Bike station details · Station state' },
       { path: '/health', query: '', title: 'Citi Bike feed and pipeline health' },
+      { path: '/changes', query: '?k=mc&lm=', title: 'Citi Bike station changes' },
     ])
   })
 })

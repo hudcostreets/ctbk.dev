@@ -48,6 +48,7 @@ const Health = lazy(() => import("./pages/Health"))
 const FeedHealth = lazy(() => import("./pages/FeedHealth"))
 const CellsDebug = lazy(() => import("./pages/CellsDebug"))
 const MergeReview = lazy(() => import("./pages/MergeReview"))
+const StationChanges = lazy(() => import("./pages/StationChanges"))
 const Timelapse = lazy(() => import("./pages/Timelapse"))
 const MovieStudio = lazy(() => import("./pages/MovieStudio"))
 const SignIn = lazy(() => import("./pages/SignIn"))
@@ -96,6 +97,7 @@ function AppContent() {
           <Route path="/health/feed" element={<FeedHealth />} />
           <Route path="/cells-debug" element={<CellsDebug />} />
           <Route path="/merge-review" element={<MergeReview />} />
+          <Route path="/changes" element={<StationChanges />} />
           <Route path="/timelapse" element={<Timelapse />} />
           <Route path="/movie" element={<MovieStudio />} />
           <Route path="/signin" element={<SignIn />} />

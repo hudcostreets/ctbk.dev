@@ -21,6 +21,7 @@
 !e2e/page-previews.spec.ts
 !e2e/ride-animation.spec.ts
 !e2e/shortcuts.spec.ts
+!e2e/station-changes.spec.ts
 !e2e/station-map-gl.spec.ts
 !e2e/station-map.spec.ts
 !e2e/station-page.spec.ts
@@ -42,6 +43,7 @@
 !public/assets/neighborhoods.json
 !public/assets/s3.png
 !public/assets/station-births.json
+!public/assets/station-changes.json
 !public/assets/station-closures.json
 !public/assets/station-luc.json
 !public/assets/station-merges.json
@@ -209,6 +211,7 @@
 !src/components/flowLens.test.ts
 !src/components/flowLens.ts
 !src/components/icons/Bluesky.tsx
+!src/components/icons/Changes.tsx
 !src/components/icons/Command.tsx
 !src/components/icons/GitHub.tsx
 !src/components/icons/Health.tsx
@@ -269,6 +272,8 @@
 !src/lib/pagePreviewWorker.test.ts
 !src/lib/pageSections.ts
 !src/lib/s2geo.ts
+!src/lib/stationChanges.test.ts
+!src/lib/stationChanges.ts
 !src/lib/tlGrid.ts
 !src/lib/useMediaQuery.ts
 !src/lib/webgl.ts
@@ -286,6 +291,8 @@
 !src/pages/NotFound.tsx
 !src/pages/Pipeline.mdx
 !src/pages/SignIn.tsx
+!src/pages/StationChanges.module.css
+!src/pages/StationChanges.tsx
 !src/pages/StationDetail.tsx
 !src/pages/Stations.tsx
 !src/pages/Timelapse.tsx
@@ -314,6 +321,7 @@
 !src/query/smgGrid.ts
 !src/query/smgStats.test.ts
 !src/query/smgStats.ts
+!src/query/stationChanges.ts
 !src/query/stations.ts
 !src/query/timelapse.ts
 !src/query/timelapseControls.test.ts

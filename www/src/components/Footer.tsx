@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { GitHubIcon, HealthIcon, R2Icon, BlueskyIcon, PipelineIcon, HomeIcon } from './icons'
+import { GitHubIcon, HealthIcon, R2Icon, BlueskyIcon, PipelineIcon, HomeIcon, ChangesIcon } from './icons'
 import css from './Footer.module.css'
 
 interface FooterProps {
@@ -26,6 +26,9 @@ export function Footer({ showPipeline = true, showHome = false }: FooterProps) {
           Pipeline: <PipelineIcon className={`${css.icon} ${css.pipeline}`} />
         </Link>
       )}
+      <Link to="/changes" className={css.item}>
+        Changes: <ChangesIcon className={`${css.icon} ${css.changes}`} />
+      </Link>
       <Link to="/health" className={css.item}>
         Health: <HealthIcon className={`${css.icon} ${css.health}`} />
       </Link>
