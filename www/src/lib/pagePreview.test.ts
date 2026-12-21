@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { captureView, imageUrl, previewTitle, publicView } from './pagePreview'
+import { captureView, imageUrl, previewTitle, publicView, PUBLIC_PAGES } from './pagePreview'
 
 describe('public page previews', () => {
   test('canonicalizes visual state while removing auth, export jobs, and arbitrary backend URLs', () => {
@@ -53,5 +54,11 @@ describe('public page previews', () => {
       { path: '/health', query: '', title: 'Citi Bike feed and pipeline health' },
       { path: '/changes', query: '?k=mc&lm=', title: 'Citi Bike station changes' },
     ])
+  })
+  test('`wrangler.jsonc` routes every public page (and its preview images) to the worker, in both environments', () => {
+    const text = readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')
+    const config = JSON.parse(text.split('\n').filter(line => !/^\s*\/\//.test(line)).join('\n'))
+    const expected = [...PUBLIC_PAGES, '/stations/*', '/s/*', '/og.jpg', '/og.png'].sort()
+    expect([config.assets.run_worker_first.toSorted(), config.env.dev.assets.run_worker_first.toSorted()]).toEqual([expected, expected])
   })
 })

@@ -1,7 +1,11 @@
 /** Public URL state shared by metadata generation and the capture renderer. */
 import { pageSectionLabel, pageSections } from './pageSections'
 import { urlTheme } from '../contexts/theme'
-const PUBLIC_PATH = /^(?:\/(?:v2|stations|changes|timelapse|movie|health(?:\/feed)?|pipeline)?|\/(?:s|stations)\/[a-zA-Z0-9+._-]+)$/
+/** Pages the worker serves with their own title and preview image; `wrangler.jsonc`'s `run_worker_first` must
+ *  route each to it (else the static `index.html` answers, with the site-wide defaults). */
+export const PUBLIC_PAGES = ['/', '/v2', '/stations', '/changes', '/timelapse', '/movie', '/health', '/health/feed', '/pipeline']
+/** Station pages, routed to the worker as `/s/*` and `/stations/*`. */
+const STATION_PAGE = /^\/(?:s|stations)\/[a-zA-Z0-9+._-]+$/
 const VISUAL_KEYS = new Set(('section y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to k').split(' '))
 export const PREVIEW_WIDTH = 1200
 export const PREVIEW_HEIGHT = 630
@@ -9,7 +13,8 @@ export const PREVIEW_TTL = 3600
 export const previewTtl = (view: URL) => view.pathname.startsWith('/health') ? 300 : PREVIEW_TTL
 
 export function publicView(input: URL): URL | null {
-  if (!PUBLIC_PATH.test(input.pathname.replace(/%2b/gi, '+')) || input.search.length > 4096) return null
+  const path = input.pathname.replace(/%2b/gi, '+')
+  if (!(PUBLIC_PAGES.includes(path) || STATION_PAGE.test(path)) || input.search.length > 4096) return null
   const url = new URL(input.pathname, input.origin)
   const sections = pageSections(input.pathname)
   for (const [key, value] of input.searchParams) {
