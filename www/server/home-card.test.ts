@@ -1,14 +1,13 @@
 import { readFileSync } from 'fs'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cardScene, chartCardSvg, fontMeasureText, parseFonts, resolveThemeVars } from './chart-card'
+import { cardScene, chartCardSvg, parseFonts } from './chart-card'
 import { homeCardInput, renderHomeCard } from './home-card'
 import { apiRowToProcessed } from '../src/query/rides'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
 const file = (path: string) => { const b = readFileSync(path); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer }
-const fonts = parseFonts(file('public/fonts/Inter-400.ttf'), file('public/fonts/Inter-600.ttf'))
-const measure = fontMeasureText(fonts)
+const { measure } = parseFonts(file('public/fonts/Inter-400.ttf'), file('public/fonts/Inter-600.ttf'))
 
 /** API records: six months of 2024, members' classic and electric rides and day-pass rides. */
 const RECORDS = [1, 2, 3, 4, 5, 6].flatMap(month => [
@@ -34,9 +33,6 @@ describe('homepage share card', () => {
     ])
     // "AV" kerns 0.68px tighter than its letters
     expect(['A', 'V', 'AV'].map(t => measure(t, { family: 'Inter', size: 10 }).width)).toEqual([6.8994140625, 6.8994140625, 13.115234375])
-  })
-  test("resolves pltly's theme hooks to their defaults", () => {
-    expect(resolveThemeVars('<rect fill="var(--pltly-paper-bg, #fff)"/><line stroke="var(--pltly-grid, rgba(0, 0, 0, 0.1))"/>')).toBe('<rect fill="#fff"/><line stroke="rgba(0, 0, 0, 0.1)"/>')
   })
   test("draws the view's chart, titled with its filters", () => {
     const rows = RECORDS.map(r => apiRowToProcessed(r, 'NYC'))

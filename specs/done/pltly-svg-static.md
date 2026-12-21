@@ -31,3 +31,11 @@ On 2026-12-21 pltly's CI and `dist` branch moved from GitLab to GitHub ([`runsas
 [pltly spec]: https://github.com/runsascoded/pltly/blob/main/specs/done/svg-headless.md
 [`chart-card.ts`]: ../www/server/chart-card.ts
 [gh]: https://github.com/runsascoded/pltly
+
+## Done (2026-12-21, in ctbk)
+
+- Bumped to the GitHub dist `6a6a7ca` (source `6c024e4`), not `4a88654`: `pds set pltly -H runsascoded/pltly`, then `pds gh pltly -r 6a6a7ca`. The site's charts are all plotly-drawn (none pass `backend`), so `f28521e`'s move of the SVG backend to `pltly/react/svg` needed no change in `src/`.
+- The patch applied cleanly on top of `ec8205d4` (`/changes` routing, which also touches `wrangler.jsonc`).
+- `www` unit tests (38 files) and both type-checks pass.
+- `/og.png` from `wrangler dev` (`--compatibility-date 2026-10-02`, the local workerd's newest, and `--local-upstream ctbk.dev`, since previews only render for public hosts) for `/`, `?lm`, `?dm` and `?d=3y&s=r&pct`: byte-identical to production's, rendered locally (the traces show the data and font fetches and a cache store per view).
+- The built site's homepage and station charts render on the new pltly, with no console errors.

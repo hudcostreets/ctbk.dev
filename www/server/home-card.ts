@@ -2,7 +2,7 @@
  * The homepage rides chart as a share card (`/og.png`): the page's data (`fetchRides`), state
  * (`homeChartState`) and figure (`homeTraces` / `buildLayout`), drawn by `chart-card.ts`.
  */
-import { CARD_CHART, chartCardSvg, ensureWasm, FONT_FILES, fontMeasureText, parseFonts, svgToPng, type CardFonts, type CardInput } from './chart-card'
+import { CARD_CHART, chartCardSvg, ensureWasm, FONT_FILES, parseFonts, svgToPng, type CardFonts, type CardInput } from './chart-card'
 import { defaultShowLegend, homeChartState, homeMonths, homeTheme, homeTitles, homeTraces, stackPercentsOf } from '../src/chart/homeChart'
 import { buildLayout } from '../src/chart/ymrgtb-layout'
 import { urlTheme } from '../src/contexts/theme'
@@ -81,7 +81,7 @@ export async function renderHomeCard(view: URL, env: CardEnv, wasm: ResvgWasm): 
   const api: ApiTarget = view.searchParams.get('api') === 'dev' ? 'dev' : 'prod'
   const [data, font] = await Promise.all([cardRides(env, view.origin, api), cardFonts(env, view.origin), ensureWasm(wasm)])
   phase('data')
-  const svg = chartCardSvg(homeCardInput(view, data), fontMeasureText(font))
+  const svg = chartCardSvg(homeCardInput(view, data), font.measure)
   phase('layout')
   const png = svgToPng(svg, font.buffers)
   phase('raster')

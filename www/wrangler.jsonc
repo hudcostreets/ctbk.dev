@@ -10,7 +10,7 @@
   "main": "server/public-worker.ts",
   "compatibility_date": "2026-10-20",
   "compatibility_flags": ["nodejs_compat"],
-  // Share cards (`server/home-card.ts`) bundle a renderer: resvg's wasm, react-dom/server, opentype.js.
+  // Share cards (`server/home-card.ts`) bundle a renderer: resvg's wasm and react-dom/server.
   "minify": true,
   "browser": { "binding": "BROWSER" },
   "ratelimits": [{ "name": "OG_RENDER_LIMIT", "namespace_id": "2026102001", "simple": { "limit": 10, "period": 60 } }],

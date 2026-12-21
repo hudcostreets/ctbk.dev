@@ -87,15 +87,12 @@ importers:
       moment:
         specifier: ^2.30.1
         version: 2.30.1
-      opentype.js:
-        specifier: ^2.0.2
-        version: 2.0.2
       plotly.js:
         specifier: https://github.com/runsascoded/plotly.js#1aa3c51cfd293aefb31ea8861dcc6b14105848fe
         version: https://codeload.github.com/runsascoded/plotly.js/tar.gz/1aa3c51cfd293aefb31ea8861dcc6b14105848fe
       pltly:
-        specifier: https://gitlab.com/runsascoded/js/pltly/-/archive/c7b7a5b9197909cb4158f045425f1bd9e9f2fef1/pltly-c7b7a5b9197909cb4158f045425f1bd9e9f2fef1.tar.gz
-        version: https://gitlab.com/runsascoded/js/pltly/-/archive/c7b7a5b9197909cb4158f045425f1bd9e9f2fef1/pltly-c7b7a5b9197909cb4158f045425f1bd9e9f2fef1.tar.gz(plotly.js@https://codeload.github.com/runsascoded/plotly.js/tar.gz/1aa3c51cfd293aefb31ea8861dcc6b14105848fe)(react@18.3.1)
+        specifier: https://github.com/runsascoded/pltly#6a6a7ca8a31a58d069bc3c1a3d65082d6036f897
+        version: https://codeload.github.com/runsascoded/pltly/tar.gz/6a6a7ca8a31a58d069bc3c1a3d65082d6036f897(plotly.js@https://codeload.github.com/runsascoded/plotly.js/tar.gz/1aa3c51cfd293aefb31ea8861dcc6b14105848fe)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       pnpm-dep-source:
         specifier: ^0.1.0
         version: 0.1.0
@@ -151,9 +148,6 @@ importers:
       '@types/lodash':
         specifier: ^4.14.202
         version: 4.17.21
-      '@types/opentype.js':
-        specifier: ^1.3.10
-        version: 1.3.10
       '@types/plotly.js':
         specifier: ^3.0.10
         version: 3.0.10
@@ -1945,9 +1939,6 @@ packages:
 
   '@types/offscreencanvas@2019.7.3':
     resolution: {integrity: sha512-ieXiYmgSRXUDeOntE1InxjWyvEelZGP63M+cGuquuRLuIKKT1osnkXjxev9B7d1nXSug5vpunx+gNlbVxMlC9A==}
-
-  '@types/opentype.js@1.3.10':
-    resolution: {integrity: sha512-F67EFyk6j02okHz5JCgata3ZRAcZi9GLnzmkHw/rzJq3OCc8/ZVdoKrxMTYjcQP6IYHGBz2cav1cpzkOkPiPCQ==}
 
   '@types/pako@1.0.7':
     resolution: {integrity: sha512-YBtzT2ztNF6R/9+UXj2wTGFnC9NklAnASt3sC0h2m1bbH7G6FyBIkt4AN8ThZpNfxUo1b2iMVO0UawiJymEt8A==}
@@ -4304,10 +4295,6 @@ packages:
     resolution: {integrity: sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==}
     engines: {node: '>=6'}
 
-  opentype.js@2.0.2:
-    resolution: {integrity: sha512-LliKRkSHBh8+muxnIv+d+C09WDH8KOJWttdsbRDpekgfSet0KkhbVVFPci+W8D+ijV52VhPvTipL+6FuYL0F+w==}
-    hasBin: true
-
   optionator@0.9.4:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}
     engines: {node: '>= 0.8.0'}
@@ -4436,12 +4423,16 @@ packages:
     version: 3.3.1-dist.d447632
     engines: {node: '>=18.0.0'}
 
-  pltly@https://gitlab.com/runsascoded/js/pltly/-/archive/c7b7a5b9197909cb4158f045425f1bd9e9f2fef1/pltly-c7b7a5b9197909cb4158f045425f1bd9e9f2fef1.tar.gz:
-    resolution: {tarball: https://gitlab.com/runsascoded/js/pltly/-/archive/c7b7a5b9197909cb4158f045425f1bd9e9f2fef1/pltly-c7b7a5b9197909cb4158f045425f1bd9e9f2fef1.tar.gz}
-    version: 0.1.0-dist.cf53bb7
+  pltly@https://codeload.github.com/runsascoded/pltly/tar.gz/6a6a7ca8a31a58d069bc3c1a3d65082d6036f897:
+    resolution: {tarball: https://codeload.github.com/runsascoded/pltly/tar.gz/6a6a7ca8a31a58d069bc3c1a3d65082d6036f897}
+    version: 0.1.0-dist.6c024e4
     peerDependencies:
       plotly.js: '>=2'
       react: '>=17'
+      react-dom: '>=17'
+    peerDependenciesMeta:
+      react-dom:
+        optional: true
 
   pngjs@7.0.0:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
@@ -7453,8 +7444,6 @@ snapshots:
 
   '@types/offscreencanvas@2019.7.3': {}
 
-  '@types/opentype.js@1.3.10': {}
-
   '@types/pako@1.0.7': {}
 
   '@types/parse-json@4.0.2': {}
@@ -10351,8 +10340,6 @@ snapshots:
     dependencies:
       mimic-fn: 2.1.0
 
-  opentype.js@2.0.2: {}
-
   optionator@0.9.4:
     dependencies:
       deep-is: 0.1.4
@@ -10549,12 +10536,14 @@ snapshots:
       - mapbox-gl
       - supports-color
 
-  pltly@https://gitlab.com/runsascoded/js/pltly/-/archive/c7b7a5b9197909cb4158f045425f1bd9e9f2fef1/pltly-c7b7a5b9197909cb4158f045425f1bd9e9f2fef1.tar.gz(plotly.js@https://codeload.github.com/runsascoded/plotly.js/tar.gz/1aa3c51cfd293aefb31ea8861dcc6b14105848fe)(react@18.3.1):
+  pltly@https://codeload.github.com/runsascoded/pltly/tar.gz/6a6a7ca8a31a58d069bc3c1a3d65082d6036f897(plotly.js@https://codeload.github.com/runsascoded/plotly.js/tar.gz/1aa3c51cfd293aefb31ea8861dcc6b14105848fe)(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       d3-format: 3.1.2
       d3-time-format: 4.1.0
       plotly.js: https://codeload.github.com/runsascoded/plotly.js/tar.gz/1aa3c51cfd293aefb31ea8861dcc6b14105848fe
       react: 18.3.1
+    optionalDependencies:
+      react-dom: 18.3.1(react@18.3.1)
 
   pngjs@7.0.0: {}
 
