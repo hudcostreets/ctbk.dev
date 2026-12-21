@@ -189,10 +189,10 @@ jobs:
       # pyramid build, so the month's `rides` Batch fills attribute rides at
       # NEW stations to their identity keys instead of coordinate fallback. Writes the
       # www asset (committed by `update`'s git step) + uploads to R2 (the
-      # Batch factory reads it live). New stations are additive-safe;
-      # MOVED LUCs leave historical rows keyed under the old cell until
-      # their range is invalidated — nonzero churn pings Slack for manual
-      # review rather than blocking the month. `vocab check` then guards
+      # Batch factory reads it live). The same snapshot pass rewrites
+      # `station-changes.json` (ctbk.dev/changes: stations opened, closed,
+      # moved, renamed); changes the committed copy lacks go to Slack, with
+      # the per-station list in the thread. `vocab check` then guards
       # against a new station landing outside the frozen vocab's
       # coverage (its rides would be invisible to bbox queries; fixing
       # that is a deliberate vocab extension + re-key).
@@ -203,12 +203,13 @@ jobs:
           ctbk station-luc-build
           ctbk gbfs vocab check
 
-      - name: Notify Slack — LUC churn needs review
-        if: steps.args.outputs.args && inputs.quiet != true && steps.luc.outputs.luc_moved != '0' && steps.luc.outputs.luc_moved != ''
+      - name: Notify Slack — station changes
+        if: steps.args.outputs.args && inputs.quiet != true && steps.luc.outputs.changes_new != '0' && steps.luc.outputs.changes_new != ''
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          TEXT: ":information_source: *station LUC changed* — ${{ steps.luc.outputs.luc_moved }} station(s) (${{ steps.luc.outputs.luc_moved_list }}); this can reflect nearby stations. Review station identities and frozen-vocabulary write chains before deciding whether historical rebuilding is needed. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|run>"
-        run: uv run --script .github/actions/slack-notify/notify.py -- "$TEXT"
+          NOTICE: ${{ steps.luc.outputs.changes_head }}
+          DETAILS: ${{ steps.luc.outputs.changes_reply }}
+        run: uv run --script .github/actions/slack-notify/notify.py -r "$DETAILS" -- "$NOTICE"
 
       - uses: actions/setup-node@v5
         if: steps.args.outputs.args

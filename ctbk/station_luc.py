@@ -62,6 +62,7 @@ from ctbk.avail_v3 import R2_BUCKET, r2_client
 from ctbk.cli.base import ctbk
 from ctbk.gbfs_cli import _use_r2_rw_env
 from ctbk.r2_keys import content_key
+from ctbk.station_changes import LOCAL_PATH as CHANGES_PATH, Tracker, dumps, new_events, notice
 
 OUTPUT_KEY = 'station-luc.json'                          # R2 key
 LOCAL_PATH = 'www/public/assets/station-luc.json'        # FE-fetched
@@ -109,8 +110,8 @@ def load_snapshot(cli, date_str: str) -> list[dict]:
     return json.loads(obj['Body'].read())['data']['stations']
 
 
-def union_stations(cli, dates: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
-    """Union station-info across `dates` snapshots in chronological order.
+def union_stations(cli, dates: list[str], tracker: Tracker | None = None) -> tuple[dict[str, dict], dict[str, str]]:
+    """Union station-info across `dates` snapshots in chronological order (also fed to `tracker`, if given).
 
     Returns:
       by_short_name — {short_name: {lat, lng, uuid}} — last-observed wins.
@@ -124,7 +125,10 @@ def union_stations(cli, dates: list[str]) -> tuple[dict[str, dict], dict[str, st
     by_short_name: dict[str, dict] = {}
     by_uuid: dict[str, str] = {}
     for d in dates:
-        for s in load_snapshot(cli, d):
+        snapshot = load_snapshot(cli, d)
+        if tracker is not None:
+            tracker.add(d, snapshot)
+        for s in snapshot:
             sn = s.get('short_name')
             uid = s.get('station_id')
             lat = s.get('lat')
@@ -259,7 +263,8 @@ def station_luc_build_cmd(content_addressed: bool, date_from: str, no_history: b
     if not dates:
         raise SystemExit("no snapshots found in window; bail")
 
-    by_short_name, by_uuid = union_stations(cli, dates)
+    tracker = Tracker()
+    by_short_name, by_uuid = union_stations(cli, dates, tracker)
     err(f"  union: {len(by_short_name)} short_names, {len(by_uuid)} uuids")
 
     merged: dict[str, str] = {}
@@ -305,15 +310,27 @@ def station_luc_build_cmd(content_addressed: bool, date_from: str, no_history: b
         for sn in new[:20]:
             err(f"    new: {sn}")
 
-    # CI hook (`ci.yml` monthly cadence): machine-readable delta counts.
-    # Review actual identity/write-chain changes before deciding whether
-    # historical shards need rebuilding. `new` stations are additive-safe.
+    # Station changes (ctbk.dev/changes): the events this build found that the committed report lacks go to
+    # Slack via `ci.yml`.
+    try:
+        with open(CHANGES_PATH) as f:
+            prev_changes = json.load(f)
+    except FileNotFoundError:
+        prev_changes = None
+    changes = tracker.report()
+    fresh = new_events(prev_changes, changes)
+    err(f"  station changes: {len(changes['events'])} events since {changes['first']}, {len(fresh)} new")
+    with open(CHANGES_PATH, 'w') as f:
+        f.write(dumps(changes))
+    err(f"  wrote {CHANGES_PATH}")
     gh_out = os.environ.get('GITHUB_OUTPUT')
     if gh_out:
         with open(gh_out, 'a') as f:
-            f.write(f'luc_moved={len(moved)}\nluc_new={len(new)}\n')
-            f.write(f'luc_moved_list={",".join(sorted(moved)[:20])}\n')
-            f.write(f'luc_new_list={",".join(new[:20])}\n')
+            f.write(f'changes_new={len(fresh)}\n')
+            if msg := notice(fresh):
+                head, reply = msg
+                f.write(f'changes_head<<EOF_HEAD\n{head}\nEOF_HEAD\n')
+                f.write(f'changes_reply<<EOF_REPLY\n{reply}\nEOF_REPLY\n')
 
     body = json.dumps(
         {'by_short_name': by_short_name, 'by_uuid': by_uuid, 'merged': merged},
