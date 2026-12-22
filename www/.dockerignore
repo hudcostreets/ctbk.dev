@@ -258,6 +258,8 @@
 !src/lib/dbg.ts
 !src/lib/feedHealth.ts
 !src/lib/healthCard.ts
+!src/lib/hourDays.test.ts
+!src/lib/hourDays.ts
 !src/lib/lruConstraints.test.ts
 !src/lib/lruConstraints.ts
 !src/lib/mapSelection/gesture.test.ts

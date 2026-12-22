@@ -5,26 +5,21 @@
  * (Eastern time), summed per ET hour, and drawn as each hour's share of
  * usable minutes (states 5–9) per state. Single-station pages only.
  *
- * URL state: `hd` days (codes m t w r f s u; omitted = all); `sff`
- * (forward-fill) is shared with the states panel.
+ * URL state: `hd` days (`lib/hourDays`: codes m t w r f s u, d = weekdays,
+ * e = weekend; omitted = all); `sff` (forward-fill) is shared with the states
+ * panel.
  */
 import { useMemo } from 'react'
 import { Plot } from 'pltly/react'
-import { boolParam, codesParam, useUrlState } from 'use-prms'
+import { boolParam, useUrlState } from 'use-prms'
 import { useTheme } from '../contexts/ThemeContext'
+import { DAY_LABEL, DAYS, daysParam, WEEKDAYS, WEEKEND, type Day } from '../lib/hourDays'
 import { SMG_STATES, useSmgHist, type SmgSelection } from '../query/smg'
 import { smgByEtHour, type Dow } from '../query/smgStats'
 import MultiSelect from './MultiSelect'
 import { brushedState, etHoursOf, isShown, useBrush } from './smgBrush'
 import { plotlyMarker } from './smgStyle'
 import css from './SmgPanel.module.css'
-
-const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
-type Day = typeof DAYS[number]
-const DAY_LABEL: Record<Day, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' }
-const WEEKDAYS: readonly Day[] = ['mon', 'tue', 'wed', 'thu', 'fri']
-const WEEKEND: readonly Day[] = ['sat', 'sun']
-const daysParam = codesParam<Day>(DAYS, { mon: 'm', tue: 't', wed: 'w', thu: 'r', fri: 'f', sat: 's', sun: 'u' })
 
 const LIVE = SMG_STATES.filter((s) => s.group === 'live')
 const HOUR_LABELS = Array.from({ length: 24 }, (_, h) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'a' : 'p'}`)

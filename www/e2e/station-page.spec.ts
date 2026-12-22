@@ -90,7 +90,7 @@ test.describe('Station page', () => {
     await byHour.locator('summary').click()
     await byHour.getByText('Weekdays', { exact: true }).locator('xpath=..').getByText('only').click()
     await expect(byHour.locator('summary')).toHaveText('Weekdays')
-    expect(new URL(page.url()).searchParams.get('hd')).toBe('mtwrf')
+    expect(new URL(page.url()).searchParams.get('hd')).toBe('d')
   })
 
   for (const [from, to] of [

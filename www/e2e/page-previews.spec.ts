@@ -85,7 +85,7 @@ test('embedded map links and reload preserve selection, camera, and Home filters
   const fullscreen = page.getByRole('link', { name: 'Full screen version →' })
   const manifest = await (await page.request.get('/assets/station-urls.json')).json()
   const before = await fullscreen.getAttribute('href')
-  expect(before).toBe(`/stations?sel=JC014%2CJC009&ll=40.724-74.040+14.00&m=${manifest.latestMonth.slice(2)}`)
+  expect(before).toBe(`/stations?sel=JC014,JC009&ll=40.724-74.040+14.00&m=${manifest.latestMonth.slice(2)}`)
   await expect(compare).toHaveAttribute('href', before!)
   const canvas = page.locator('.maplibregl-canvas').first()
   const box = await canvas.boundingBox()

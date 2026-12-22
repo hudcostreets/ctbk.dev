@@ -45,7 +45,7 @@
     "react-router-dom": "^6.30.6",
     "uplot": "^1.6.32",
     "use-kbd": "https://github.com/runsascoded/use-kbd#e8de7954c2d39b639dc1b99203659b91fd8fd269",
-    "use-prms": "github:runsascoded/use-prms#bb731063bf4202c0501e9c3d6fdada0817f699a4"
+    "use-prms": "https://github.com/runsascoded/use-prms#5410079bc871d406382ecfdfbcdc6a3ec433e8b8"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261019.1",
