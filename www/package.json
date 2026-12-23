@@ -32,7 +32,7 @@
     "maplibre-gl": "^5.24.0",
     "moment": "^2.30.1",
     "plotly.js": "https://github.com/runsascoded/plotly.js#1aa3c51cfd293aefb31ea8861dcc6b14105848fe",
-    "pltly": "https://github.com/runsascoded/pltly#6a6a7ca8a31a58d069bc3c1a3d65082d6036f897",
+    "pltly": "https://github.com/runsascoded/pltly#05a70c411a57e7a1e6f440c1fe118a470c19e1bd",
     "pnpm-dep-source": "^0.1.0",
     "pyrmts": "https://github.com/runsascoded/pyrmts#55825c1b0548732f93f753f9cf2eddd85eb23da5&path:/js/packages/pyrmts",
     "pyrmts-geo": "https://github.com/runsascoded/pyrmts#55825c1b0548732f93f753f9cf2eddd85eb23da5&path:/js/packages/pyrmts-geo",

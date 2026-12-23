@@ -23,8 +23,23 @@ If strict mode throws on anything anyway, see [When something throws](#when-some
 
 ctbk is pinned to pltly's GitHub dist `6a6a7ca` (source `6c024e4`, `package.json:35`, since ctbk `0b13eb81`). The bump picks up 17 source commits (`6c024e4..9e95485`). `.pds.json` has both `gitlab: runsascoded/js/pltly` and `github: runsascoded/pltly`.
 
-- **Fitted x ticks.** `<Plot>` now picks date-axis ticks to fit the plot's width, unrotated, where the app sets none (`fitTicks`, default on; both backends). Five ctbk x axes get them: Home's (`ymrgtb-layout.ts:119`), `StationTripsChart.tsx:118`, `RollupTripsChart.tsx:135` and both in `MergeReview.tsx` (`:221`, `:487`). The three with `tickangle: -45` (Home's, `StationTripsChart`'s, `RollupTripsChart`'s) keep it, since an app's `tickangle` wins; with fitted ticks they may not need it. `fitTicks={false}` on a `<Plot>` keeps plotly's own ticks. Where the app sets no `uirevision`, fitted ticks add `xaxis.uirevision`, so a pan re-fits them without resetting.
+- **Fitted x ticks.** `<Plot>` now picks date-axis ticks to fit the plot's width, unrotated, where the app sets none (`fitTicks`, default on; both backends). An axis that sets any of `tickmode`, `tickvals`, `ticktext`, `dtick` or `nticks` keeps its own. `fitTicks={false}` on a `<Plot>` keeps plotly's own ticks. Where the app sets no `uirevision`, fitted ticks add `xaxis.uirevision`, so a pan re-fits them without resetting.
 - Nothing else visible on the plotly backend. Do the bump on its own first and compare.
+
+### Done: the bump (step 1)
+
+ctbk is on dist `05a70c4`. The x tick labels of each chart, compared with prod at desktop (1200 px) and phone (Pixel 7) widths:
+
+| x axis | Fitted? | Ticks before → after |
+|---|---|---|
+| Home's, and the station page's monthly chart (`ymrgtb-layout.ts:119`) | No: sets `dtick` (`M1` … `M12`) and `tickformat` | Unchanged, at both widths |
+| `SmgByHour` | No: a category axis | Unchanged |
+| `MergeReview` clusters (`:221`) | Yes | `2014 2016 2018 2020` → `'14 '15 … '20`, gridlines on each |
+| `MergeReview` decisions (`:487`) | Yes | `Jul 2016 Jan 2017 …` → `Jul '16 Jan '17 Jul Jan '18 …` |
+| `RollupTripsChart` (`:135`, keeps its `tickangle: -45`) | Yes | Not checked: `/s/<slug>?rollup` shows "Rollup error: HTTP 400" on prod too, so the chart never renders |
+| `StationTripsChart` (`:118`) | — | Nothing imports it |
+
+`tickangle: -45` stays where it is: Home's isn't fitted, and the rollup chart's can't be checked until its page works. e2e passes on the dev server (`flow-routes` only alone: its first test takes 22 s of its 30 s under 3 workers; it doesn't touch charts).
 
 ## The SVG backend for ctbk's charts
 
