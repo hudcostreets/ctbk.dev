@@ -7,6 +7,7 @@ import {
   useClick, useDismiss, useFloating, useInteractions, useRole,
 } from '@floating-ui/react'
 import { usePlotlyLoader } from 'pltly/react'
+import { figureOf, type Layout } from 'pltly/svg'
 import { useState, type RefObject } from 'react'
 import { MdOutlineFileDownload } from 'react-icons/md'
 import { useCaptureMode } from './OgCapture'
@@ -42,12 +43,23 @@ export function PlotDownload({ plotRef, title, subtitle }: { plotRef: RefObject<
   const { getReferenceProps, getFloatingProps } = useInteractions([useClick(context), useDismiss(context), useRole(context, { role: 'dialog' })])
 
   async function download() {
-    const gd = plotRef.current?.querySelector<PlotlyHTMLElement>('.js-plotly-plot')
-    if (!gd || !loader) throw new Error('Plot not rendered yet')
-    const Plotly = await loader()
     const { width, height } = SIZES.find(s => s.id === size)!
-    const layout = exportLayout(gd.layout, { title, subtitle, isDark: actualTheme === 'dark' })
-    const url = await Plotly.toImage({ data: gd.data, layout }, { format, width, height, scale: format === 'png' ? 2 : 1 })
+    const opts = { format, width, height, scale: format === 'png' ? 2 : 1 }
+    const exported = (layout: Layout) => exportLayout(layout, { title, subtitle, isDark: actualTheme === 'dark' })
+    let url: string
+    const gd = plotRef.current?.querySelector<PlotlyHTMLElement>('.js-plotly-plot')
+    if (gd) {
+      // `?flag.plotBackend=plotly`
+      if (!loader) throw new Error('Plot not rendered yet')
+      const Plotly = await loader()
+      const layout = exported(gd.layout as unknown as Layout) as unknown as PlotlyHTMLElement['layout']
+      url = await Plotly.toImage({ data: gd.data, layout }, opts)
+    } else {
+      const figure = figureOf(plotRef.current)
+      if (!figure) throw new Error('Plot not rendered yet')
+      const { toImage } = await import('pltly/svg/static')  // keeps react-dom/server out of the main chunk
+      url = await toImage({ ...figure, layout: exported(figure.layout) }, opts)
+    }
     const a = document.createElement('a')
     a.href = url
     a.download = `ctbk-${slug([title, subtitle].filter(Boolean).join(' '))}.${format}`

@@ -28,6 +28,13 @@ export const FLAGS = {
     options: ['default', 'avail-v6'] as const,
     description: 'avail-v3 pyramid (default = worker-resolved)',
   },
+  plotBackend: {
+    // pltly's SVG renderer; 'plotly' draws the charts with plotly.js, for side-by-side review until plotly.js is
+    // removed (`specs/pltly-svg-migration.md`).
+    default: 'svg' as const,
+    options: ['svg', 'plotly'] as const,
+    description: 'Chart renderer',
+  },
 } as const satisfies Record<string, FlagDef<string>>
 
 interface FlagDef<T extends string> {

@@ -8,8 +8,6 @@ import { test, expect, Page } from '@playwright/test'
  *  - regressions that pull heavy deps (e.g. leaflet, plotly, mapbox) back
  *    into the initial JS chunk
  *  - unintentional eager imports of non-critical routes
- *
- * Budgets are intentionally loose — tighten once we have a baseline.
  */
 
 type Resource = { url: string; encoded: number; decoded: number; mime: string }
@@ -76,8 +74,8 @@ test.describe('Bundle size (Home)', () => {
     const resources = await trackNetwork(page)
     await page.goto('/')
     // Wait for the plot to render so we capture everything the critical path loads.
-    await page.waitForSelector('.plotly', { timeout: 30_000 })
-    // Settle any deferred async imports (e.g. plotly.js/basic).
+    await page.waitForSelector('svg.pltly-svg', { timeout: 30_000 })
+    // Settle any deferred async imports.
     await page.waitForLoadState('networkidle')
 
     const jsBytes = resources.filter(isJs).reduce((s, r) => s + r.encoded, 0)
@@ -86,19 +84,17 @@ test.describe('Bundle size (Home)', () => {
     const report = fmtReport(resources)
     console.log(`\nHome initial transfer:\n  total JS:  ${kb(jsBytes)}\n  total CSS: ${kb(cssBytes)}\n${report}`)
 
-    // Budget (wire bytes, gzipped). Includes main chunk + deferred plotly.js
-    // basic chunk, MUI/emotion splits, React vendor.
-    //   Main chunk alone was ~184 KB gz at baseline.
-    //   Plotly basic is ~360 KB gz.
-    // Budget is loose to start; tighten after first green run.
-    expect(jsBytes, 'initial JS transfer (gzipped)').toBeLessThan(800 * 1024)
-    expect(cssBytes, 'initial CSS transfer (gzipped)').toBeLessThan(100 * 1024)
+    // Budget (wire bytes, gzipped), ~25% over the 2026-12-23 measurement: the main chunk, 353 KB with pltly's SVG
+    // renderer, and Cloudflare's 10 KB analytics beacon. The charts no longer load plotly.js (its basic chunk was
+    // 352 KB); CSS is 32 KB.
+    expect(jsBytes, 'initial JS transfer (gzipped)').toBeLessThan(450 * 1024)
+    expect(cssBytes, 'initial CSS transfer (gzipped)').toBeLessThan(40 * 1024)
   })
 
   test('StationMap chunk is not loaded on initial Home render', async ({ page }) => {
     const resources = await trackNetwork(page)
     await page.goto('/')
-    await page.waitForSelector('.plotly', { timeout: 30_000 })
+    await page.waitForSelector('svg.pltly-svg', { timeout: 30_000 })
     await page.waitForLoadState('networkidle')
 
     // The embed's map chunks (deck.gl + MapLibre via `StationMapGL` / `GLMap`)
@@ -110,7 +106,7 @@ test.describe('Bundle size (Home)', () => {
   test('scrolling to map triggers the StationMap chunk load', async ({ page }) => {
     const resources = await trackNetwork(page)
     await page.goto('/')
-    await page.waitForSelector('.plotly', { timeout: 30_000 })
+    await page.waitForSelector('svg.pltly-svg', { timeout: 30_000 })
     await page.waitForLoadState('networkidle')
 
     const before = resources.length

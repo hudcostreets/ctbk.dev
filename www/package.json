@@ -80,7 +80,7 @@
     "preview:cf": "wrangler dev",
     "lint": "eslint .",
     "tc": "tsc",
-    "scrns": "scrns -o public/screenshots -s '.plotly svg rect' -l 30000 -h localhost:3456",
+    "scrns": "scrns -o public/screenshots -s '.pltly-svg-plot .pltly-bars rect' -l 30000 -h localhost:3456",
     "scrns:docker": "./scripts/docker-screenshots.sh",
     "scrns:tl": "scrns -c scrns.timelapse.json -o tmp/movies -l 120000 -h localhost:3456",
     "render:tl": "node scripts/render-timelapse.mjs",

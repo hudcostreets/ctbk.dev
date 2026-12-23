@@ -41,6 +41,32 @@ ctbk is on dist `05a70c4`. The x tick labels of each chart, compared with prod a
 
 `tickangle: -45` stays where it is: Home's isn't fitted, and the rollup chart's can't be checked until its page works. e2e passes on the dev server (`flow-routes` only alone: its first test takes 22 s of its 30 s under 3 workers; it doesn't touch charts).
 
+## Done: the SVG switch, export and e2e (steps 2–4)
+
+- **Wrapper:** `src/chart/Plot.tsx` renders `pltly/react`'s `<Plot backend={SvgBackend}>`, `strict` on. The `plotBackend` flag (`?flag.plotBackend=plotly`, or the flags panel; `FlagsContext`) switches back to plotly.js, in place of the `?plotly` param suggested above. The five charts import it. `StationTripsChart` was deleted: nothing imported it.
+- **`PlotDownload`:** `figureOf` + `pltly/svg/static`'s `toImage`. The plotly path stays for the flag. `exportLayout` takes and returns `pltly/svg`'s `Layout`.
+- **Selectors:** the e2e specs and `scrns` (`package.json`, `Dockerfile.screenshots`: `-s '.pltly-svg-plot .pltly-bars rect'`) use the table below.
+- **Bundle:** Home's initial JS went from 658.5 KB to 363.3 KB gzipped. The 352 KB plotly basic chunk no longer loads; the main chunk grew 57 KB, to 353 KB. CSS went from 41.0 KB to 31.6 KB. `bundle.spec.ts`'s budgets are now 450 KB JS and 40 KB CSS.
+
+Checked against prod (plotly.js), at desktop (1200 px) and Pixel 7 widths:
+
+| | Result |
+|---|---|
+| Tick and legend labels, every chart (Home ×3 views, station ×2, MergeReview) | Identical. Screenshots match closely, hatching and bar labels included |
+| Strict mode | Nothing throws on 14 pages × 2 widths, including MergeReview's decisions chart and `?lm&screenshot` / `?dm&cc` |
+| Pan, month snap | A 300 px drag on `?d=2201-2301`: same mid-drag range, same snapped `d=2208-1y` |
+| Double-click | Leaves `d` alone on both |
+| Unified hover | Same lines: `Nov '17`, `Men: 948,367 (75%)`, … |
+| Legend pin (station chart) | Click "end": the other trace fades to 0.3; a click outside restores it |
+| `SmgByHour` → `SmgGrid` hour band | Same band positions for 3a and 3p; cleared on leave |
+| Image export | All 3 sizes × PNG/SVG. PNGs at 2× (2400×1260, 3200×1800, 2400×2400), titled, with the `<span style>` credit line |
+
+Found on the way, on prod too (not from this change):
+
+- **Home's legend is under the settings row.** The `<summary>` of the ⚙ `<details>` (`css.row`) spans the legend's line at desktop width, so a click on a legend label toggles the settings panel instead of pinning the series.
+- **`map-embed` is flaky on both renderers.** It clicks stations at positions computed from a fixed center and zoom, and sometimes clicks before the map settles on them. It failed 3/12 runs on SVG, and 2/5 then 0/12 on plotly. The map's position doesn't move as the chart renders.
+- A dev server that's already running when `pltly/react/svg` is first imported re-optimizes deps and throws "Invalid hook call" once. A fresh start (as in CI) doesn't.
+
 ## The SVG backend for ctbk's charts
 
 - **Pan.** Home, the station page, rollups and MergeReview pan x (`dragmode: 'pan'`, y `fixedrange`). SVG pans the same way: same `onRelayout` keys (`'xaxis.range[0]'`, as date strings), sent once at the drag's end; double-click resets as plotly's `'reset+autosize'`. Home's month snapping (`Home.tsx:260`) works unchanged: its `onRelayout` changes the date range, so `uirevision` and the x range change, and the snapped range replaces the pan. `snapCounter` still forces the snap back when the range doesn't change (`dateRange === "All"`, or a clamp to the same month).

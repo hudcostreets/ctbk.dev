@@ -1,5 +1,5 @@
 /** Pure parts of the chart image export (`PlotDownload`). */
-import type { Layout } from 'plotly.js'
+import type { Layout } from 'pltly/svg'
 
 export const slug = (s: string) => s.toLowerCase().replace(/%/g, 'pct').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
@@ -14,7 +14,7 @@ export const exportPalette = (isDark: boolean) => ({
 export const exportCredit = (subtitle?: string) => [subtitle, 'ctbk.dev'].filter(Boolean).join(' · ')
 
 /** The figure as exported: on-screen data and layout, plus a title block and a solid background. */
-export function exportLayout(layout: Partial<Layout>, { title, subtitle, isDark }: { title: string, subtitle?: string, isDark: boolean }): Partial<Layout> {
+export function exportLayout(layout: Layout, { title, subtitle, isDark }: { title: string, subtitle?: string, isDark: boolean }): Layout {
   const { fg, muted, bg } = exportPalette(isDark)
   const credit = exportCredit(subtitle)
   return {

@@ -11,7 +11,7 @@ import { test, expect, Page } from '@playwright/test'
 
 const ready = async (page: Page) => {
   await page.goto('/')
-  await page.waitForSelector('.plotly')
+  await page.waitForSelector('svg.pltly-svg')
 }
 
 const start = (page: Page) => page.getByLabel('Start month')

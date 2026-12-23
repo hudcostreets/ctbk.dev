@@ -10,7 +10,7 @@
  * panel.
  */
 import { useMemo } from 'react'
-import { Plot } from 'pltly/react'
+import { Plot } from '../chart/Plot'
 import { boolParam, useUrlState } from 'use-prms'
 import { useTheme } from '../contexts/ThemeContext'
 import { DAY_LABEL, DAYS, daysParam, WEEKDAYS, WEEKEND, type Day } from '../lib/hourDays'

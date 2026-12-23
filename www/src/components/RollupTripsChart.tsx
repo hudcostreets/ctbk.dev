@@ -15,7 +15,7 @@
  * show HH:MM and year bins show just the year.
  */
 import { useMemo } from 'react'
-import { Plot } from 'pltly/react'
+import { Plot } from '../chart/Plot'
 import { useTheme } from '../contexts/ThemeContext'
 import type { RollupRow } from '../query/rollups'
 

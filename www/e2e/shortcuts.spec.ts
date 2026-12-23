@@ -10,7 +10,7 @@ test.describe('Keyboard Shortcuts', () => {
     })
     await page.reload()
     // Wait for page to load
-    await page.waitForSelector('.plotly')
+    await page.waitForSelector('svg.pltly-svg')
   })
 
   test('opens shortcuts modal with ? key', async ({ page }) => {
@@ -80,7 +80,7 @@ test.describe('Keyboard Shortcuts', () => {
 
     // Reload the page
     await page.reload()
-    await page.waitForSelector('.plotly')
+    await page.waitForSelector('svg.pltly-svg')
 
     // Open modal again
     await page.keyboard.press('?')

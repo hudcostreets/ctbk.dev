@@ -10,25 +10,25 @@ import { test, expect, Page } from '@playwright/test'
  *      must update the legend AND the y-axis to reflect the new state.
  *
  * Both bugs presented as "URL/controls update but chart visualization stays
- * stale" — so the assertions read directly from plotly's rendered SVG
+ * stale" — so the assertions read directly from the chart's rendered SVG
  * (legend text, y-tick labels) rather than from React state.
  */
 
 const ready = async (page: Page) => {
   await page.goto('/')
-  await page.waitForSelector('.plotly')
-  // Wait one paint after data loads so plotly has computed its first autorange.
+  await page.waitForSelector('svg.pltly-svg')
+  // Wait one paint after data loads so the chart has computed its first autorange.
   await page.waitForFunction(() => {
-    const ticks = document.querySelectorAll('.js-plotly-plot .ytick text')
+    const ticks = document.querySelectorAll('.pltly-svg-plot g.pltly-yaxis .pltly-axis-labels text')
     return ticks.length > 1
   })
 }
 
 const yTicks = (page: Page) =>
-  page.locator('.js-plotly-plot .ytick text').allTextContents()
+  page.locator('.pltly-svg-plot g.pltly-yaxis .pltly-axis-labels text').allTextContents()
 
 const legendItems = (page: Page) =>
-  page.locator('.js-plotly-plot .legendtext').allTextContents()
+  page.locator('.pltly-svg-plot .pltly-legend-item text').allTextContents()
 
 /** The Examples links moved into a hover tooltip (Home.tsx `Tip`, interactive
  *  so the pointer can travel into it). Reveal it, then click the named link. */
@@ -73,9 +73,9 @@ test.describe('Home chart updates', () => {
   test('Region toggle (NYC back on) rescales y-axis up', async ({ page }) => {
     // Start with JC + HOB only.
     await page.goto('/?r=jh')
-    await page.waitForSelector('.plotly')
+    await page.waitForSelector('svg.pltly-svg')
     await page.waitForFunction(() => {
-      return document.querySelectorAll('.js-plotly-plot .ytick text').length > 1
+      return document.querySelectorAll('.pltly-svg-plot g.pltly-yaxis .pltly-axis-labels text').length > 1
     })
 
     const yMaxJH = await yMax(page)
@@ -124,7 +124,7 @@ test.describe('Home chart updates', () => {
 
   test('Returning to default view from a custom link resets the chart', async ({ page }) => {
     await page.goto('/?y=m&s=b&rt=ce&d=2002-')
-    await page.waitForSelector('.plotly')
+    await page.waitForSelector('svg.pltly-svg')
     await expect
       .poll(async () => legendItems(page), { timeout: 5000 })
       .toEqual(expect.arrayContaining(['Classic', 'Electric']))
@@ -150,23 +150,23 @@ test.describe('Home chart captures', () => {
   for (const url of CAPTURES) {
     test(`${url}: no corner widget or image menu; legend inside the frame`, async ({ page }) => {
       await page.goto(url)
-      await page.waitForFunction(() => document.querySelectorAll('.js-plotly-plot .legendtext').length > 0)
+      await page.waitForFunction(() => document.querySelectorAll('.pltly-svg-plot .pltly-legend-item text').length > 0)
       await expect(page.locator('.kbd-speed-dial')).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Download or share this chart' })).toHaveCount(0)
-      const bottom = await page.locator('.js-plotly-plot').evaluate(el => Math.round(el.getBoundingClientRect().bottom))
+      const bottom = await page.locator('.pltly-svg-plot').evaluate(el => Math.round(el.getBoundingClientRect().bottom))
       expect(bottom).toBeLessThanOrEqual(630)
     })
   }
 
   test('interactive view keeps the corner widget, image menu in the title row', async ({ page }) => {
     await page.goto('/?s=g&g=mf&d=1406-2102&pct&c')
-    await page.waitForFunction(() => document.querySelectorAll('.js-plotly-plot .legendtext').length > 0)
+    await page.waitForFunction(() => document.querySelectorAll('.pltly-svg-plot .pltly-legend-item text').length > 0)
     await expect(page.locator('.kbd-speed-dial')).toHaveCount(1)
     const trigger = page.getByRole('button', { name: 'Download or share this chart' })
     const [h1, btn] = await Promise.all([page.locator('h1').boundingBox(), trigger.boundingBox()])
     // Level with the title, at the plot's right edge.
     expect(btn!.y).toBeLessThan(h1!.y + h1!.height)
-    const plotRight = await page.locator('.js-plotly-plot').evaluate(el => Math.round(el.getBoundingClientRect().right))
+    const plotRight = await page.locator('.pltly-svg-plot').evaluate(el => Math.round(el.getBoundingClientRect().right))
     expect(Math.round(btn!.x + btn!.width)).toBe(plotRight)
   })
 })

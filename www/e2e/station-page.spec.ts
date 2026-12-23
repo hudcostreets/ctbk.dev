@@ -86,7 +86,7 @@ test.describe('Station page', () => {
 
     const byHour = page.getByTestId('smg-by-hour')
     await expect(byHour.locator('summary')).toHaveText('All days')
-    await expect(byHour.locator('.js-plotly-plot')).toBeVisible({ timeout: 30_000 })
+    await expect(byHour.locator('.pltly-svg-plot')).toBeVisible({ timeout: 30_000 })
     await byHour.locator('summary').click()
     await byHour.getByText('Weekdays', { exact: true }).locator('xpath=..').getByText('only').click()
     await expect(byHour.locator('summary')).toHaveText('Weekdays')

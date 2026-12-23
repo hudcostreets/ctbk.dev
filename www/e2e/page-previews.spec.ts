@@ -51,7 +51,7 @@ test('station trip section survives canonical redirects and preserves chart filt
   test.setTimeout(60000)
   await page.goto('/s/JC014?r=2h&section=trips&ts=b&dm&__og=1')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', undefined, { timeout: 45000 })
-  await expect(page.locator('#trips .js-plotly-plot')).toHaveCount(1)
+  await expect(page.locator('#trips .pltly-svg-plot')).toHaveCount(1)
   await expect.poll(() => page.locator('#trips').evaluate(el => Math.round(el.getBoundingClientRect().top))).toBe(0)
   expect(await page.evaluate(() => ({ section: new URLSearchParams(location.search).get('section'), stack: new URLSearchParams(location.search).get('ts'), range: new URLSearchParams(location.search).get('r') }))).toEqual({ section: 'trips', stack: 'b', range: '2h' })
 })
@@ -62,7 +62,7 @@ test('capture readiness waits for the real chart and legacy heading links become
   await expect.poll(() => page.evaluate(() => ({ section: new URLSearchParams(location.search).get('section'), hash: location.hash }))).toEqual({ section: 'states', hash: '' })
   await page.goto('/?r=jh&s=b&__og=1&screenshot')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true')
-  await expect(page.locator('.js-plotly-plot .legendtext')).toHaveText([
+  await expect(page.locator('.pltly-svg-plot .pltly-legend-item text')).toHaveText([
     'Unknown', 'Unknown (12mo)', 'Classic', 'Classic (12mo)', 'Electric', 'Electric (12mo)',
   ])
   await expect(page.getByText('Bike Type', { exact: true })).toHaveCount(0)

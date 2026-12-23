@@ -4,7 +4,7 @@
  * object; internally delegates to `buildTraces` + `buildLayout`.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Plot } from 'pltly/react'
+import { Plot } from './Plot'
 import type { PlotRelayoutEvent } from 'plotly.js'
 import { useTheme } from '../contexts/ThemeContext'
 import { buildTraces, type BuildTracesConfig, type ProcessedRow } from './ymrgtb-traces'

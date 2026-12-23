@@ -15,7 +15,7 @@ type Placed = Station & { x: number; y: number }
 
 async function openHomeMap(page: Page) {
   await page.goto('/')
-  await page.waitForSelector('.plotly')
+  await page.waitForSelector('svg.pltly-svg')
   await page.locator('#map').scrollIntoViewIfNeeded()
   await waitForGLMap(page)
   // The map is taller than the viewport: center it, so its center is on screen.

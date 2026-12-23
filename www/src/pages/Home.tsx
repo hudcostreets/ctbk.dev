@@ -16,7 +16,7 @@ import { embedViewParam } from '../query/embedMap'
 import { selParam } from '../lib/mapSelection'
 import { PlotRelayoutEvent } from 'plotly.js'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Plot } from 'pltly/react'
+import { Plot } from '../chart/Plot'
 import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import { defaultShowLegend, homeMonths, homeParams, homeTheme, homeTitles, homeTraces, stackPercentsOf } from '../chart/homeChart'
 import css from "../index.module.css"

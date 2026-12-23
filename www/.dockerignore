@@ -137,6 +137,7 @@
 !server/public-worker.ts
 !server/wasm.d.ts
 !server/worker.ts
+!src/chart/Plot.tsx
 !src/chart/YmrgtbChart.tsx
 !src/chart/exportImage.test.ts
 !src/chart/exportImage.ts
@@ -201,7 +202,6 @@
 !src/components/StationRidesPanel.tsx
 !src/components/StationSearch.module.css
 !src/components/StationSearch.tsx
-!src/components/StationTripsChart.tsx
 !src/components/StationsTimeMode.module.css
 !src/components/StationsTimeMode.tsx
 !src/components/TimeAgo.tsx
