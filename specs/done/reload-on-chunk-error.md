@@ -22,7 +22,7 @@ hbt and two other sites also mark `/assets/*` `immutable` for a year in a `_head
     location.reload()
   })
   ```
-  Vite fires `vite:preloadError` when a dynamic import or its preloaded dependencies fail to load.
+  Vite fires `vite:preloadError` when a dynamic import or its preloaded dependencies fail to load, in builds only: the dev server's imports don't go through Vite's preload helper.
 
 ## Implementation notes
 
@@ -33,5 +33,19 @@ hbt and two other sites also mark `/assets/*` `immutable` for a year in a `_head
 
 - An e2e test makes the first request for one lazy chunk (e.g. `Stations`) return a 404, using `page.route`. The page should then load twice and render. hbt's version is in `www/e2e/assets.spec.ts`@`b443186`.
 - If the chunk keeps failing, the page reloads only once, not in a loop.
+
+## Done
+
+- `www/src/main.tsx`: the listener above.
+- `www/e2e/chunk-reload.spec.ts` fails `/pipeline`'s chunk (`pages/Pipeline.mdx`), not `Stations`'s: its page is static, so "renders" is its `Data Pipeline` heading, with no data to wait on.
+  - Once: the page requests two documents and renders.
+  - Always: two documents and two failed chunk requests, then nothing for 2 s, and no heading.
+  - It counts document requests, not `load` events: the failed import reloads the page before the first document's `load`.
+  - Without the listener, both tests fail. Without the once-a-minute limit, the second fails with 63 reloads.
+- Vite fires the event only in builds, and CI's main e2e runs on the dev server. So the spec runs under `playwright.build.config.ts`, which `bundle.spec.ts` already used (it was `playwright.bundle.config.ts` / `pnpm test:bundle`; now `pnpm test:build`).
+  - `playwright.config.ts`'s `BUILD_SPECS` lists those specs, which its own run ignores.
+  - Locally it builds, then runs `vite preview`. In CI it previews the Build step's `dist/`.
+- `www.yml` runs `pnpm test:build` after its Build step, so it gates the deploy. That includes `bundle.spec.ts`, which hadn't run in CI before.
+- Neither implementation note applied: ctbk still has no `_headers`, and `www.yml` doesn't test production after deploying.
 
 [hbt fix]: https://github.com/hudcostreets/hudson-transit/commit/b443186

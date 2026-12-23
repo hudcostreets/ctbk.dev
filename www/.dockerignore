@@ -7,6 +7,7 @@
 !Dockerfile.screenshots
 !ROADMAP.md
 !e2e/bundle.spec.ts
+!e2e/chunk-reload.spec.ts
 !e2e/flow-routes.spec.ts
 !e2e/glMap.ts
 !e2e/health-report.spec.ts
@@ -33,7 +34,7 @@
 !gbfs/README.md
 !index.html
 !package.json
-!playwright.bundle.config.ts
+!playwright.build.config.ts
 !playwright.config.ts
 !pnpm-lock.yaml
 !public/assets/bsky.png

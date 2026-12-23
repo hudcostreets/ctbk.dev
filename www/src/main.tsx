@@ -37,6 +37,16 @@ if (import.meta.env.PROD && !new URLSearchParams(location.search).has('__og')) {
   document.head.appendChild(s)
 }
 
+// A lazy chunk that won't load means a deploy replaced this build (a tab left open across it, or a load inside the
+// seconds the deploy takes to reach the edges): reload into the new one, at most once a minute so a broken deploy
+// can't loop. Vite fires `vite:preloadError` in builds, not on the dev server.
+window.addEventListener('vite:preloadError', () => {
+  const last = Number(sessionStorage.getItem('preload-reload') ?? 0)
+  if (Date.now() - last < 60_000) return
+  sessionStorage.setItem('preload-reload', String(Date.now()))
+  location.reload()
+})
+
 // Other routes are lazy so leaflet / station-detail / MDX stay off Home's
 // critical path. Home itself is eagerly imported since it's the common
 // landing page.

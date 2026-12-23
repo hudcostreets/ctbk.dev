@@ -4,9 +4,12 @@ import { defineConfig, devices } from '@playwright/test'
 // worktree's) instead of starting/reusing the default one on 3456.
 const baseURL = process.env.BASE_URL ?? 'http://localhost:3456'
 
+/** Specs that need a production build: they run under `playwright.build.config.ts`, not here. */
+export const BUILD_SPECS = ['**/bundle.spec.ts', '**/chunk-reload.spec.ts']
+
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: ['**/bundle.spec.ts'],
+  testIgnore: BUILD_SPECS,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

@@ -127,6 +127,13 @@ jobs:
       - name: Build
         working-directory: www
         run: pnpm build
+      # Specs that need a production build (`playwright.build.config.ts`), served from this `dist/` by `vite preview`:
+      # bundle-size budgets, and the reload when a lazy chunk fails to load.
+      - name: e2e tests on the build (gate the deploy)
+        working-directory: www
+        env:
+          CI: '1'
+        run: pnpm test:build
       # Workers-Assets deploy (`specs/done/www-cfw-migration.md`): atomic
       # manifest-based upload serving ctbk.dev via the `ctbk-dev` worker's
       # custom domain (attached once in the dashboard — deliberately NOT
