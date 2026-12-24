@@ -8,7 +8,8 @@
 P2/P3 polars blocker).
 
 Stages a minimal build context (handler + configs + trimmed `ctbk`
-package + pyrmts wheels built from the local checkout), docker-builds
+package + pyrmts wheels built at the rev `pyproject.toml` pins, from a
+`git archive` of the local `~/c/pyrmts` clone), docker-builds
 linux/arm64, pushes to ECR, and creates/updates the three functions as
 Image-type. zip→image can't convert in place: existing Zip-type
 functions are deleted and recreated (same names/ARNs; EventBridge rules
@@ -36,7 +37,8 @@ err = lambda *a: print(*a, file=sys.stderr)
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).parent
-PYRMTS = Path.home() / 'c' / 'pyrmts' / 'python'
+PYRMTS_REPO = Path.home() / 'c' / 'pyrmts'
+PYRMTS_PKGS = {'pyrmts': 'pyrmts', 'pyrmts-engine': 'pyrmts_engine', 'pyrmts-ops': 'pyrmts_ops'}
 ECR_REPO = 'ctbk-avail-lambda'
 REGION = 'us-east-1'
 
@@ -66,6 +68,31 @@ CTBK_MODULES = [
 CONFIGS = ['avail.yaml', 'avail-v4.yaml', 'avail-v5.yaml', 'avail-v6.yaml', 'station-vocab.json']
 
 
+def pyrmts_rev() -> str:
+    """The rev `pyproject.toml`'s `[tool.uv.sources]` pins all three pyrmts
+    packages to (the one ctbk's tests ran against)."""
+    import tomllib
+    sources = tomllib.loads((REPO / 'pyproject.toml').read_text())['tool']['uv']['sources']
+    revs = {sources[name]['rev'] for name in PYRMTS_PKGS}
+    if len(revs) != 1:
+        raise ValueError(f'pyrmts packages pinned to different revs: {sorted(revs)}')
+    return revs.pop()
+
+
+def pyrmts_src(rev: str) -> Path:
+    """`python/` of pyrmts at `rev`, extracted from the local clone with
+    `git archive`: the pinned code, whatever the clone has checked out."""
+    src = REPO / 'tmp' / f'pyrmts-{rev}'
+    if src.exists():
+        shutil.rmtree(src)
+    src.mkdir(parents=True)
+    if subprocess.run(['git', '-C', str(PYRMTS_REPO), 'cat-file', '-e', f'{rev}^{{commit}}'], capture_output=True).returncode:
+        subprocess.run(['git', '-C', str(PYRMTS_REPO), 'fetch', '-q', 'r'], check=True)
+    archive = subprocess.run(['git', '-C', str(PYRMTS_REPO), 'archive', rev, 'python'], check=True, capture_output=True).stdout
+    subprocess.run(['tar', '-x', '-C', str(src)], input=archive, check=True)
+    return src / 'python'
+
+
 def stage_context() -> Path:
     ctx = HERE / 'build-ctx'
     if ctx.exists():
@@ -82,8 +109,11 @@ def stage_context() -> Path:
         dst = ctx / 'ctbk' / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / 'ctbk' / rel, dst)
-    for pkg in ['pyrmts', 'pyrmts_engine', 'pyrmts_ops']:
-        subprocess.run(['uv', 'build', '--wheel', str(PYRMTS / pkg), '-o', str(ctx / 'wheels')], check=True)
+    rev = pyrmts_rev()
+    src = pyrmts_src(rev)
+    err(f'pyrmts wheels at {rev}')
+    for pkg in PYRMTS_PKGS.values():
+        subprocess.run(['uv', 'build', '--wheel', str(src / pkg), '-o', str(ctx / 'wheels')], check=True)
     return ctx
 
 
