@@ -521,7 +521,7 @@ import {
 import { monthsInDashed } from './planQuery';
 import { R2Store } from '@rdub/file-tree/stores/r2';
 import { createHandlers } from '@rdub/file-tree/server';
-import { computeAndStoreHealthSnapshot, readCachedHealthSnapshot, refreshHealthInventory, shouldRefreshHealthInventory } from './health';
+import { computeAndStoreHealthSnapshot, publicHealthSnapshot, readCachedHealthSnapshot, refreshHealthInventory, shouldRefreshHealthInventory } from './health';
 import { coverageKey, coverageRange, defaultCoverageRange, isDay, type CoverageDay } from './coverage';
 import { EMPTY_VOCAB_KEY, makeVocab, readSeries, type Bin, type OpenShard, type ShardBytes, type Vocab } from './empty';
 import { runAlerts } from './alerts';
@@ -1499,11 +1499,11 @@ export default {
 				if (!live) {
 					const cached = await readCachedHealthSnapshot(env.R2);
 					if (cached) {
-						return jsonResponse(cached, env, { headers: { 'X-Health-Cache': 'HIT' } });
+						return jsonResponse(publicHealthSnapshot(cached), env, { headers: { 'X-Health-Cache': 'HIT' } });
 					}
 				}
 				const snapshot = await computeAndStoreHealthSnapshot(env.R2, env.DB);
-				return jsonResponse(snapshot, env, { headers: { 'X-Health-Cache': 'MISS' } });
+				return jsonResponse(publicHealthSnapshot(snapshot), env, { headers: { 'X-Health-Cache': 'MISS' } });
 			} catch (err: any) {
 				return errorResponse(err.message ?? 'health snapshot failed', 500, env);
 			}

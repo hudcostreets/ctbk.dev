@@ -19,6 +19,10 @@ import {
 	type BuildProgress,
 	type PyramidCoverStatus,
 } from 'pyrmts-cfw';
+import {
+	extendFeedMinutes, extendH1, feedMinutesFromListings, feedObjects, h1FromListings, h1Health, mergeFeedMinutes, mergeH1,
+	type FeedMinutes, type H1Hours, type HealthCarry,
+} from './health_carry';
 
 interface R2Object {
 	key: string;
@@ -44,6 +48,9 @@ export interface HealthR2 {
 	}): Promise<R2ListResult>;
 	get(key: string): Promise<{ json<T = unknown>(): Promise<T> } | null>;
 	put?(key: string, value: string): Promise<unknown>;
+	/** With `head`, minute snapshots HEAD the keys that are new since the
+	 *  last one (`health_carry.ts`) instead of listing day prefixes. */
+	head?(key: string): Promise<{ uploaded: Date } | null>;
 }
 
 const US_POP_PREFIXES = new Set([
@@ -220,6 +227,15 @@ export interface HealthSnapshot {
 	pyramidTips?: Record<string, number | null>;
 	/** Serving D1 size (bytes; `meta.size_after`); the hard cap is 10 GB. */
 	d1?: { sizeBytes: number | null };
+	/** Which feed minutes and h1 shards exist, for the next snapshot to
+	 *  extend. Internal: `publicHealthSnapshot` drops it. */
+	carry?: HealthCarry;
+}
+
+/** A snapshot as `/api/health` serves it. */
+export function publicHealthSnapshot(s: HealthSnapshot): Omit<HealthSnapshot, 'carry'> {
+	const { carry: _, ...rest } = s;
+	return rest;
 }
 
 /** Pyramids whose fill tip `alerts.ts` watches. */
@@ -296,19 +312,56 @@ async function listAllDelimited(
 export async function getFeedHealth(
 	r2: HealthR2,
 	cachedCounts?: FeedHealth['last7Days'],
+	base?: FeedMinutes,
 ): Promise<FeedHealth> {
-	// Last 7 days (today + 6 prior), newest first. Parallel listing, each
-	// paginated: R2's list caps at 1000 raw keys per page (wrangler-dev
-	// lower), and a full day has 1440 minute files.
-	const dates: string[] = Array.from({ length: 7 }, (_, i) => dateAtOffset(i));
-	const today = dates[0];
-	const todayExpected = minutesElapsedTodayUtc();
+	return (await feedHealth(r2, cachedCounts, base)).feed;
+}
+
+type Listing = { objects: R2Object[]; truncated: boolean };
+
+/** Which feed minutes exist today and yesterday (all 7 days without
+ *  `cachedCounts`): `base` extended by HEADs when it can be, else LISTs. */
+async function feedListings(
+	r2: HealthR2,
+	dates: string[],
+	cachedCounts: FeedHealth['last7Days'] | undefined,
+	base: FeedMinutes | undefined,
+): Promise<{ lists: Listing[]; heartbeats: Listing; backups: Listing[]; minutes: FeedMinutes }> {
+	const now = Date.now();
+	const extended = cachedCounts !== undefined && r2.head
+		? await extendFeedMinutes({ head: r2.head.bind(r2) }, base, now)
+		: null;
+	if (extended) {
+		const listing = (feed: 'status' | 'heartbeat' | 'probe', day: string) => ({ objects: feedObjects(extended, feed, day), truncated: !extended.complete });
+		return {
+			lists: dates.slice(0, 2).map((d) => listing('status', d)),
+			heartbeats: listing('heartbeat', dates[0]),
+			backups: dates.slice(0, 2).map((d) => listing('probe', d)),
+			minutes: extended,
+		};
+	}
+	// Parallel listing, each paginated: R2's list caps at 1000 raw keys per
+	// page (wrangler-dev lower), and a full day has 1440 minute files.
 	const liveDates = cachedCounts === undefined ? dates : dates.slice(0, 2);
 	const [lists, heartbeats, backups] = await Promise.all([
 		Promise.all(liveDates.map((date) => listAll(r2, `gbfs/status/${date}/`, 3))),
-		listAll(r2, `gbfs/heartbeat/${today}/`, 3),
+		listAll(r2, `gbfs/heartbeat/${dates[0]}/`, 3),
 		Promise.all(dates.slice(0, 2).map((date) => listAll(r2, `gbfs/probe/v11/${date}/`, 3))),
 	]);
+	const minutes = feedMinutesFromListings({ status: lists.slice(0, 2), heartbeat: [heartbeats], probe: backups }, Math.floor(now / 60_000) * 60_000);
+	return { lists, heartbeats, backups, minutes };
+}
+
+async function feedHealth(
+	r2: HealthR2,
+	cachedCounts?: FeedHealth['last7Days'],
+	base?: FeedMinutes,
+): Promise<{ feed: FeedHealth; minutes: FeedMinutes }> {
+	// Last 7 days (today + 6 prior), newest first.
+	const dates: string[] = Array.from({ length: 7 }, (_, i) => dateAtOffset(i));
+	const today = dates[0];
+	const todayExpected = minutesElapsedTodayUtc();
+	const { lists, heartbeats, backups, minutes } = await feedListings(r2, dates, cachedCounts, base);
 	const todayCount = lists[0].objects.length;
 	const counts = dates
 		.map((date, i) => ({
@@ -377,7 +430,7 @@ export async function getFeedHealth(
 		return obj ? obj.json<FeedDaySummary>() : null;
 	}));
 	const history = summaries.filter((s): s is FeedDaySummary => s !== null).reverse();
-	return { latestPoll, drift, todayCount, todayExpected, last7Days: counts, gaps, history, coverage, backup, coverageHistory };
+	return { feed: { latestPoll, drift, todayCount, todayExpected, last7Days: counts, gaps, history, coverage, backup, coverageHistory }, minutes };
 }
 
 const FEED_DRIFT_KEY = 'health/feed-drift.json';
@@ -416,7 +469,7 @@ async function getFeedDrift(r2: HealthR2, latestKey: string): Promise<FeedDrift 
 }
 
 export async function getCompactionHealth(r2: HealthR2): Promise<CompactionHealth> {
-	const [daily, hourly] = await Promise.all([getDailyCompactionHealth(r2), getHourlyCompactionHealth(r2)]);
+	const [daily, { hourly }] = await Promise.all([getDailyCompactionHealth(r2), hourlyCompactionHealth(r2)]);
 	return { daily, hourly };
 }
 
@@ -436,17 +489,26 @@ async function getDailyCompactionHealth(r2: HealthR2): Promise<CompactionHealth[
 	};
 }
 
-async function getHourlyCompactionHealth(r2: HealthR2): Promise<CompactionHealth['hourly']> {
-	// Hourly h1: today's, falling back to yesterday's for `latestKey` — the
-	// first h1 of a UTC day lands ~1h after 00:00Z, and a today-only lookup
-	// read as "last shard ever" until then.
+/** Hourly h1: today's, falling back to yesterday's for `latestKey` — the
+ *  first h1 of a UTC day lands ~1h after 00:00Z, and a today-only lookup
+ *  read as "last shard ever" until then. `base` extended by HEADs when it
+ *  can be, else two LISTs. */
+async function hourlyCompactionHealth(
+	r2: HealthR2,
+	base?: H1Hours,
+): Promise<{ hourly: CompactionHealth['hourly']; h1: H1Hours }> {
+	const now = Date.now();
+	const extended = r2.head ? await extendH1({ head: r2.head.bind(r2) }, base, now) : null;
+	if (extended) return { hourly: h1Health(extended, now), h1: extended };
+	const days = [dateAtOffset(0), dateAtOffset(1)];
 	const [h1Today, h1Yesterday] = await Promise.all(
-		[dateAtOffset(0), dateAtOffset(1)].map((date) => r2.list({ prefix: `gbfs/avail/h1/${date}/`, limit: 30 })),
+		days.map((date) => r2.list({ prefix: `gbfs/avail/h1/${date}/`, limit: 30 })),
 	);
+	const h1 = h1FromListings([{ day: days[0], keys: h1Today.objects.map((o) => o.key) }, { day: days[1], keys: h1Yesterday.objects.map((o) => o.key) }], now);
 	const h1Latest = (h1Today.objects.length > 0 ? h1Today : h1Yesterday).objects.map((o) => o.key).sort();
 	return {
-		latestKey: h1Latest.length > 0 ? h1Latest[h1Latest.length - 1] : null,
-		todayCount: h1Today.objects.length,
+		hourly: { latestKey: h1Latest.length > 0 ? h1Latest[h1Latest.length - 1] : null, todayCount: h1Today.objects.length },
+		h1,
 	};
 }
 
@@ -688,24 +750,34 @@ interface HealthInventory {
 	cascade: CascadeHealth;
 	pyramids: PyramidsHealth;
 	builds: BuildProgress[];
+	/** From this refresh's listings; merged into each minute's record. */
+	carry?: HealthCarry;
 }
 
 /** Broad scans are only called by the hourly cron branch, never by HTTP
  *  cache misses or live health requests. A failed refresh leaves the last
  *  good inventory and its timestamp intact. */
 export async function refreshHealthInventory(r2: HealthR2, db?: D1Database): Promise<HealthInventory> {
-	const [feedCounts, daily, cascade, pyramids, builds] = await Promise.all([
-		Promise.all(Array.from({ length: 7 }, async (_, i) => {
-			const date = dateAtOffset(6 - i);
-			const { objects } = await listAll(r2, `gbfs/status/${date}/`, 3);
-			return { date, count: objects.length, expected: i === 6 ? minutesElapsedTodayUtc() : 1440 };
-		})),
+	const now = Date.now();
+	const [today, yesterday] = [dateAtOffset(0), dateAtOffset(1)];
+	const [statusLists, heartbeats, probes, h1Lists, daily, cascade, pyramids, builds] = await Promise.all([
+		Promise.all(Array.from({ length: 7 }, (_, i) => listAll(r2, `gbfs/status/${dateAtOffset(6 - i)}/`, 3))),
+		listAll(r2, `gbfs/heartbeat/${today}/`, 3),
+		Promise.all([today, yesterday].map((date) => listAll(r2, `gbfs/probe/v11/${date}/`, 3))),
+		Promise.all([today, yesterday].map((date) => r2.list({ prefix: `gbfs/avail/h1/${date}/`, limit: 30 }))),
 		getDailyCompactionHealth(r2),
 		getCascadeHealth(r2),
 		db ? getPyramidsHealth(db, r2) : Promise.resolve<PyramidsHealth>([]),
 		getBuildsHealth(r2),
 	]);
-	const inventory = { generatedAt: Math.floor(Date.now() / 1000), feedCounts, daily, cascade, pyramids, builds };
+	const feedCounts = statusLists.map(({ objects }, i) => ({
+		date: dateAtOffset(6 - i), count: objects.length, expected: i === 6 ? minutesElapsedTodayUtc() : 1440,
+	}));
+	const carry: HealthCarry = {
+		feed: feedMinutesFromListings({ status: [statusLists[6], statusLists[5]], heartbeat: [heartbeats], probe: probes }, Math.floor(now / 60_000) * 60_000),
+		h1: h1FromListings([{ day: today, keys: h1Lists[0].objects.map((o) => o.key) }, { day: yesterday, keys: h1Lists[1].objects.map((o) => o.key) }], now),
+	};
+	const inventory = { generatedAt: Math.floor(now / 1000), feedCounts, daily, cascade, pyramids, builds, carry };
 	if (r2.put) await r2.put(HEALTH_INVENTORY_KEY, JSON.stringify(inventory));
 	return inventory;
 }
@@ -743,10 +815,10 @@ export async function getHealthSnapshot(
 	r2: HealthR2,
 	db?: D1Database,
 ): Promise<HealthSnapshot> {
-	const inventory = await readHealthInventory(r2);
-	const [feed, hourly, tripdata, stations, alerts] = await Promise.all([
-		getFeedHealth(r2, inventory.feedCounts),
-		getHourlyCompactionHealth(r2),
+	const [inventory, prev] = await Promise.all([readHealthInventory(r2), readCarry(r2)]);
+	const [{ feed, minutes }, { hourly, h1 }, tripdata, stations, alerts] = await Promise.all([
+		feedHealth(r2, inventory.feedCounts, mergeFeedMinutes(prev?.feed, inventory.carry?.feed)),
+		hourlyCompactionHealth(r2, mergeH1(prev?.h1, inventory.carry?.h1)),
 		getTripdataHealth(r2),
 		db ? getStationsHealth(db) : Promise.resolve(null),
 		getAlertsHeartbeat(r2),
@@ -768,7 +840,14 @@ export async function getHealthSnapshot(
 		alerts,
 		pyramidTips,
 		d1,
+		carry: { feed: minutes, h1 },
 	};
+}
+
+/** The previous snapshot's record of which feed minutes and h1 shards exist. */
+async function readCarry(r2: HealthR2): Promise<HealthCarry | undefined> {
+	const obj = await r2.get(HEALTH_SNAPSHOT_KEY);
+	return obj ? (await obj.json<HealthSnapshot>()).carry : undefined;
 }
 
 export async function getD1SizeBytes(db: D1Database): Promise<number | null> {

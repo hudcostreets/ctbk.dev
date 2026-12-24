@@ -14,6 +14,7 @@ import { D1ShardIndex } from 'pyrmts-cfw';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TIERS, AVAIL_GENESIS } from './avail_geo';
 import { V5_TIERS, RIDES_GENESIS } from './rides_v1';
+import { getHealthSnapshot, HEALTH_SNAPSHOT_KEY, type HealthSnapshot } from './health';
 import worker from './index';
 
 const MIN = 60_000;
@@ -281,7 +282,14 @@ async function tickAt(r2: CountingR2, db: D1Database, at: number): Promise<void>
 
 /** Seed prod-shaped state for `at`, run a warm-up tick a minute earlier,
  *  then measure the tick at `at`. */
-async function measure(at: number, beforeTick?: (r2: CountingR2, db: D1Database) => Promise<void>) {
+interface MeasureOpts {
+	/** Edit the seeded objects before the warm-up ticks. */
+	afterSeed?: (r2: CountingR2) => void;
+	/** Edit state between the warm-up ticks and the measured one. */
+	beforeTick?: (r2: CountingR2, db: D1Database) => Promise<void>;
+}
+
+async function measure(at: number, { afterSeed, beforeTick }: MeasureOpts = {}) {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	const slack: string[] = [];
 	vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
@@ -302,6 +310,7 @@ async function measure(at: number, beforeTick?: (r2: CountingR2, db: D1Database)
 	await seedD1(raw, at);
 	const r2 = new CountingR2();
 	seedR2(r2, at);
+	afterSeed?.(r2);
 	const { db, calls } = countingD1(raw);
 
 	// The previous hourly inventory, then the minutes before `at`: alerts
@@ -315,7 +324,7 @@ async function measure(at: number, beforeTick?: (r2: CountingR2, db: D1Database)
 	calls.length = 0;
 	slack.length = 0;
 	await tickAt(r2, db, at);
-	return { r2: r2.ops, d1: calls, slack, errors, db: raw };
+	return { r2: r2.ops, d1: calls, slack, errors, db: raw, bucket: r2 };
 }
 
 describe('scheduled tick: R2 operations and D1 rows read', () => {
@@ -326,9 +335,9 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
 			{
 			  "delete": 0,
-			  "get": 22,
-			  "head": 0,
-			  "list": 9,
+			  "get": 23,
+			  "head": 3,
+			  "list": 0,
 			  "put": 6,
 			}
 		`);
@@ -344,12 +353,11 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get health/feed-history/<date>.json": 1,
 			  "get health/feed-history/<date>.json (miss)": 6,
 			  "get health/inventory.json": 1,
-			  "get health/snapshot.json": 1,
+			  "get health/snapshot.json": 2,
 			  "get tripdata/latest.json": 1,
-			  "list gbfs/avail/h1/<date>/": 2,
-			  "list gbfs/heartbeat/<date>/": 1,
-			  "list gbfs/probe/v11/<date>/": 3,
-			  "list gbfs/status/<date>/": 3,
+			  "head gbfs/heartbeat/<date>/<hh-mm>.txt": 1,
+			  "head gbfs/probe/v11/<date>/<hh-mm>.json": 1,
+			  "head gbfs/status/<date>/<hh-mm>.json": 1,
 			  "put gbfs/alerts/heartbeat.json": 1,
 			  "put health/feed-coverage/<date>.json": 2,
 			  "put health/feed-drift.json": 1,
@@ -374,9 +382,9 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
 			{
 			  "delete": 0,
-			  "get": 22,
-			  "head": 38,
-			  "list": 51,
+			  "get": 23,
+			  "head": 41,
+			  "list": 48,
 			  "put": 7,
 			}
 		`);
@@ -392,8 +400,11 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get health/feed-history/<date>.json": 1,
 			  "get health/feed-history/<date>.json (miss)": 6,
 			  "get health/inventory.json": 1,
-			  "get health/snapshot.json": 1,
+			  "get health/snapshot.json": 2,
 			  "get tripdata/latest.json": 1,
+			  "head gbfs/heartbeat/<date>/<hh-mm>.txt": 1,
+			  "head gbfs/probe/v11/<date>/<hh-mm>.json": 1,
+			  "head gbfs/status/<date>/<hh-mm>.json": 1,
 			  "head rides/end/<tier>/<shard>/<period>.parquet (miss)": 10,
 			  "head rides/start/<tier>/<shard>/<period>.parquet (miss)": 10,
 			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 18,
@@ -426,7 +437,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "list gbfs/heartbeat/<date>/": 1,
 			  "list gbfs/probe/v11/<date>/": 3,
 			  "list gbfs/status/": 1,
-			  "list gbfs/status/<date>/": 16,
+			  "list gbfs/status/<date>/": 13,
 			  "list rides/end/": 1,
 			  "list rides/start/": 1,
 			  "list smg-v1/": 1,
@@ -469,8 +480,10 @@ describe('registry reconcile', () => {
 	/** The stranded tiles' keys, and which of them are registered after the tick. */
 	async function registeredAfterTick(at: number): Promise<{ stranded: string[]; registered: string[] }> {
 		const tiles = stranded(at);
-		const { db, errors } = await measure(at, async (_, raw) => {
-			for (const e of tiles) await raw.prepare('DELETE FROM pyramid_shards WHERE key = ?').bind(e.key).run();
+		const { db, errors } = await measure(at, {
+			beforeTick: async (_, raw) => {
+				for (const e of tiles) await raw.prepare('DELETE FROM pyramid_shards WHERE key = ?').bind(e.key).run();
+			},
 		});
 		expect(errors).toEqual([]);
 		const rows = await db.prepare(`SELECT key FROM pyramid_shards WHERE key IN (${tiles.map(() => '?').join(', ')}) ORDER BY key`)
@@ -496,5 +509,50 @@ describe('registry reconcile', () => {
 			'smg-v1/6h/1d/2026-12-23.parquet',
 		];
 		expect(await registeredAfterTick(Date.parse('2026-12-24T16:00:00Z'))).toEqual({ stranded: tiles, registered: tiles });
+	}, 120_000);
+});
+
+describe('health snapshot from the carried record', () => {
+	/** The tick's stored snapshot, and one computed by listing, as before
+	 *  `health_carry.ts` (an R2 view without `head`, and without `put` so
+	 *  it writes nothing). */
+	async function carriedAndListed(at: number, opts: MeasureOpts) {
+		const { bucket, db, errors } = await measure(at, opts);
+		expect(errors).toEqual([]);
+		const stored = JSON.parse(bucket.objects.get(HEALTH_SNAPSHOT_KEY)!.body) as HealthSnapshot;
+		const listed = await getHealthSnapshot({ list: bucket.list.bind(bucket), get: bucket.get.bind(bucket) }, db);
+		return { stored, listed };
+	}
+
+	const del = (r2: CountingR2, at: number, ...keys: Array<[string, number]>) => {
+		for (const [prefix, minutesBefore] of keys) {
+			const t = at - minutesBefore * MIN, d = new Date(t);
+			const name = `${isoDate(t)}/${pad(d.getUTCHours())}-${pad(d.getUTCMinutes())}`;
+			for (const k of [...r2.objects.keys()]) if (k.startsWith(`${prefix}${name}.`)) r2.objects.delete(k);
+		}
+	};
+
+	it('agrees with listing when minutes were never written', async () => {
+		const at = Date.parse('2026-12-24T16:23:00Z');
+		const { stored, listed } = await carriedAndListed(at, {
+			afterSeed: (r2) => del(r2, at,
+				['gbfs/status/', 10], ['gbfs/status/', 180], ['gbfs/status/', 23 * 60],
+				['gbfs/heartbeat/', 20], ['gbfs/probe/v11/', 120], ['gbfs/probe/v11/', 9]),
+		});
+		expect([stored.feed.todayCount, stored.feed.backup?.latestPoll?.key]).toEqual([981, 'gbfs/probe/v11/2026-12-24/16-22.json']);
+		expect(stored.feed).toEqual(listed.feed);
+		expect(stored.compactions.hourly).toEqual(listed.compactions.hourly);
+	}, 120_000);
+
+	it('picks up a minute written late', async () => {
+		const at = Date.parse('2026-12-24T16:23:00Z');
+		const late = `gbfs/status/2026-12-24/16-19.json`;
+		let body = '';
+		const { stored, listed } = await carriedAndListed(at, {
+			afterSeed: (r2) => { body = r2.objects.get(late)!.body; r2.objects.delete(late); },
+			beforeTick: async (r2) => { r2.seed(late, body, new Date(at - 30_000)); },
+		});
+		expect(stored.feed.todayCount).toEqual(983);
+		expect(stored.feed).toEqual(listed.feed);
 	}, 120_000);
 });
