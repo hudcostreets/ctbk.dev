@@ -281,7 +281,7 @@ async function tickAt(r2: CountingR2, db: D1Database, at: number): Promise<void>
 
 /** Seed prod-shaped state for `at`, run a warm-up tick a minute earlier,
  *  then measure the tick at `at`. */
-async function measure(at: number) {
+async function measure(at: number, beforeTick?: (r2: CountingR2, db: D1Database) => Promise<void>) {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	const slack: string[] = [];
 	vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
@@ -310,11 +310,12 @@ async function measure(at: number) {
 	await tickAt(r2, db, Math.floor((at - 1) / 3_600_000) * 3_600_000);
 	for (const back of [3, 2, 1]) await tickAt(r2, db, at - back * MIN);
 	seedFeedMinute(r2, at - MIN);
+	await beforeTick?.(r2, raw);
 	r2.ops.length = 0;
 	calls.length = 0;
 	slack.length = 0;
 	await tickAt(r2, db, at);
-	return { r2: r2.ops, d1: calls, slack, errors };
+	return { r2: r2.ops, d1: calls, slack, errors, db: raw };
 }
 
 describe('scheduled tick: R2 operations and D1 rows read', () => {
@@ -326,7 +327,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			{
 			  "delete": 0,
 			  "get": 22,
-			  "head": 51,
+			  "head": 0,
 			  "list": 9,
 			  "put": 6,
 			}
@@ -345,9 +346,6 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get health/inventory.json": 1,
 			  "get health/snapshot.json": 1,
 			  "get tripdata/latest.json": 1,
-			  "head rides/end/<tier>/<shard>/<period>.parquet (miss)": 10,
-			  "head rides/start/<tier>/<shard>/<period>.parquet (miss)": 10,
-			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 31,
 			  "list gbfs/avail/h1/<date>/": 2,
 			  "list gbfs/heartbeat/<date>/": 1,
 			  "list gbfs/probe/v11/<date>/": 3,
@@ -364,7 +362,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT 1": 0,
 			  "SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?": 4,
 			  "SELECT MAX(updated_at) AS t FROM stations WHERE in_gbfs = 1": 2800,
-			  "SELECT tier, shard_dur, period_start FROM pyramid_shards WHERE pyramid = ?": 21250,
+			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 18,
 			}
 		`);
 	}, 120_000);
@@ -377,7 +375,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			{
 			  "delete": 0,
 			  "get": 22,
-			  "head": 52,
+			  "head": 38,
 			  "list": 51,
 			  "put": 7,
 			}
@@ -396,10 +394,9 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get health/inventory.json": 1,
 			  "get health/snapshot.json": 1,
 			  "get tripdata/latest.json": 1,
-			  "head avail-v6/<tier>/<shard>/<period>.parquet (miss)": 7,
 			  "head rides/end/<tier>/<shard>/<period>.parquet (miss)": 10,
 			  "head rides/start/<tier>/<shard>/<period>.parquet (miss)": 10,
-			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 25,
+			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 18,
 			  "list avail-v6/": 1,
 			  "list gbfs/avail/agg=15m/cons=15m/": 1,
 			  "list gbfs/avail/agg=15m/cons=1d/": 1,
@@ -447,9 +444,57 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT 1": 0,
 			  "SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?": 4,
 			  "SELECT MAX(updated_at) AS t FROM stations WHERE in_gbfs = 1": 2800,
+			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2506,
 			  "SELECT tier, shard_dur AS sd, period_start FROM pyramid_shards WHERE pyramid = ?": 21237,
-			  "SELECT tier, shard_dur, period_start FROM pyramid_shards WHERE pyramid = ?": 21237,
 			}
 		`);
+	}, 120_000);
+});
+
+describe('registry reconcile', () => {
+	/** Tiles on R2 whose registry rows went missing (write-then-die): an
+	 *  avail-v6 tile that ended 20 min before the tick, one that ended 3
+	 *  days before, and a smg-v1 tile from the day before. */
+	function stranded(at: number): Expected[] {
+		const avail = expectedCover('avail-v6/', false, at);
+		const last = (es: Expected[], f: (e: Expected) => boolean) => es.filter(f)
+			.sort((a, b) => a.periodEnd.getTime() - b.periodEnd.getTime() || a.key.localeCompare(b.key)).at(-1)!;
+		return [
+			last(avail, (e) => e.periodEnd.getTime() <= at - 20 * MIN),
+			last(avail, (e) => e.periodEnd.getTime() <= at - 3 * DAY),
+			last(expectedCover('smg-v1/', false, at), (e) => e.periodEnd.getTime() <= Math.floor(at / DAY) * DAY),
+		];
+	}
+
+	/** The stranded tiles' keys, and which of them are registered after the tick. */
+	async function registeredAfterTick(at: number): Promise<{ stranded: string[]; registered: string[] }> {
+		const tiles = stranded(at);
+		const { db, errors } = await measure(at, async (_, raw) => {
+			for (const e of tiles) await raw.prepare('DELETE FROM pyramid_shards WHERE key = ?').bind(e.key).run();
+		});
+		expect(errors).toEqual([]);
+		const rows = await db.prepare(`SELECT key FROM pyramid_shards WHERE key IN (${tiles.map(() => '?').join(', ')}) ORDER BY key`)
+			.bind(...tiles.map((e) => e.key)).all<{ key: string }>();
+		return { stranded: tiles.map((e) => e.key), registered: rows.results.map((r) => r.key) };
+	}
+
+	it('re-registers the avail-v6 tip each minute', async () => {
+		expect(await registeredAfterTick(Date.parse('2026-12-24T16:23:00Z'))).toEqual({
+			stranded: [
+				'avail-v6/5m/1h/2026-12-24T15.parquet',
+				'avail-v6/6h/8d/2026-12-13.parquet',
+				'smg-v1/6h/1d/2026-12-23.parquet',
+			],
+			registered: ['avail-v6/5m/1h/2026-12-24T15.parquet'],
+		});
+	}, 120_000);
+
+	it('re-registers every stranded tile at minute 0', async () => {
+		const tiles = [
+			'avail-v6/5m/3h/2026-12-24T12.parquet',
+			'avail-v6/6h/8d/2026-12-13.parquet',
+			'smg-v1/6h/1d/2026-12-23.parquet',
+		];
+		expect(await registeredAfterTick(Date.parse('2026-12-24T16:00:00Z'))).toEqual({ stranded: tiles, registered: tiles });
 	}, 120_000);
 });

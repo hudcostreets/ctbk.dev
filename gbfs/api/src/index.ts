@@ -1176,15 +1176,46 @@ async function executeRidesQuery(
 
 /** Pyramids whose registrations the cron reconciles: D1 pyramid name →
  *  R2 key prefix, plus ladder + genesis (rides ladders/geneses differ
- *  from avail's; omitted → avail defaults). */
-const reconcilePyramids = (): { name: string; prefix: string; rides?: boolean }[] => [
-	{ name: 'avail-v6', prefix: 'avail-v6/' },
+ *  from avail's; omitted → avail defaults). `everyMinute`: also recheck
+ *  recently ended tiles on the minutes between hourly passes. */
+const reconcilePyramids = (): { name: string; prefix: string; rides?: boolean; everyMinute?: boolean }[] => [
+	// The cascade Lambda (5-min ticks) writes and registers avail-v6's tip;
+	// its tip alert fires after an hour.
+	{ name: 'avail-v6', prefix: 'avail-v6/', everyMinute: true },
 	// Same ladder + genesis as avail-v6 (`configs/pyramids/smg-v1.yaml`); the
 	// daily Batch `-f` fill writes shards but doesn't register them.
 	{ name: 'smg-v1', prefix: 'smg-v1/' },
 	{ name: ridesPyramidName('start'), prefix: 'rides/start/', rides: true },
 	{ name: ridesPyramidName('end'), prefix: 'rides/end/', rides: true },
 ];
+
+/** A tile is reconciled once its period has been over this long, giving its
+ *  writer time to register it first (the cascade Lambda ticks every 5 min). */
+const RECONCILE_GRACE_MS = 10 * 60_000;
+/** Between hourly passes, `everyMinute` pyramids recheck the tiles that
+ *  became due in this window. */
+const RECONCILE_RECENT_MS = 60 * 60_000;
+
+/** Which of `slots` have a `pyramid_shards` row: one primary-key lookup per
+ *  slot, so D1 reads about two rows per slot rather than the pyramid's
+ *  whole registry. `CROSS JOIN` keeps `json_each` as the outer loop: with
+ *  a plain `JOIN`, D1's planner scans the pyramid's rows once per slot. */
+async function registeredSlots(
+	db: D1Database,
+	pyramid: string,
+	slots: { tier: string; shardDur: string | number; periodStart: Date }[],
+): Promise<Set<string>> {
+	const rs = await db.prepare(
+		'SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s '
+		+ 'ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2',
+	).bind(
+		JSON.stringify(slots.map((e) => [e.tier, String(e.shardDur), e.periodStart.getTime()])),
+		pyramid,
+	).all<{ tier: string; shard_dur: string; period_start: number }>();
+	return new Set((rs.results ?? []).map((r) => slotKey(r.tier, String(r.shard_dur), r.period_start)));
+}
+
+const slotKey = (tier: string, shardDur: string, periodStart: number) => `${tier}|${shardDur}|${periodStart}`;
 
 /** Register expected-cover shards that exist on R2 but are missing from
  *  `pyramid_shards`: expected(min-cover of [genesis, now)) − registered
@@ -1195,26 +1226,28 @@ const reconcilePyramids = (): { name: string; prefix: string; rides?: boolean }[
  *  back to that stale blob every tick. Same semantics as the Python-side
  *  `reconcile_registrations` — expected-cover-filtered, so rebuild
  *  scaffolds (deliberately unregistered sub-rung tiles) are never
- *  registered. The candidate set is tiny (rolling tip gaps + stranded
- *  rows), so this is a few HEADs per minute, not a full LIST. */
-async function reconcileRegistry(env: Env): Promise<void> {
+ *  registered. `hourly`: every pyramid's whole cover; otherwise only the
+ *  `everyMinute` pyramids' tiles that became due in the last hour. A tile
+ *  no batch has written yet (smg-v1's today, rides past the last tripdata
+ *  month) is HEADed once an hour, not every minute. */
+async function reconcileRegistry(env: Env, hourly: boolean): Promise<void> {
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
 	const { V5_TIERS, RIDES_GENESIS } = await import('./rides_v1');
 	const now = new Date();
-	for (const { name: pyramid, prefix, rides } of reconcilePyramids()) {
+	const due = now.getTime() - RECONCILE_GRACE_MS;
+	for (const { name: pyramid, prefix, rides, everyMinute } of reconcilePyramids()) {
+		if (!hourly && !everyMinute) continue;
 		// listExpectedShards only reads `.tiers` and `.keyTemplate` (same
 		// stub-cast as health.ts's pyramidCover).
 		const pyr = {
 			tiers: rides ? V5_TIERS : TIERS,
 			keyTemplate: `${prefix}{tier}/{shard}/{period}.parquet`,
 		} as unknown as Pyramid;
-		const expected = listExpectedShards(pyr, { from: rides ? RIDES_GENESIS : AVAIL_GENESIS, to: now });
-		const rs = await env.DB.prepare(
-			'SELECT tier, shard_dur, period_start FROM pyramid_shards WHERE pyramid = ?',
-		).bind(pyramid).all<{ tier: string; shard_dur: string; period_start: number }>();
-		const slot = (tier: string, shardDur: string, periodStart: number) => `${tier}|${shardDur}|${periodStart}`;
-		const registered = new Set((rs.results ?? []).map((r) => slot(r.tier, String(r.shard_dur), r.period_start)));
-		const candidates = expected.filter((e) => !registered.has(slot(e.tier, String(e.shardDur), e.periodStart.getTime())));
+		const expected = listExpectedShards(pyr, { from: rides ? RIDES_GENESIS : AVAIL_GENESIS, to: now })
+			.filter((e) => e.periodEnd.getTime() <= due && (hourly || e.periodEnd.getTime() > due - RECONCILE_RECENT_MS));
+		if (!expected.length) continue;
+		const registered = await registeredSlots(env.DB, pyramid, expected);
+		const candidates = expected.filter((e) => !registered.has(slotKey(e.tier, String(e.shardDur), e.periodStart.getTime())));
 		const stranded = [];
 		for (const e of candidates) {
 			if (await env.R2.head(e.key)) stranded.push(e);
@@ -2028,9 +2061,10 @@ export default {
 		// missing via write-then-die or the 2026-07-28 D1 split-brain
 		// (Lambda-entry-colo writes landing in a divergent DO instance).
 		// Running here — inside CF, on the binding path that serves reads —
-		// makes the stack self-healing with no external driver.
+		// makes the stack self-healing with no external driver: every slot
+		// hourly, the avail-v6 tip each minute.
 		ctx.waitUntil(
-			reconcileRegistry(env)
+			reconcileRegistry(env, shouldRefreshHealthInventory(event.scheduledTime))
 				.catch((err) => console.error('registry-reconcile cron error:', err?.message ?? err)),
 		);
 		// Refresh narrow live checks every minute, merging hourly inventory.
