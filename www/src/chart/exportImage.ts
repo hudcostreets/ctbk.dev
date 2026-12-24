@@ -21,7 +21,9 @@ export function exportLayout(layout: Layout, { title, subtitle, isDark }: { titl
     ...layout,
     title: {
       text: `${title}<br><span style="font-size: 15px; color: ${muted}">${credit}</span>`,
-      x: 0.5, xanchor: 'center', y: 0.97, yanchor: 'top',
+      // The first line's baseline sits 36px down at every size: a multi-line title's first `<tspan>` overrides the
+      // cap shift `yanchor: 'top'` gives its `<text>` (as in plotly).
+      x: 0.5, xanchor: 'center', y: 1, yanchor: 'top', pad: { t: 36 },
       font: { size: 24, color: fg },
     },
     margin: { ...layout.margin, t: 90 },

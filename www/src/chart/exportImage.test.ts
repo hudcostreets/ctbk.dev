@@ -11,13 +11,13 @@ describe('plot image export', () => {
       plot_bgcolor: '#1a1a1a',
       title: {
         text: 'Citi Bike Rides per Month<br><span style="font-size: 15px; color: #a8a8a8">Men/Women, % by Gender · ctbk.dev</span>',
-        x: 0.5, xanchor: 'center', y: 0.97, yanchor: 'top',
+        x: 0.5, xanchor: 'center', y: 1, yanchor: 'top', pad: { t: 36 },
         font: { size: 24, color: '#e0e0e0' },
       },
     })
     expect(exportLayout({}, { title: 'Citi Bike Rides per Month', isDark: false }).title).toEqual({
       text: 'Citi Bike Rides per Month<br><span style="font-size: 15px; color: #666">ctbk.dev</span>',
-      x: 0.5, xanchor: 'center', y: 0.97, yanchor: 'top',
+      x: 0.5, xanchor: 'center', y: 1, yanchor: 'top', pad: { t: 36 },
       font: { size: 24, color: '#222' },
     })
   })
