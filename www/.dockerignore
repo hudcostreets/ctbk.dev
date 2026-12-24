@@ -12,6 +12,7 @@
 !e2e/glMap.ts
 !e2e/health-report.spec.ts
 !e2e/home-chart.spec.ts
+!e2e/home-loading.spec.ts
 !e2e/map-embed.spec.ts
 !e2e/merge-review.spec.ts
 !e2e/month-range.spec.ts

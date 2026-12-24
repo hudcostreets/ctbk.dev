@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect as baseExpect, type Page } from '@playwright/test'
 import { latestStations, screenPos, waitForGLMap, type Station } from './glMap'
 
 /**
@@ -8,6 +8,10 @@ import { latestStations, screenPos, waitForGLMap, type Station } from './glMap'
  * link navigates the parent page (not an iframe).
  */
 
+// A click's selection reaches the drawer ~1.5s later on the production build (2026-12-23), and 2s or more on the dev
+// server with parallel workers: close to the default 5s.
+const expect = baseExpect.configure({ timeout: 10_000 })
+
 const CENTER = { lat: 40.758, lng: -73.965 }
 const ZOOM = 12
 
@@ -16,7 +20,10 @@ type Placed = Station & { x: number; y: number }
 async function openHomeMap(page: Page) {
   await page.goto('/')
   await page.waitForSelector('svg.pltly-svg')
-  await page.locator('#map').scrollIntoViewIfNeeded()
+  // Straight to the map's section: a stop where the section spy still reads `plot` (`scrollIntoViewIfNeeded` leaves
+  // the heading low in the viewport) lets the map's first param writes carry `?section=plot` back into the router, and
+  // the spy then scrolls to it (`use-prms`' `specs/section-spy-synthetic-pop.md`).
+  await page.locator('#map').evaluate((el) => el.scrollIntoView({ block: 'start' }))
   await waitForGLMap(page)
   // The map is taller than the viewport: center it, so its center is on screen.
   await page.locator('.maplibregl-map').evaluate((el) => el.scrollIntoView({ block: 'center' }))

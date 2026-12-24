@@ -65,12 +65,17 @@ export function useRidesV1({
   // vocabulary (`v5UserCover`).
   const minCovers = useRegionCoversV3()
   const covers = minCovers.data
-  const enabled = !regions || !!covers
+  // Until the covers are in, the query is disabled: `isPending`, not `isLoading`. If they fail, it runs anyway, to
+  // fail with their error instead of pending forever.
+  const enabled = !regions || !!covers || minCovers.isError
 
   return useQuery<ProcessedRow[]>({
     queryKey: ['rides', api, pyramid, anchor, fromIso, toIso, regions?.join(',') ?? '__system__'],
     enabled,
     placeholderData: keepPreviousData,
-    queryFn: () => fetchRides({ apiBase, from: new Date(fromIso), to: new Date(toIso), anchor, regions, covers, pyramid }),
+    queryFn: () => {
+      if (regions && !covers) throw minCovers.error
+      return fetchRides({ apiBase, from: new Date(fromIso), to: new Date(toIso), anchor, regions, covers, pyramid })
+    },
   })
 }

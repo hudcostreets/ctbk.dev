@@ -194,7 +194,7 @@ export default function Home() {
   // by region, the chart still looks identical to a single system-wide
   // query (rows get summed). 3 parallel queries → TSQ caches them
   // independently, so toggling regions off doesn't re-fetch.
-  const { data, isLoading, error } = useRidesV1({ regions: Regions, pyramid, api })
+  const { data, isPending, error } = useRidesV1({ regions: Regions, pyramid, api })
   useSectionSpy({
     sections: ['plot', 'map', 'states', 'pipeline'],
     mode: { kind: 'param', key: 'section' },
@@ -269,7 +269,9 @@ export default function Home() {
     setDateRange({ duration: durationStr, end: endDate })
   }, [dataBounds, dateRange, setDateRange])
 
-  if (isLoading) {
+  // Until the first data is in, not only while fetching: the rides query waits, disabled, on the region covers, and
+  // rendering the page then swapping it for this would reset the reader's scroll.
+  if (isPending) {
     return <div className={css.container} data-og-page-ready="false"><main className={css.main}><h1 className={css.title}>Loading…</h1></main></div>
   }
   if (error) {
