@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	classifyCoverage, classifyFeedGaps, getCompactionHealth, getFeedHealth, getHealthSnapshot,
 	HEALTH_INVENTORY_KEY, HEALTH_SNAPSHOT_KEY, refreshHealthInventory,
-	shouldRefreshHealthInventory, summarizeFeedDay, type HealthR2,
+	shouldRefreshHealthInventory, summarizeFeedDay, type FeedHealth, type FeedObservation, type HealthR2,
 } from './health';
 
 /** In-memory `HealthR2` over a fixed key set: prefix listing (no delimiter
@@ -177,7 +177,7 @@ describe('combined minute coverage', () => {
 				};
 				return { objects: [], truncated: false };
 			};
-			const feed = await getFeedHealth(r2, []);
+			const feed = await getFeedHealth(r2, { cachedCounts: [] });
 			expect(calls.filter((p) => p.startsWith('gbfs/probe/v11/2026-10-20/'))).toEqual([
 				'gbfs/probe/v11/2026-10-20/:', 'gbfs/probe/v11/2026-10-20/:next', 'gbfs/probe/v11/2026-10-20/:next',
 			]);
@@ -189,7 +189,7 @@ describe('combined minute coverage', () => {
 	it('treats a truncated listing without a continuation cursor as incomplete', async () => {
 		const r2 = fakeR2([]);
 		r2.list = async () => ({ objects: [], truncated: true });
-		expect((await getFeedHealth(r2, [])).coverage!.complete).toBe(false);
+		expect((await getFeedHealth(r2, { cachedCounts: [] })).coverage!.complete).toBe(false);
 	});
 });
 
@@ -204,36 +204,43 @@ describe('passive feed history', () => {
 		});
 	});
 
+	/** An R2 fake recording writes, whose listing serves every stored key. */
+	function recordingR2(objects: Map<string, string>, writes: string[]): HealthR2 {
+		return {
+			...fakeR2([]),
+			get: async (key) => objects.has(key) ? { json: async <T>() => JSON.parse(objects.get(key)!) as T } : null,
+			put: async (key, value) => { objects.set(key, value); writes.push(key); },
+			list: async ({ prefix = '' }) => ({
+				objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: new Date() })),
+				truncated: false,
+			}),
+		};
+	}
+	const statusKey = (iso: string) => `gbfs/status/${iso.slice(0, 10)}/${iso.slice(11, 16).replace(':', '-')}.json`;
+	const historyWrites = (writes: string[]) => writes.filter((key) => key.startsWith('health/feed-history/'));
+
 	it('archives sampled days idempotently and preserves yesterday across midnight', async () => {
 		vi.useFakeTimers();
 		try {
 			const objects = new Map<string, string>();
 			const writes: string[] = [];
-			const r2: HealthR2 = {
-				...fakeR2([]),
-				get: async (key) => objects.has(key) ? { json: async <T>() => JSON.parse(objects.get(key)!) as T } : null,
-				put: async (key, value) => { objects.set(key, value); writes.push(key); },
-			};
-			const observe = async (iso: string, pop: string) => {
+			const r2 = recordingR2(objects, writes);
+			const observe = async (iso: string, pop: string, prev?: FeedHealth) => {
 				vi.setSystemTime(new Date(iso));
 				const t = Date.parse(iso) / 1000;
-				const key = `gbfs/status/${iso.slice(0, 10)}/${iso.slice(11, 16).replace(':', '-')}.json`;
-				objects.set(key, JSON.stringify({ ts: t - 15, polled_at: t, pop }));
-				r2.list = async ({ prefix = '' }) => ({
-					objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: new Date(iso) })),
-					truncated: false,
-				});
-				return getFeedHealth(r2);
+				objects.set(statusKey(iso), JSON.stringify({ ts: t - 15, polled_at: t, pop }));
+				return getFeedHealth(r2, { prev });
 			};
 			const first = await observe('2026-10-11T23:59:00Z', 'BCN50-P1');
 			expect(first.history).toEqual([{
 				source: 'health-refresh', date: '2026-10-11', samples: 1, p50S: 15, p90S: 15, overGenerationCount: 0,
 				popSamples: 1, nonUsSamples: 1, pops: { 'BCN50-P1': 1 },
 			}]);
-			await getFeedHealth(r2);
-			expect(writes.filter((key) => !key.startsWith('health/feed-coverage/'))).toEqual(['health/feed-drift.json', 'health/feed-history/2026-10-11.json']);
+			const again = await getFeedHealth(r2, { prev: first });
+			expect(again.drift!.series).toEqual(first.drift!.series);
+			expect(historyWrites(writes)).toEqual(['health/feed-history/2026-10-11.json']);
 			const yesterday = objects.get('health/feed-history/2026-10-11.json');
-			const next = await observe('2026-10-12T00:01:00Z', 'IAD12-P5');
+			const next = await observe('2026-10-12T00:01:00Z', 'IAD12-P5', again);
 			expect(objects.get('health/feed-history/2026-10-11.json')).toBe(yesterday);
 			expect(next.history).toEqual([...first.history!, {
 				source: 'health-refresh', date: '2026-10-12', samples: 1, p50S: 15, p90S: 15, overGenerationCount: 0,
@@ -243,6 +250,38 @@ describe('passive feed history', () => {
 				'2026-10-11 23:50', '2026-10-11 23:51', '2026-10-11 23:52', '2026-10-11 23:53',
 				'2026-10-11 23:54', '2026-10-11 23:55', '2026-10-11 23:56', '2026-10-11 23:57', '2026-10-11 23:58',
 			]);
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("checkpoints today's summary hourly and archives a finished day whole, once", async () => {
+		vi.useFakeTimers();
+		try {
+			const objects = new Map<string, string>();
+			const writes: string[] = [];
+			const r2 = recordingR2(objects, writes);
+			// A poll every minute of 2026-10-11, 15s lag; the 23:00 checkpoint stored.
+			const day = Date.parse('2026-10-11T00:00:05Z') / 1000;
+			const series: FeedObservation[] = Array.from({ length: 1440 }, (_, i) => [day + i * 60, 15, null]);
+			objects.set('health/feed-history/2026-10-11.json', JSON.stringify(summarizeFeedDay('2026-10-11', series.slice(0, 1381))));
+			let prev = { drift: { series } } as FeedHealth;
+			const tick = async (iso: string) => {
+				vi.setSystemTime(new Date(iso));
+				const t = Date.parse(iso) / 1000 + 5;
+				objects.set(statusKey(iso), JSON.stringify({ ts: t - 15, polled_at: t }));
+				prev = await getFeedHealth(r2, { prev });
+				const stored = (date: string) => JSON.parse(objects.get(`health/feed-history/${date}.json`)!).samples;
+				return { writes: historyWrites(writes.splice(0)).sort(), stored: [stored('2026-10-11'), stored('2026-10-12')] };
+			};
+			expect(await tick('2026-10-12T00:00:00Z')).toEqual({
+				writes: ['health/feed-history/2026-10-11.json', 'health/feed-history/2026-10-12.json'], stored: [1440, 1],
+			});
+			const ticks = [];
+			for (let m = 1; m <= 61; m++) ticks.push(await tick(new Date(Date.parse('2026-10-12T00:00:00Z') + m * 60_000).toISOString()));
+			// 2026-10-11's points age out of the series without shrinking its
+			// archive; 2026-10-12's is rewritten once it's 60 samples ahead.
+			expect(ticks.flatMap((t, i) => t.writes.map((w) => `${i + 1}: ${w}`))).toEqual(['60: health/feed-history/2026-10-12.json']);
+			expect(ticks.at(-1)!.stored).toEqual([1440, 61]);
+			expect(prev.history!.map((h) => [h.date, h.samples])).toEqual([['2026-10-11', 1440], ['2026-10-12', 62]]);
 		} finally { vi.useRealTimers(); }
 	});
 });

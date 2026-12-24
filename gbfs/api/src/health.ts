@@ -309,12 +309,17 @@ async function listAllDelimited(
 	return { objects, delimitedPrefixes: [...delimitedPrefixes].sort(), truncated: true };
 }
 
-export async function getFeedHealth(
-	r2: HealthR2,
-	cachedCounts?: FeedHealth['last7Days'],
-	base?: FeedMinutes,
-): Promise<FeedHealth> {
-	return (await feedHealth(r2, cachedCounts, base)).feed;
+export interface FeedHealthOpts {
+	/** The hourly inventory's 7-day counts; without them all 7 days are listed. */
+	cachedCounts?: FeedHealth['last7Days'];
+	/** Which feed minutes the last snapshot saw (`health_carry.ts`). */
+	base?: FeedMinutes;
+	/** The last snapshot's feed health, whose drift series this one extends. */
+	prev?: FeedHealth;
+}
+
+export async function getFeedHealth(r2: HealthR2, opts: FeedHealthOpts = {}): Promise<FeedHealth> {
+	return (await feedHealth(r2, opts)).feed;
 }
 
 type Listing = { objects: R2Object[]; truncated: boolean };
@@ -354,8 +359,7 @@ async function feedListings(
 
 async function feedHealth(
 	r2: HealthR2,
-	cachedCounts?: FeedHealth['last7Days'],
-	base?: FeedMinutes,
+	{ cachedCounts, base, prev }: FeedHealthOpts,
 ): Promise<{ feed: FeedHealth; minutes: FeedMinutes }> {
 	// Last 7 days (today + 6 prior), newest first.
 	const dates: string[] = Array.from({ length: 7 }, (_, i) => dateAtOffset(i));
@@ -389,7 +393,7 @@ async function feedHealth(
 		}
 	}
 
-	const drift = latestPoll ? await getFeedDrift(r2, latestPoll.key) : null;
+	const { drift, observed } = await getFeedDrift(r2, latestPoll?.key ?? null, prev?.drift?.series ?? []);
 
 	const gaps = classifyFeedGaps(minuteLabels(lists[0].objects), minuteLabels(heartbeats.objects), Math.max(0, todayExpected - 2));
 
@@ -414,58 +418,70 @@ async function feedHealth(
 		ts: typeof backupRecord?.ts === 'number' ? backupRecord.ts : null,
 		polledAt: typeof backupRecord?.polled_at === 'number' ? backupRecord.polled_at : null,
 	};
-	if (r2.put && coverage.complete) {
-		await r2.put(`health/feed-coverage/${today}.json`, JSON.stringify(coverage.today));
-		// Finalize yesterday from both complete listings after midnight, including
-		// observations that arrived after yesterday's last health refresh.
-		const yesterday = classifyCoverage(primaryLabels, backupLabels, dates[1], 1440, []).today;
-		await r2.put(`health/feed-coverage/${dates[1]}.json`, JSON.stringify(yesterday));
+	const [coverageDays, summaries] = await Promise.all([
+		Promise.all(dates.map(async (date) => {
+			const obj = await r2.get(`health/feed-coverage/${date}.json`);
+			return obj ? obj.json<FeedCoverageDay>() : null;
+		})),
+		Promise.all(dates.map(async (date) => {
+			const obj = await r2.get(`health/feed-history/${date}.json`);
+			return obj ? obj.json<FeedDaySummary>() : null;
+		})),
+	]);
+	// Today's and yesterday's day docs are served fresh; the stored ones are
+	// the record of past days. Today's is checkpointed hourly; yesterday's is
+	// rewritten when it changes (after midnight, or for a late observation).
+	if (coverage.complete) {
+		// Finalize yesterday from both complete listings, including
+		// observations that arrived after yesterday's last checkpoint.
+		const fresh = [coverage.today, classifyCoverage(primaryLabels, backupLabels, dates[1], 1440, []).today];
+		await Promise.all(fresh.map(async (day, i) => {
+			const stored = coverageDays[i];
+			const due = !stored || (i === 0 ? day.settled >= stored.settled + 60 : JSON.stringify(day) !== JSON.stringify(stored));
+			if (due && r2.put) await r2.put(`health/feed-coverage/${day.date}.json`, JSON.stringify(day));
+			coverageDays[i] = day;
+		}));
 	}
-	const coverageHistory = (await Promise.all(dates.map(async (date) => {
-		const obj = await r2.get(`health/feed-coverage/${date}.json`);
-		return obj ? obj.json<FeedCoverageDay>() : null;
-	}))).filter((d): d is FeedCoverageDay => d !== null).reverse();
-	const summaries = await Promise.all(dates.map(async (date) => {
-		const obj = await r2.get(`health/feed-history/${date}.json`);
-		return obj ? obj.json<FeedDaySummary>() : null;
+	const coverageHistory = coverageDays.filter((d): d is FeedCoverageDay => d !== null).reverse();
+	// A day's summary only grows while its points are in the series: today's
+	// is checkpointed hourly, and a finished day's written once it has all of
+	// them (the tick after midnight), never shrunk as they age out.
+	await Promise.all([0, 1].map(async (i) => {
+		const day = summarizeFeedDay(dates[i], observed);
+		const stored = summaries[i];
+		if (!day.samples || (stored && stored.samples >= day.samples)) return;
+		const due = !stored || i === 1 || day.samples >= stored.samples + 60;
+		if (due && r2.put) await r2.put(`health/feed-history/${day.date}.json`, JSON.stringify(day));
+		summaries[i] = day;
 	}));
 	const history = summaries.filter((s): s is FeedDaySummary => s !== null).reverse();
 	return { feed: { latestPoll, drift, todayCount, todayExpected, last7Days: counts, gaps, history, coverage, backup, coverageHistory }, minutes };
 }
 
-const FEED_DRIFT_KEY = 'health/feed-drift.json';
 const FEED_DRIFT_WINDOW_S = 24 * 3600;
 
-/** Read the latest WAL record's `{ts, polled_at}`, fold the point into the
- *  rolling 24h series doc, and return both. Append is keyed on `polled_at`
+/** Read the latest WAL record's `{ts, polled_at}` and fold the point into
+ *  the last snapshot's rolling 24h series. Append is keyed on `polled_at`
  *  so re-computes (cron + on-demand snapshot refreshes) are idempotent.
  *  Overlapping refreshes can lose a sampled point, so these are sampled
- *  diagnostics; WAL records remain the complete source for audits. */
-async function getFeedDrift(r2: HealthR2, latestKey: string): Promise<FeedDrift | null> {
-	const obj = await r2.get(latestKey);
-	if (!obj) return null;
-	const rec = await obj.json<{ ts?: number; polled_at?: number; pop?: string }>();
-	if (typeof rec.ts !== 'number' || typeof rec.polled_at !== 'number') return null;
+ *  diagnostics; WAL records remain the complete source for audits.
+ *  `observed` is the series before the 24h trim: the tick after midnight
+ *  still has every point of the day that just ended. */
+async function getFeedDrift(
+	r2: HealthR2,
+	latestKey: string | null,
+	prevSeries: FeedObservation[],
+): Promise<{ drift: FeedDrift | null; observed: FeedObservation[] }> {
+	const obj = latestKey ? await r2.get(latestKey) : null;
+	const rec = obj ? await obj.json<{ ts?: number; polled_at?: number; pop?: string }>() : null;
+	if (typeof rec?.ts !== 'number' || typeof rec.polled_at !== 'number') return { drift: null, observed: prevSeries };
 	const latestS = rec.polled_at - rec.ts;
-
-	const prev = await r2.get(FEED_DRIFT_KEY);
-	let series: FeedObservation[] = prev
-		? await prev.json<FeedObservation[]>()
-		: [];
+	const observed = prevSeries.length && prevSeries[prevSeries.length - 1][0] >= rec.polled_at
+		? prevSeries
+		: [...prevSeries, [rec.polled_at, latestS, rec.pop ?? null] as FeedObservation];
 	const cutoff = rec.polled_at - FEED_DRIFT_WINDOW_S;
-	series = series.filter(([t]) => t >= cutoff);
-	if (!series.length || series[series.length - 1][0] < rec.polled_at) {
-		series.push([rec.polled_at, latestS, rec.pop ?? null]);
-		if (r2.put) {
-			await r2.put(FEED_DRIFT_KEY, JSON.stringify(series));
-			// Only update the observed point's day: yesterday's archived summary
-			// must not shrink as yesterday's points age out of the rolling window.
-			const date = utcDate(new Date(rec.polled_at * 1000));
-			await r2.put(`health/feed-history/${date}.json`, JSON.stringify(summarizeFeedDay(date, series)));
-		}
-	}
-
-	return { latestS, ts: rec.ts, polledAt: rec.polled_at, series, pop: rec.pop ?? null };
+	const series = observed.filter(([t]) => t >= cutoff);
+	return { drift: { latestS, ts: rec.ts, polledAt: rec.polled_at, series, pop: rec.pop ?? null }, observed };
 }
 
 export async function getCompactionHealth(r2: HealthR2): Promise<CompactionHealth> {
@@ -815,10 +831,14 @@ export async function getHealthSnapshot(
 	r2: HealthR2,
 	db?: D1Database,
 ): Promise<HealthSnapshot> {
-	const [inventory, prev] = await Promise.all([readHealthInventory(r2), readCarry(r2)]);
+	const [inventory, prev] = await Promise.all([readHealthInventory(r2), readPrevSnapshot(r2)]);
 	const [{ feed, minutes }, { hourly, h1 }, tripdata, stations, alerts] = await Promise.all([
-		feedHealth(r2, inventory.feedCounts, mergeFeedMinutes(prev?.feed, inventory.carry?.feed)),
-		hourlyCompactionHealth(r2, mergeH1(prev?.h1, inventory.carry?.h1)),
+		feedHealth(r2, {
+			cachedCounts: inventory.feedCounts,
+			base: mergeFeedMinutes(prev?.carry?.feed, inventory.carry?.feed),
+			prev: prev?.feed,
+		}),
+		hourlyCompactionHealth(r2, mergeH1(prev?.carry?.h1, inventory.carry?.h1)),
 		getTripdataHealth(r2),
 		db ? getStationsHealth(db) : Promise.resolve(null),
 		getAlertsHeartbeat(r2),
@@ -844,10 +864,11 @@ export async function getHealthSnapshot(
 	};
 }
 
-/** The previous snapshot's record of which feed minutes and h1 shards exist. */
-async function readCarry(r2: HealthR2): Promise<HealthCarry | undefined> {
+/** The last snapshot: the record of which feed minutes and h1 shards exist,
+ *  and the drift series, that this one extends. */
+async function readPrevSnapshot(r2: HealthR2): Promise<HealthSnapshot | null> {
 	const obj = await r2.get(HEALTH_SNAPSHOT_KEY);
-	return obj ? (await obj.json<HealthSnapshot>()).carry : undefined;
+	return obj ? obj.json<HealthSnapshot>() : null;
 }
 
 export async function getD1SizeBytes(db: D1Database): Promise<number | null> {

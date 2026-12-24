@@ -3,7 +3,7 @@
  * WALs through /api/health. Routine transitions edit a monthly health thread;
  * critical incidents broadcast once and are edited on resolution.
  */
-import type { HealthR2, HealthSnapshot } from './health';
+import type { AlertsHeartbeat, HealthR2, HealthSnapshot } from './health';
 import { ALERTS_HEARTBEAT_KEY, getHealthSnapshot, HEALTH_SNAPSHOT_KEY } from './health';
 import { edited, updateHealthReport, reportDue, HealthSlackClient, type HealthReportState, type HealthSlack } from './healthReport';
 
@@ -396,7 +396,7 @@ export async function runAlerts(
 	})) : diffRules(rules, prev, snapshot);
 	const nowIso = new Date().toISOString();
 	if (!prev.pending && transitions.length === 0 && !reportDue(prev.report, nowIso)) {
-		await writeHeartbeat(r2, 0, Object.keys(prev.firing));
+		if (heartbeatDue(snapshot.alerts, Object.keys(prev.firing))) await writeHeartbeat(r2, 0, Object.keys(prev.firing));
 		return [];
 	}
 	if (prev.claim && Date.now() - Date.parse(prev.claim.at) < CLAIM_TTL_MS) return [];
@@ -480,6 +480,18 @@ export async function runAlerts(
 async function currentSnapshot(r2: AlertR2, db?: D1Database): Promise<HealthSnapshot> {
 	const cached = await r2.get(HEALTH_SNAPSHOT_KEY);
 	return cached ? cached.json<HealthSnapshot>() : getHealthSnapshot(r2, db);
+}
+
+/** A quiet run rewrites an unchanged heartbeat this often; the
+ *  `health-watchdog` GHA reports it once it's 15 minutes old. */
+export const HEARTBEAT_EVERY_MS = 5 * 60_000;
+
+/** Whether a quiet run should write the heartbeat, given the one the cached
+ *  snapshot carries (a minute or two old). */
+function heartbeatDue(last: AlertsHeartbeat | null | undefined, firing: string[]): boolean {
+	const key = (ids: string[]) => JSON.stringify([...ids].sort());
+	return !last || last.slackFailures !== 0 || key(last.firing) !== key(firing)
+		|| Date.now() - Date.parse(last.ranAt) >= HEARTBEAT_EVERY_MS;
 }
 
 async function writeHeartbeat(r2: AlertR2, slackFailures: number, firing: string[]): Promise<void> {

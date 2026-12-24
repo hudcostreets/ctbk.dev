@@ -335,10 +335,10 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
 			{
 			  "delete": 0,
-			  "get": 23,
+			  "get": 22,
 			  "head": 3,
 			  "list": 0,
-			  "put": 6,
+			  "put": 1,
 			}
 		`);
 		expect.soft(summarize(r2)).toMatchInlineSnapshot(`
@@ -349,7 +349,6 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get gbfs/status/<date>/<hh-mm>.json": 1,
 			  "get health/feed-coverage/<date>.json": 2,
 			  "get health/feed-coverage/<date>.json (miss)": 5,
-			  "get health/feed-drift.json": 1,
 			  "get health/feed-history/<date>.json": 1,
 			  "get health/feed-history/<date>.json (miss)": 6,
 			  "get health/inventory.json": 1,
@@ -358,10 +357,6 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "head gbfs/heartbeat/<date>/<hh-mm>.txt": 1,
 			  "head gbfs/probe/v11/<date>/<hh-mm>.json": 1,
 			  "head gbfs/status/<date>/<hh-mm>.json": 1,
-			  "put gbfs/alerts/heartbeat.json": 1,
-			  "put health/feed-coverage/<date>.json": 2,
-			  "put health/feed-drift.json": 1,
-			  "put health/feed-history/<date>.json": 1,
 			  "put health/snapshot.json": 1,
 			}
 		`);
@@ -382,10 +377,10 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
 			{
 			  "delete": 0,
-			  "get": 23,
+			  "get": 22,
 			  "head": 41,
 			  "list": 48,
-			  "put": 7,
+			  "put": 3,
 			}
 		`);
 		expect.soft(summarize(r2)).toMatchInlineSnapshot(`
@@ -396,7 +391,6 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get gbfs/status/<date>/<hh-mm>.json": 1,
 			  "get health/feed-coverage/<date>.json": 2,
 			  "get health/feed-coverage/<date>.json (miss)": 5,
-			  "get health/feed-drift.json": 1,
 			  "get health/feed-history/<date>.json": 1,
 			  "get health/feed-history/<date>.json (miss)": 6,
 			  "get health/inventory.json": 1,
@@ -441,10 +435,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "list rides/end/": 1,
 			  "list rides/start/": 1,
 			  "list smg-v1/": 1,
-			  "put gbfs/alerts/heartbeat.json": 1,
-			  "put health/feed-coverage/<date>.json": 2,
-			  "put health/feed-drift.json": 1,
-			  "put health/feed-history/<date>.json": 1,
+			  "put health/feed-coverage/<date>.json": 1,
 			  "put health/inventory.json": 1,
 			  "put health/snapshot.json": 1,
 			}

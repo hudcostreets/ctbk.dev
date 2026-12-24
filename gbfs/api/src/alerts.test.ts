@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { classifyCoverage, type HealthSnapshot } from './health';
+import { ALERTS_HEARTBEAT_KEY, classifyCoverage, type AlertsHeartbeat, type HealthSnapshot } from './health';
 import { d1SizeGB, DEFAULT_RULES, diffRules, feedLagP90Seconds, feedStaleMinutes, hourlyCompactionStaleMinutes, pyramidTipAgeHours, snapshotAgeMinutes, stationsStaleHours, type AlertState, type FiringEntry, type Rule, isUsPop, runAlerts } from './alerts';
 
 const FIXED_NOW = new Date('2026-05-24T12:00:00Z');
@@ -350,6 +350,33 @@ class FakeSlack {
 	async editUrgent(ts: string, text: string) { this.calls.push({ kind: 'edit-urgent', ts, text }); this.refuse(ts); }
 	shape() { return this.calls.map(({ kind, ts, parent }) => ({ kind, ...(ts ? { ts } : {}), ...(parent ? { parent } : {}) })); }
 }
+
+describe('runAlerts heartbeat', () => {
+	it('a quiet run rewrites an unchanged heartbeat every 5 minutes, and at once when it would change', async () => {
+		const r2 = new FakeR2();
+		const quiet = { firing: {}, report: { threadTs: 'month', month: '2026-05', updatedAt: FIXED_NOW.toISOString() } } as AlertState;
+		await r2.put('gbfs/alerts/state.json', JSON.stringify(quiet));
+		const heartbeat = () => r2.objects.get(ALERTS_HEARTBEAT_KEY);
+		/** One minute: the cron's snapshot carries the heartbeat as last written. */
+		const tick = async (alerts?: AlertsHeartbeat) => {
+			const before = heartbeat()?.etag;
+			await r2.put('health/snapshot.json', JSON.stringify(snap({ alerts: alerts ?? (heartbeat() ? JSON.parse(heartbeat()!.body) : null) })));
+			await runAlerts(r2, 'tok', [], undefined, new FakeSlack());
+			vi.advanceTimersByTime(60_000);
+			return heartbeat()?.etag !== before;
+		};
+		const wrote: number[] = [];
+		for (let m = 0; m < 12; m++) if (await tick()) wrote.push(m);
+		expect(wrote).toEqual([0, 5, 10]);
+		const ranAt = new Date().toISOString();
+		expect([
+			await tick({ ranAt, slackFailures: 0, firing: [] }),
+			await tick({ ranAt, slackFailures: 0, firing: ['feed-stale'] }),
+			await tick({ ranAt, slackFailures: 1, firing: [] }),
+		]).toEqual([false, true, true]);
+		expect(JSON.parse(heartbeat()!.body)).toEqual({ ranAt: '2026-05-24T12:14:00.000Z', slackFailures: 0, firing: [] });
+	});
+});
 
 describe('runAlerts monthly delivery', () => {
 	const rule: Rule = { id: 'always', description: 'condition cleared', check: () => true, firingText: () => 'boom' };
