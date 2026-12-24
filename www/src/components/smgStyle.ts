@@ -1,5 +1,5 @@
 /** Fills for `smg-v1` states across the three renderers (uPlot canvas, CSS
- *  swatches, plotly bars): the base color, plus a diagonal hatch for the
+ *  swatches, `SmgByHour`'s bars): the base color, plus a diagonal hatch for the
  *  no-e-bike states (`SmgState.hatch`). */
 import type { CSSProperties } from 'react'
 import type { SmgState } from '../query/smg'
@@ -23,8 +23,8 @@ export function swatchStyle(s: SmgState, dark: boolean): CSSProperties {
     : { background: c }
 }
 
-/** Plotly bar marker (base color + `/` pattern for hatched states). */
-export function plotlyMarker(s: SmgState, dark: boolean) {
+/** Bar marker (base color + `/` pattern for hatched states). */
+export function barMarker(s: SmgState, dark: boolean) {
   const color = colorOf(s, dark)
   return s.hatch
     ? { color, pattern: { shape: '/' as const, fgcolor: hatchInk(dark), bgcolor: color, size: 6, solidity: 0.35 } }

@@ -39,7 +39,7 @@ const DAY_MS = 24 * HOUR_MS
  *  group keys. Mirrors the Worker's `METRIC_COLUMNS` allowlist. */
 const METRIC_COLS = new Set(['count', 'duration_s'])
 
-/** Plotly `hoverformat` based on bin size. */
+/** `hoverformat` based on bin size. */
 function hoverFormatFor(binMs: number): string {
   if (binMs < HOUR_MS) return '%Y-%m-%d %H:%M'
   if (binMs < DAY_MS) return '%Y-%m-%d %H:00'
@@ -113,7 +113,6 @@ export default function RollupTripsChart({
   }, [rows, binMs, metric])
 
   const layout = useMemo(() => ({
-    autosize: true,
     height,
     barmode: 'stack' as const,
     bargap: 0,

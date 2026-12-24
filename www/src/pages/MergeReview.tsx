@@ -210,7 +210,6 @@ function SeriesChart({ canon, members, anchor, mode }: { canon: string | null, m
   }, [q.data, members, canon, tickcolor, mode])
 
   const layout = useMemo(() => ({
-    autosize: true,
     height: 280,
     hovermode: 'x unified' as const,
     dragmode: 'pan' as const,
@@ -482,7 +481,7 @@ function RepairDetail({ r }: { r: Repair }) {
     })),
   ]
   const layout = {
-    autosize: true, height: 280, hovermode: 'x unified' as const, dragmode: 'pan' as const, showlegend: true,
+    height: 280, hovermode: 'x unified' as const, dragmode: 'pan' as const, showlegend: true,
     legend: { orientation: 'h' as const, x: 0, y: 1.2, font: { color: tickcolor, size: 11 } },
     xaxis: { type: 'date' as const, gridcolor, tickfont: { color: tickcolor, size: 11 }, hoverformat: '%b %Y' },
     yaxis: { gridcolor, tickfont: { color: tickcolor, size: 11 }, fixedrange: true, rangemode: 'tozero' as const, automargin: true },

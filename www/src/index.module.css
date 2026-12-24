@@ -241,12 +241,6 @@
     z-index: -1;
     position: relative;
 }
-.plotly {
-    width: 100%;
-    position: absolute;
-    top: 0;
-}
-
 .footer {
     margin-top: 1em;
     margin-bottom: 5em;

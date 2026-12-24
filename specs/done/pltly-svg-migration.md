@@ -4,6 +4,8 @@ Move every ctbk chart from plotly to pltly's SVG backend (`<Plot backend={SvgBac
 
 ## Status
 
+Done (2026-12-23). Every chart renders on SVG (ctbk `3db93382`), and plotly.js is uninstalled. The sections below record each step.
+
 As of pltly dist `05a70c4` (source `9e95485`), every ctbk chart should validate against pltly's SVG schema in strict mode. On 12-22 / 12-23 pltly read each chart's traces, layout and props; what would have thrown, and where it's fixed:
 
 | Chart | Would have thrown on | Fixed in pltly |
@@ -66,6 +68,23 @@ Found on the way, on prod too (not from this change):
 - **Home's legend is under the settings row.** The `<summary>` of the ⚙ `<details>` (`css.row`) spans the legend's line at desktop width, so a click on a legend label toggles the settings panel instead of pinning the series.
 - **`map-embed` is flaky on both renderers.** It clicks stations at positions computed from a fixed center and zoom, and sometimes clicks before the map settles on them. It failed 3/12 runs on SVG, and 2/5 then 0/12 on plotly. The map's position doesn't move as the chart renders.
 - A dev server that's already running when `pltly/react/svg` is first imported re-optimizes deps and throws "Invalid hook call" once. A fresh start (as in CI) doesn't.
+
+## Done: removing plotly.js (steps 5 and 6)
+
+- **Wrapper:** `chart/Plot.tsx` renders `pltly/react/svg`'s `SvgBackend` directly, typed by `SvgBackendProps`. The `plotBackend` flag, `PlotlyProvider`, and `PlotDownload`'s plotly branch are gone. ctbk imports nothing from `pltly/react` (whose types import plotly's), only `pltly/react/svg`, `pltly/svg` and `pltly/svg/static`.
+- **Types:** `Layout` / `Trace` / `RelayoutUpdate` from `pltly/svg`, in place of plotly's `Layout` / `Data` / `PlotRelayoutEvent`. `server/home-card.ts` drops the casts that bridged them. The compiler then found what strict mode had let through:
+  - `uid` on `ymrgtb-traces`' traces and `autosize` on five layouts. The SVG schema accepts both as `IGNORED` at runtime, but its types leave them out. Both were for plotly.js (`Plotly.react`'s trace matching; resizing), so they're removed.
+  - Ranges typed `Date[]` / `number[]`, where the schema wants a two-element tuple.
+- **Uninstalled:** `plotly.js` (the fork) and `@types/plotly.js`; the lockfile shrank by 1,731 lines. The type check passes without them. The build's only "plotly" is a CSS selector string in pltly's shared legend code.
+- **Leftovers:** `smgStyle`'s `plotlyMarker` is now `barMarker`; plotly.js mentions in comments are gone; so is `index.module.css`'s unused `.plotly` class.
+- **Budgets (step 6, in `3db93382`):** `bundle.spec.ts` allows 450 KB JS and 40 KB CSS, gzipped. Home now loads 357 KB of JS (the main chunk, 347 KB) and 32 KB of CSS. Before the switch it was 658.5 KB and 41.0 KB.
+
+Found on the way:
+
+- **Home's page collapsed while loading.** The rides query waits, disabled, on the region covers (`stations-regional.json`). Home rendered the page without data, then "Loading…" once the query started, which reset a reader's scroll to the top. On prod, Playwright saw the map's heading detach in 5 of 5 loads. Fixed in the commit after this one (`isPending`), with `e2e/home-loading.spec.ts`.
+- **The section spy jumps to a section the reader has left.** `use-prms`' `writeParams` re-syncs the router with a synthetic `popstate`. If React commits it after the spy has written a newer section, the spy scrolls back to the old one (`use-prms`' `specs/section-spy-synthetic-pop.md`). Home's heavier re-render on SVG widened the window. `map-embed` now scrolls straight to the map's section, which avoids it, and its assertions allow 10 s: a click's selection takes about 1.5 s to reach the drawer on the production build.
+- **pltly types vs runtime:** `TraceBase` leaves out `uid` and `meta`, and `Layout` leaves out `autosize`, though the runtime spec accepts them as `IGNORED`.
+- **Export titles sit high.** A two-line title's first `<tspan dy="0em">` overrides the `<text dy="0.7em">` (on purpose: `MainTitle` mirrors plotly). So `exportLayout`'s `y: 0.97, yanchor: 'top'` puts the first baseline at 3% of the height: on the 1200×630 card the title touches the top edge. To be fixed in ctbk's `exportLayout`.
 
 ## The SVG backend for ctbk's charts
 

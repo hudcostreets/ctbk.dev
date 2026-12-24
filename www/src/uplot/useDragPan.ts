@@ -2,7 +2,7 @@
  * Drag-to-pan on a uPlot chart. uPlot has no built-in pan, so this attaches
  * mousedown/mousemove/mouseup listeners and live-shifts the x-scale during
  * the drag. The final position is committed to the caller's `onPan` on
- * mouseup (matching Plotly's `onRelayout`-after-drag behavior) — intermediate
+ * mouseup (matching pltly's `onRelayout`-after-drag behavior) — intermediate
  * URL/data updates would cause refetch flicker during the gesture.
  *
  * Designed to be reusable: this hook doesn't know about `TimeRange` or URL

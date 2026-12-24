@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Plot } from './Plot'
-import type { PlotRelayoutEvent } from 'plotly.js'
+import type { RelayoutUpdate } from 'pltly/svg'
 import { useTheme } from '../contexts/ThemeContext'
 import { buildTraces, type BuildTracesConfig, type ProcessedRow } from './ymrgtb-traces'
 import { buildLayout } from './ymrgtb-layout'
@@ -19,13 +19,13 @@ export interface YmrgtbChartProps {
   >
   /** Show the legend (defaults to true when stacking). */
   showLegend?: boolean
-  /** Cache-busting key for Plotly's uirevision (resets pan/zoom). */
+  /** `uirevision`: a change resets pans and zooms. */
   uiRevision?: string
   /** Per-yaxis uirevision. Bump on data-affecting state (filter toggles) so
-   *  plotly recomputes the autoranged y-axis without resetting layout-level
+   *  the chart recomputes the autoranged y-axis without resetting layout-level
    *  preserved UI state (legend toggles). */
   yAxisRevision?: string
-  onRelayout?: (e: Readonly<PlotRelayoutEvent>) => void
+  onRelayout?: (e: RelayoutUpdate) => void
   /** Exact closures (`[first, last]` ISO days), banded as "Station inactive";
    *  whole empty months are inferred from `rows` otherwise. */
   closures?: readonly [string, string][]

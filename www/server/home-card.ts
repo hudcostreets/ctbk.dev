@@ -9,7 +9,6 @@ import { urlTheme } from '../src/contexts/theme'
 import { Regions } from '../src/data'
 import { fetchRides, regionCovers, RIDES_API, STATIONS_REGIONAL, type ApiTarget, type RegionCovers, type StationsRegional } from '../src/query/rides'
 import type { ProcessedRow } from '../src/chart/ymrgtb-traces'
-import type { Layout, Trace } from 'pltly/svg'
 
 export interface CardEnv {
   ASSETS: { fetch(request: Request): Promise<Response> }
@@ -65,11 +64,11 @@ export function homeCardInput(view: URL, data: ProcessedRow[]): CardInput {
     months, plotWidth: CARD_CHART.width, stackPercents: stackPercentsOf(state), showLegend: defaultShowLegend(state),
     tickcolor: theme.tickcolor, gridcolor: theme.gridcolor, isDark: theme.isDark, uiRevision: 'card',
   })
-  // The page tilts its date labels 45°. The card's plot is short, so plotly's horizontal legend
+  // The page tilts its date labels 45°. The card's plot is short, so the horizontal legend
   // (10% of the plot height below it) would sit on tilted labels; at the card's width they fit
   // level, so let the axis tilt them only if they'd collide (`'auto'`).
   const xaxis = { ...layout.xaxis, tickangle: 'auto' as const }
-  return { ...homeTitles(state), traces: traces as Trace[], layout: { ...layout, xaxis } as Layout, isDark: theme.isDark }
+  return { ...homeTitles(state), traces, layout: { ...layout, xaxis }, isDark: theme.isDark }
 }
 
 export interface HomeCard { png: Uint8Array, timing: string[] }

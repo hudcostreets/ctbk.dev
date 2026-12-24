@@ -84,9 +84,9 @@ test.describe('Bundle size (Home)', () => {
     const report = fmtReport(resources)
     console.log(`\nHome initial transfer:\n  total JS:  ${kb(jsBytes)}\n  total CSS: ${kb(cssBytes)}\n${report}`)
 
-    // Budget (wire bytes, gzipped), ~25% over the 2026-12-23 measurement: the main chunk, 353 KB with pltly's SVG
-    // renderer, and Cloudflare's 10 KB analytics beacon. The charts no longer load plotly.js (its basic chunk was
-    // 352 KB); CSS is 32 KB.
+    // Budget (wire bytes, gzipped), ~25% over the 2026-12-23 measurement: the main chunk, 347 KB with pltly's SVG
+    // renderer, and Cloudflare's 10 KB analytics beacon. plotly.js is gone (its basic chunk was 352 KB); CSS is
+    // 32 KB.
     expect(jsBytes, 'initial JS transfer (gzipped)').toBeLessThan(450 * 1024)
     expect(cssBytes, 'initial CSS transfer (gzipped)').toBeLessThan(40 * 1024)
   })

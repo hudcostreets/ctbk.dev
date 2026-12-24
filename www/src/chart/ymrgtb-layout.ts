@@ -1,7 +1,7 @@
 /**
- * Pure layout builder for ymrgtb Plotly charts (used by Home + StationDetail).
+ * Pure layout builder for the ymrgtb charts (used by Home + StationDetail).
  */
-import type { Layout } from 'plotly.js'
+import type { Layout } from 'pltly/svg'
 import { monthToDate } from './ymrgtb-traces'
 import { dayX, spanDays, spanLabel, type InactiveSpan } from './inactive'
 
@@ -21,7 +21,7 @@ export interface BuildLayoutConfig {
   gridcolor: string
   /** True when rendering on a dark background (controls hoverlabel palette). */
   isDark: boolean
-  /** Any string that uniquely IDs the plot state; Plotly resets UI state on change. */
+  /** Any string that uniquely IDs the plot state; a change resets pans and zooms. */
   uiRevision: string
   /** Optional per-yaxis uirevision. Bump on data-affecting changes (filter
    *  toggles) to force y-axis autorange recompute without resetting other
@@ -63,7 +63,7 @@ export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
     tickAxisFormat = "'%y"
   }
 
-  const xAxisRange = months.length > 0 ? [
+  const xAxisRange: [Date, Date] | undefined = months.length > 0 ? [
     new Date(monthToDate(months[0]).getTime() - 15 * 24 * 60 * 60 * 1000),
     new Date(monthToDate(months[months.length - 1]).getTime() + 15 * 24 * 60 * 60 * 1000),
   ] : undefined
@@ -94,7 +94,6 @@ export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
   })
 
   return {
-    autosize: true,
     shapes: inactiveShapes,
     annotations: inactiveNotes,
     barmode: 'stack',
@@ -141,7 +140,7 @@ export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
     // Room for the edge tick labels (top "100%", the last rotated x label),
-    // which Plotly hides when they'd cross the plot div's edge.
+    // which would otherwise cross the plot div's edge.
     margin: { t: 10, r: 18, b: tickFormat === 'annual' ? 40 : 70, l: 0 },
   }
 }

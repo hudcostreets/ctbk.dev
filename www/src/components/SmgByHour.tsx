@@ -18,8 +18,9 @@ import { SMG_STATES, useSmgHist, type SmgSelection } from '../query/smg'
 import { smgByEtHour, type Dow } from '../query/smgStats'
 import MultiSelect from './MultiSelect'
 import { brushedState, etHoursOf, isShown, useBrush } from './smgBrush'
-import { plotlyMarker } from './smgStyle'
+import { barMarker } from './smgStyle'
 import css from './SmgPanel.module.css'
+import type { Layout } from 'pltly/svg'
 
 const LIVE = SMG_STATES.filter((s) => s.group === 'live')
 const HOUR_LABELS = Array.from({ length: 24 }, (_, h) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'a' : 'p'}`)
@@ -55,7 +56,7 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
       name: st.label,
       x: HOUR_LABELS,
       y: rows.map((r, h) => (live[h] ? (100 * r[st.id]) / live[h] : 0)),
-      marker: plotlyMarker(st, dark),
+      marker: barMarker(st, dark),
       hovertemplate: `${st.label}: %{y:.1f}%<extra></extra>`,
       // Each segment's share, where it fits (`uniformtext` hides the rest).
       texttemplate: '%{y:.0f}%',
@@ -66,21 +67,20 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
     }))
   }, [rows, dark, visible])
 
-  const layout = useMemo(() => ({
+  const layout = useMemo((): Layout => ({
     // A brush spanning every hour highlights nothing.
     shapes: (brushed && brushed.split(',').length < 24 ? brushed.split(',').map(Number) : []).map((h) => ({
-      type: 'rect' as const, layer: 'above' as const,
-      xref: 'x' as const, x0: h - 0.5, x1: h + 0.5,
-      yref: 'paper' as const, y0: 0, y1: 1,
+      type: 'rect', layer: 'above',
+      xref: 'x', x0: h - 0.5, x1: h + 0.5,
+      yref: 'paper', y0: 0, y1: 1,
       line: { color: tick, width: 1.5 },
       fillcolor: dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.12)',
     })),
-    autosize: true,
     height: PLOT_H,
-    barmode: 'stack' as const,
-    uniformtext: { minsize: 9, mode: 'hide' as const },
+    barmode: 'stack',
+    uniformtext: { minsize: 9, mode: 'hide' },
     bargap: 0.08,
-    hovermode: 'x unified' as const,
+    hovermode: 'x unified',
     hoverlabel: {
       bgcolor: dark ? '#2d2d2d' : '#fff',
       bordercolor: dark ? '#555' : '#ccc',
@@ -88,7 +88,7 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
     },
     // The states legend (`SmgLegend`, above the states chart) serves this plot too.
     showlegend: false,
-    xaxis: { type: 'category' as const, tickfont: { color: tick, size: 11 }, fixedrange: true },
+    xaxis: { type: 'category', tickfont: { color: tick, size: 11 }, fixedrange: true },
     yaxis: { range: [0, 100], ticksuffix: '%', gridcolor: grid, tickfont: { color: tick, size: 11 }, fixedrange: true },
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',

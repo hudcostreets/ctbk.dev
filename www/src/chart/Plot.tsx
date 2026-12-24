@@ -1,13 +1,10 @@
 /**
  * Every ctbk chart's `<Plot>`: pltly's SVG renderer, with `strict` on, so an attribute it can't draw throws instead of
- * silently dropping. The `plotBackend` flag (`?flag.plotBackend=plotly`, or the flags panel) renders with plotly.js
- * instead, for side-by-side review until plotly.js is removed (`specs/pltly-svg-migration.md`).
+ * silently dropping. Its `data` / `layout` are typed by the SVG schema (`pltly/svg`'s `Trace` / `Layout`), so the
+ * compiler catches most of what strict mode would.
  */
-import { Plot as PltlyPlot, type PlotProps } from 'pltly/react'
-import { SvgBackend } from 'pltly/react/svg'
-import { useFlag } from '../contexts/FlagsContext'
+import { SvgBackend, type SvgBackendProps } from 'pltly/react/svg'
 
-export function Plot(props: Omit<PlotProps, 'backend'>) {
-  const backend = useFlag('plotBackend')
-  return <PltlyPlot {...props} backend={backend === 'plotly' ? 'plotly' : SvgBackend} />
+export function Plot(props: SvgBackendProps) {
+  return <SvgBackend {...props} />
 }

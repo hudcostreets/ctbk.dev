@@ -1,4 +1,4 @@
-/** Download-icon menu for a Plotly chart: download the current view as
+/** Download-icon menu for a chart: download the current view as
  *  PNG/SVG, rendered client-side from the live figure (title + subtitle baked
  *  in, page controls left out), or copy a link to the view's server-rendered
  *  preview (the image link unfurlers show). Absent from captures. */
@@ -6,7 +6,6 @@ import {
   autoUpdate, flip, FloatingPortal, offset, shift,
   useClick, useDismiss, useFloating, useInteractions, useRole,
 } from '@floating-ui/react'
-import { usePlotlyLoader } from 'pltly/react'
 import { figureOf, type Layout } from 'pltly/svg'
 import { useState, type RefObject } from 'react'
 import { MdOutlineFileDownload } from 'react-icons/md'
@@ -15,7 +14,6 @@ import css from './PlotDownload.module.css'
 import { exportLayout, slug } from '../chart/exportImage'
 import { useTheme } from '../contexts/ThemeContext'
 import { imagePath, publicView } from '../lib/pagePreview'
-import type { PlotlyHTMLElement } from 'plotly.js'
 
 export const SIZES = [
   { id: 'social', label: 'Social card', width: 1200, height: 630 },
@@ -33,7 +31,6 @@ export function PlotDownload({ plotRef, title, subtitle }: { plotRef: RefObject<
   const [size, setSize] = useState<SizeId>('social')
   const [format, setFormat] = useState<Format>('png')
   const [status, setStatus] = useState<string | null>(null)
-  const loader = usePlotlyLoader()
   const { actualTheme } = useTheme()
   const { refs, floatingStyles, context } = useFloating({
     open, onOpenChange: setOpen, placement: 'bottom-end',
@@ -46,20 +43,10 @@ export function PlotDownload({ plotRef, title, subtitle }: { plotRef: RefObject<
     const { width, height } = SIZES.find(s => s.id === size)!
     const opts = { format, width, height, scale: format === 'png' ? 2 : 1 }
     const exported = (layout: Layout) => exportLayout(layout, { title, subtitle, isDark: actualTheme === 'dark' })
-    let url: string
-    const gd = plotRef.current?.querySelector<PlotlyHTMLElement>('.js-plotly-plot')
-    if (gd) {
-      // `?flag.plotBackend=plotly`
-      if (!loader) throw new Error('Plot not rendered yet')
-      const Plotly = await loader()
-      const layout = exported(gd.layout as unknown as Layout) as unknown as PlotlyHTMLElement['layout']
-      url = await Plotly.toImage({ data: gd.data, layout }, opts)
-    } else {
-      const figure = figureOf(plotRef.current)
-      if (!figure) throw new Error('Plot not rendered yet')
-      const { toImage } = await import('pltly/svg/static')  // keeps react-dom/server out of the main chunk
-      url = await toImage({ ...figure, layout: exported(figure.layout) }, opts)
-    }
+    const figure = figureOf(plotRef.current)
+    if (!figure) throw new Error('Plot not rendered yet')
+    const { toImage } = await import('pltly/svg/static')  // keeps react-dom/server out of the main chunk
+    const url = await toImage({ ...figure, layout: exported(figure.layout) }, opts)
     const a = document.createElement('a')
     a.href = url
     a.download = `ctbk-${slug([title, subtitle].filter(Boolean).join(' '))}.${format}`

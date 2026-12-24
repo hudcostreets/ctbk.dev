@@ -14,7 +14,6 @@ import { useUrlState, boolParam } from 'use-prms'
 import { useSectionSpy } from 'use-prms/sections'
 import { embedViewParam } from '../query/embedMap'
 import { selParam } from '../lib/mapSelection'
-import { PlotRelayoutEvent } from 'plotly.js'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plot } from '../chart/Plot'
 import { Link, useLocation, useNavigationType } from 'react-router-dom'
@@ -51,6 +50,7 @@ import { BrushProvider } from '../components/smgBrush'
 import { RangeWidthControl, type DurationPreset } from '../components/RangeWidthControl'
 import { SMG_GENESIS_S, SMG_POLLER_V2_S, SYSTEM_BBOX } from '../query/smg'
 import { rangeToUnixSeconds, roundDuration, timeRangeParam } from '../time-range'
+import type { RelayoutUpdate } from 'pltly/svg'
 
 const { floor, max } = Math
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -228,7 +228,7 @@ export default function Home() {
     }
   }, [allMonths])
 
-  const handleRelayout = useCallback((event: PlotRelayoutEvent) => {
+  const handleRelayout = useCallback((event: RelayoutUpdate) => {
     const x0 = event['xaxis.range[0]']
     const x1 = event['xaxis.range[1]']
     if (x0 === undefined || x1 === undefined || !dataBounds) return
