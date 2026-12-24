@@ -17,11 +17,12 @@
  *                                                  source to see the LU
  *   gbfs/probe/v11-alt/<src>/YYYY-MM-DD/HH-MM.json full snapshot from a source
  *                                                  whose content differed
- *   gbfs/probe/v11-obs/<src>/YYYY-MM-DD/HH-MM.json per-source sighting
- *                                                  {ts, polled_at, hash, full}
  *   gbfs/probe/v11-err/<src>/YYYY-MM-DD/HH-MM.json a source failed every
  *                                                  sample in a tick
- *   gbfs/probe/v11-heartbeat/YYYY-MM-DD/HH-MM.txt  cron-fire trace
+ *
+ * Each source's sightings (LU, lag, hash) are logged, not stored: the
+ * comparison is done, and `gbfs/probe/v11/` is the backup daily compaction
+ * fills the primary's holes from.
  *
  * Keys use the LU minute, like the primary. Nothing here is under
  * `gbfs/status/`, so the loader's R2-event queue never sees it.
@@ -96,10 +97,12 @@ async function contentHash(stations: Record<string, unknown>[]): Promise<string>
  *  across cold starts). */
 const lastLu: Record<Source, number> = { lyft: 0, cb: 0 };
 const savedHash = new Map<number, string>();
+/** An isolate that saved an LU this recently is warm (LUs come every ~60s). */
+const WARM_S = 300;
 
-/** Handle one fetched document from `src`: on a new LU, record the
- *  sighting, and save the snapshot unless an identical one (same LU,
- *  same content) is already saved. Returns true if anything was written. */
+/** Handle one fetched document from `src`: on a new LU, log the sighting,
+ *  and save the snapshot unless an identical one (same LU, same content)
+ *  is already saved. Returns true for a new LU from `src`. */
 export async function observe(bucket: R2Bucket, src: Source, doc: StatusResponse, polledAt: number): Promise<boolean> {
 	const lu = doc.last_updated;
 	if (lu <= lastLu[src]) return false;
@@ -109,7 +112,10 @@ export async function observe(bucket: R2Bucket, src: Source, doc: StatusResponse
 	const fullKey = `gbfs/probe/v11/${path}.json`;
 
 	let prior = savedHash.get(lu);
-	if (prior === undefined) {
+	// A warm isolate saved the recent LUs itself; only a cold one asks R2
+	// whether another isolate already saved this one.
+	const warm = [...savedHash.keys()].some((k) => k >= lu - WARM_S);
+	if (prior === undefined && !warm) {
 		const head = await bucket.head(fullKey);
 		const h = head?.customMetadata?.hash;
 		// Same minute key but a different LU (cadence jitter) is not "saved".
@@ -130,11 +136,6 @@ export async function observe(bucket: R2Bucket, src: Source, doc: StatusResponse
 		});
 		full = true;
 	}
-	await bucket.put(
-		`gbfs/probe/v11-obs/${src}/${path}.json`,
-		JSON.stringify({ ts: lu, polled_at: polledAt, hash, full }),
-		{ httpMetadata: { contentType: 'application/json' } },
-	);
 	lastLu[src] = lu;
 	for (const k of savedHash.keys()) if (k < lu - 600) savedHash.delete(k);
 	console.log(`${src}: LU=${lu} (+${polledAt - lu}s) hash=${hash}${full ? ' saved' : ' dup'}`);
@@ -193,8 +194,6 @@ export async function pollTick(bucket: R2Bucket, scheduledTime: number, fetcher 
 export default {
 	async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
 		upstream = env.FETCH;
-		const path = minutePath(Math.floor(event.scheduledTime / 1000));
-		ctx.waitUntil(env.BUCKET.put(`gbfs/probe/v11-heartbeat/${path}.txt`, 'ok\n'));
 		ctx.waitUntil(pollTick(env.BUCKET, event.scheduledTime));
 	},
 

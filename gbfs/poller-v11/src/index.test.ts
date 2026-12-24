@@ -4,16 +4,18 @@ import { _reset, observe, pollTick, type Source } from './index';
 /** In-memory R2: key → { body, customMetadata }. */
 function fakeBucket() {
 	const store = new Map<string, { body: string; meta?: Record<string, string> }>();
+	const heads: string[] = [];
 	const bucket = {
 		async put(key: string, body: string, opts?: { customMetadata?: Record<string, string> }) {
 			store.set(key, { body, meta: opts?.customMetadata });
 		},
 		async head(key: string) {
+			heads.push(key);
 			const o = store.get(key);
 			return o ? { customMetadata: o.meta } : null;
 		},
 	} as unknown as R2Bucket;
-	return { bucket, store };
+	return { bucket, store, heads };
 }
 
 const doc = (lu: number, bikes = 3) => ({
@@ -26,18 +28,21 @@ const LU = 1790430481;
 const keys = (store: Map<string, unknown>) => [...store.keys()].sort();
 const body = (store: Map<string, { body: string }>, k: string) => JSON.parse(store.get(k)!.body);
 
-beforeEach(() => _reset());
+let logs: string[] = [];
+beforeEach(() => {
+	_reset();
+	logs = [];
+	vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg.replace(/hash=\w+/, 'hash=<h>')); });
+});
+afterEach(() => vi.restoreAllMocks());
 
 describe('observe', () => {
-	test('first source saves the snapshot; an identical second sighting only records an obs', async () => {
+	test('first source saves the snapshot; an identical second sighting is only logged', async () => {
 		const { bucket, store } = fakeBucket();
 		expect(await observe(bucket, 'cb', doc(LU), LU + 15)).toBe(true);
 		expect(await observe(bucket, 'lyft', doc(LU), LU + 48)).toBe(true);
-		expect(keys(store)).toEqual([
-			'gbfs/probe/v11-obs/cb/2026-09-26/13-48.json',
-			'gbfs/probe/v11-obs/lyft/2026-09-26/13-48.json',
-			'gbfs/probe/v11/2026-09-26/13-48.json',
-		]);
+		expect(keys(store)).toEqual(['gbfs/probe/v11/2026-09-26/13-48.json']);
+		expect(logs).toEqual([`cb: LU=${LU} (+15s) hash=<h> saved`, `lyft: LU=${LU} (+48s) hash=<h> dup`]);
 		const full = body(store, 'gbfs/probe/v11/2026-09-26/13-48.json');
 		expect({ ...full, stations: full.stations.length }).toEqual({ ts: LU, polled_at: LU + 15, src: 'cb', hash: full.hash, stations: 1 });
 		expect(full.stations[0]).toEqual({
@@ -45,7 +50,6 @@ describe('observe', () => {
 			num_bikes_disabled: 0, num_docks_disabled: 0, is_installed: 0, is_renting: 0, is_returning: 0,
 			last_reported: LU - 5,
 		});
-		expect(body(store, 'gbfs/probe/v11-obs/lyft/2026-09-26/13-48.json')).toEqual({ ts: LU, polled_at: LU + 48, hash: full.hash, full: false });
 	});
 
 	test('differing content for the same LU is saved under v11-alt', async () => {
@@ -54,23 +58,29 @@ describe('observe', () => {
 		await observe(bucket, 'lyft', doc(LU, 4), LU + 48);
 		expect(keys(store)).toEqual([
 			'gbfs/probe/v11-alt/lyft/2026-09-26/13-48.json',
-			'gbfs/probe/v11-obs/cb/2026-09-26/13-48.json',
-			'gbfs/probe/v11-obs/lyft/2026-09-26/13-48.json',
 			'gbfs/probe/v11/2026-09-26/13-48.json',
 		]);
-		expect(body(store, 'gbfs/probe/v11-obs/lyft/2026-09-26/13-48.json').full).toBe(true);
+		expect(logs).toEqual([`cb: LU=${LU} (+15s) hash=<h> saved`, `lyft: LU=${LU} (+48s) hash=<h> saved`]);
 	});
 
 	test('dedup survives a cold isolate via the saved object\'s metadata', async () => {
-		const { bucket, store } = fakeBucket();
+		const { bucket, store, heads } = fakeBucket();
 		await observe(bucket, 'cb', doc(LU), LU + 15);
 		_reset();
 		await observe(bucket, 'lyft', doc(LU), LU + 48);
-		expect(keys(store)).toEqual([
-			'gbfs/probe/v11-obs/cb/2026-09-26/13-48.json',
-			'gbfs/probe/v11-obs/lyft/2026-09-26/13-48.json',
-			'gbfs/probe/v11/2026-09-26/13-48.json',
-		]);
+		expect(keys(store)).toEqual(['gbfs/probe/v11/2026-09-26/13-48.json']);
+		expect(heads).toEqual(['gbfs/probe/v11/2026-09-26/13-48.json', 'gbfs/probe/v11/2026-09-26/13-48.json']);
+		expect(logs.at(-1)).toEqual(`lyft: LU=${LU} (+48s) hash=<h> dup`);
+	});
+
+	test('a warm isolate saves each new LU without asking R2 first', async () => {
+		const { bucket, store, heads } = fakeBucket();
+		for (let i = 0; i < 5; i++) {
+			await observe(bucket, 'cb', doc(LU + i * 60), LU + i * 60 + 15);
+			await observe(bucket, 'lyft', doc(LU + i * 60), LU + i * 60 + 48);
+		}
+		expect(heads).toEqual(['gbfs/probe/v11/2026-09-26/13-48.json']);
+		expect(keys(store)).toEqual(['13-48', '13-49', '13-50', '13-51', '13-52'].map((m) => `gbfs/probe/v11/2026-09-26/${m}.json`));
 	});
 
 	test('a repeat or older LU from the same source is a no-op', async () => {
@@ -78,7 +88,7 @@ describe('observe', () => {
 		await observe(bucket, 'lyft', doc(LU), LU + 48);
 		expect(await observe(bucket, 'lyft', doc(LU), LU + 50)).toBe(false);
 		expect(await observe(bucket, 'lyft', doc(LU - 60), LU + 52)).toBe(false);
-		expect(store.size).toBe(2);
+		expect(keys(store)).toEqual(['gbfs/probe/v11/2026-09-26/13-48.json']);
 	});
 });
 
@@ -101,7 +111,6 @@ describe('pollTick', () => {
 		await tick;
 		expect(keys(store)).toEqual([
 			'gbfs/probe/v11-err/cb/2026-09-26/13-49.json',
-			'gbfs/probe/v11-obs/lyft/2026-09-26/13-48.json',
 			'gbfs/probe/v11/2026-09-26/13-48.json',
 		]);
 		expect(body(store, 'gbfs/probe/v11-err/cb/2026-09-26/13-49.json')).toEqual({
