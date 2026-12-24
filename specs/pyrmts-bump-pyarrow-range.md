@@ -51,6 +51,6 @@ Done locally (not deployed):
 - Tests: the hermetic suite passes on the new lock (Python 3.12, pyarrow 22). New tests in `test_lambda_exec.py` pin the app's discovery settings and check that exactly one tick an hour of the v6 schedule (`cron(4/5 * * * ? *)`, read from `infra/aws_hccs.py`) lands in the fsck slot (the :04 tick).
 
 Remaining:
-- Deploy the tick Lambda: `gbfs/lambda/deploy-image.py -5` (Docker must be running). Then check acceptance: LISTs only on the :04 ticks, the p50 duration (~30 s before), and the bucket's daily Class A.
+- Deploy the tick Lambda: `gbfs/lambda/deploy-image.py -c` (Docker must be running), which replaces only its image. `-5` would rewrite its environment from the deploying shell, whose R2 / Cloudflare variables differ. The live image is `ctbk-avail-lambda:rac-09fb47b9`, unchanged since the 2026-10-12 cutover, so this deploy also ships every `ctbk/pyramid_cascade` and pyrmts change since. Rollback: `update-function-code` back to its digest (`sha256:09fb47b9e958…`). Then check acceptance: LISTs only on the :04 ticks, the p50 duration (~30 s before), and the bucket's daily Class A.
 - Change 3: the engine base image `pyrmts-engine:3611dde`, the derived image, and a job-def revision.
 - Change 5 (JS dist pins to `f610f14`): not started.

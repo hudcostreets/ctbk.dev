@@ -19,6 +19,7 @@ Usage:
     gbfs/lambda/deploy-image.py            # build + push + deploy all
     gbfs/lambda/deploy-image.py -n         # build image only
     gbfs/lambda/deploy-image.py -5         # deploy only the tick function
+    gbfs/lambda/deploy-image.py -c         # tick function's code only; live config untouched
 """
 from __future__ import annotations
 
@@ -250,10 +251,11 @@ def ensure_schedule(
 
 @command()
 @option('-5', '--v5-only', is_flag=True, help='Deploy only the (v6) tick function.')
+@option('-c', '--code-only', is_flag=True, help="Update only the tick function's image; keep its live config (env, memory) and schedule.")
 @option('-n', '--build-only', is_flag=True, help='Stage + docker build only; no push/deploy.')
-def main(v5_only: bool, build_only: bool):
+def main(v5_only: bool, code_only: bool, build_only: bool):
     missing = [k for k in ENV_KEYS if k not in os.environ]
-    if not build_only and missing:
+    if not (build_only or code_only) and missing:
         raise SystemExit(f'missing env: {missing} (source .envrc)')
     sess = boto3.Session(region_name=REGION)
     uri = image_uri(sess.client('sts'))
@@ -262,6 +264,12 @@ def main(v5_only: bool, build_only: bool):
         err(f'built {uri} (not pushed)')
         return
     lam = sess.client('lambda')
+    if code_only:
+        lam.update_function_code(FunctionName=V5_FUNC, ImageUri=uri)
+        lam.get_waiter('function_updated').wait(FunctionName=V5_FUNC)
+        resolved = lam.get_function(FunctionName=V5_FUNC)['Code']['ResolvedImageUri']
+        err(f'updated {V5_FUNC} code: {resolved}')
+        return
     events = sess.client('events')
     role_arn = sess.client('iam').get_role(RoleName=ROLE)['Role']['Arn']
 
