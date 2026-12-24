@@ -57,3 +57,41 @@ Expected saving: about $6–9 a month in R2 Class A, plus ctbk's share of the D1
 - **R2 Class A for `ctbk`:** under about 30k a day for three days after deploy, which keeps a month under the free 1M. Measure with the `r2OperationsAdaptiveGroups` query in tk's `tmp/cf-spend/scripts/r2-ops-daily.graphql`.
 - **HEAD 404s:** under about 5k a day.
 - **D1:** `ctbk-gbfs` reads under 20M rows a day (`wrangler d1 insights ctbk-gbfs --timePeriod 1d`). Today it's about 120M.
+
+## Status (2026-12-24, ctbk session)
+
+### Corrections to the context
+
+- **LIST sources.** The api cron made ~9 LISTs a minute (feed health and h1), plus ~160 at minute 0 for the hourly inventory. Most of the ~34-a-minute average is the `avail-v6` cascade Lambda: each 5-minute tick LISTs all of `avail-v6/` (~102k keys, ~102 pages, ~29k a day). Only ~376 of those keys are the current cover; the rest are superseded tiles that the GC, off since the 2026-07-28 D1 split, would have deleted.
+- **Per-object R2 analytics are sampled** (`r2OperationsAdaptiveGroups`): per-minute rows carry weights of 1–21, so an hour's per-key counts are rough. `gbfs/alerts/heartbeat.json` showed "89 PUTs an hour" against 60 real writes. The test's pinned counts are the exact figures.
+- **`reconcileRegistry` read ~87k rows a minute in total**, 21.7k per pyramid per run, 4 runs a minute (870M of the 937M rows read over 7 days).
+
+### Done (local commits, not yet deployed)
+
+1. **Per-tick test** (`gbfs/api/src/cron_ops.test.ts`): a scheduled tick at 16:23 and at 16:00 against a counting R2 fake and Miniflare's D1 (real `rows_read`, no `ANALYZE`, like prod), pinning operations by key shape and rows by SQL.
+5. **`reconcileRegistry`**: it looks up only the expected slots by primary key (a `json_each` `CROSS JOIN`; a plain `JOIN` scans the pyramid per slot on D1's statistics-free planner). Every pyramid's whole cover is checked at minute 0. On other minutes, only `avail-v6` tiles whose periods ended in the last hour, with no grace: the Lambda has no D1 client, so this cron is `avail-v6`'s only registrar.
+   - Rows read: 21,250 → 26 a minute (2,520 at minute 0).
+   - HEADs: 51 a minute → 0 (55 at minute 0).
+2. **Feed-health LISTs**: each snapshot carries a record of which feed minutes and h1 shards exist (`health_carry.ts`), and the next one HEADs only the minutes from the last 5 it hasn't seen. Keys land within 101 s of their minute (4,239 keys on 2026-12-23). The hourly inventory's listing is merged in, so later arrivals are counted within the hour. LISTs: 9 a minute → 0.
+   - **Minute PUTs.** The drift series now lives only in the snapshot (no `feed-drift.json`). Today's coverage and history docs are checkpointed hourly; a finished day's are written once, at rollover. The quiet alerts heartbeat is written every 5 minutes (the watchdog alerts at 15). PUTs: 6 a minute → 1.
+3. **`poller-v11`**: the `v11-obs/<src>/` sightings and `v11-heartbeat/` traces are gone (nothing read them; ~4.3k PUTs a day). Each sighting is still logged. The HEAD before saving each new LU is made only by a cold isolate (~1.4k 404s a day).
+   - `gbfs/heartbeat/` stays: `/api/health`'s gap classifier and `ctbk/gbfs_empty.py` read it.
+
+### Expected per day after deploy
+
+| | before | after this deploy | after pyrmts tick discovery |
+|---|---|---|---|
+| R2 LIST | ~49k | ~36k | ~7k |
+| R2 PUT | ~27.5k | ~16k | ~16k |
+| **Class A** | **~77k** | **~52k** | **~23k** (target <30k) |
+| HEAD 404s | ~75k | ~7k | ~7k |
+| D1 rows read | ~124M | ~9M | ~9M |
+
+- **HEAD 404s (~7k).** The `avail-v6` tip, about 2 tiles a minute that the cascade hasn't written yet, contributes ~2.9k. The feed minute that just ended, which lands a median 62 s in, contributes ~2.9k. Missing feed minutes contribute ~0.4k (the primary misses ~80 a day), and the hourly `smg-v1` / rides candidates ~0.9k. Getting under 5k would mean delaying fresh data for the 5-minute `feed-stale` critical alert, or tying the reconcile to the cascade's schedule. These are Class B, so they cost about $0.08 a month.
+- **D1 (~9M)**: what's left is mostly `stations` `MAX(updated_at)` (~4M), `rg_manifest` (~2.4M) and the hourly `pyramidCover` (~2.1M).
+
+### Remaining
+
+- **The cascade Lambda's per-tick LIST (~29k Class A a day).** This needs pyrmts: `run_extension_fill` should discover each tick's gaps from a trailing window and run the full-prefix fsck hourly or daily. Spec: `~/c/pyrmts/specs/tick-discovery-without-full-list.md`. It would also cut the Lambda's p50 tick from ~30 s to a few seconds, ~85% of its GB-s (1.23M GB-s over 14 days at 10 GB). Memory stays at 10 GB: peak use is 8.3 GB (p99 5.4 GB) on heavy-fill ticks.
+- **GC through the worker binding.** `D1GcRegistry` reads and deletes over D1 REST, the path that diverged on 2026-07-28. A proxy-backed `GcRegistry` (`rows` / `delete_keys` ops on the api's registry proxy) would make re-enabling GC safe. It would delete ~100k superseded `avail-v6` tiles, which needs sign-off.
+- **Measure** for three days after deploy (Class A, HEAD 404s, D1 rows), then move this spec to `specs/done/`.
