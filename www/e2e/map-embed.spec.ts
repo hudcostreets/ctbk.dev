@@ -21,7 +21,7 @@ async function openHomeMap(page: Page) {
   await page.goto('/')
   await page.waitForSelector('svg.pltly-svg')
   // Straight to the map's section: a stop where the section spy still reads `plot` (`scrollIntoViewIfNeeded` leaves
-  // the heading low in the viewport) lets the map's first param writes carry `?section=plot` back into the router, and
+  // the heading low in the viewport) lets the map's first param writes carry `?p=plot` back into the router, and
   // the spy then scrolls to it (`use-prms`' `specs/section-spy-synthetic-pop.md`).
   await page.locator('#map').evaluate((el) => el.scrollIntoView({ block: 'start' }))
   await waitForGLMap(page)

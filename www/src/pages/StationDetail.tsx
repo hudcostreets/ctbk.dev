@@ -8,6 +8,7 @@ import SmgPanel from '../components/SmgPanel'
 import SmgByHour from '../components/SmgByHour'
 import SmgGrid from '../components/SmgGrid'
 import { BrushProvider } from '../components/smgBrush'
+import { SECTION_PARAM } from '../lib/pageSections'
 import { smgCellsFor } from '../query/smg'
 import { RangeWidthControl } from '../components/RangeWidthControl'
 import { BinSelect, BIN_PRESETS } from '../components/BinSelect'
@@ -484,7 +485,7 @@ function StationDetailPage() {
     ? `https://www.google.com/maps?q=${info.lat},${info.lon}`
     : null
 
-  const section = new URLSearchParams(location.search).get('section')
+  const section = new URLSearchParams(location.search).get(SECTION_PARAM)
   const sectionReady = section === 'trips' || section === 'rides'
     ? (rollupEnabled ? !!rollupData || rollupNoData : processedTripsRows !== null)
     : section === 'map' ? !!stations : true

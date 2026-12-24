@@ -1,30 +1,31 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import { captureView, imageUrl, previewTitle, publicView, PUBLIC_PAGES } from './pagePreview'
+import { renameLegacySection } from './pageSections'
 
 describe('public page previews', () => {
   test('canonicalizes visual state while removing auth, export jobs, and arbitrary backend URLs', () => {
-    expect(publicView(new URL('https://ctbk.dev/?r=jh&section=states&api=dev&token=private&job=123&s=b'))?.href).toBe('https://ctbk.dev/?api=dev&r=jh&s=b&section=states')
+    expect(publicView(new URL('https://ctbk.dev/?r=jh&p=states&api=dev&token=private&job=123&s=b'))?.href).toBe('https://ctbk.dev/?api=dev&p=states&r=jh&s=b')
     expect(publicView(new URL('https://ctbk.dev/admin/sessions'))).toBeNull()
     expect(publicView(new URL('https://ctbk.dev/__movies/jobs/123'))).toBeNull()
     expect(publicView(new URL('https://ctbk.dev/stations?m=2609&network=1'))?.href).toBe('https://ctbk.dev/stations?m=2609&network=1')
     expect(publicView(new URL('https://ctbk.dev/stations?api=1&pr=2h'))?.href).toBe('https://ctbk.dev/stations?api=&pr=2h')
     expect(publicView(new URL('https://ctbk.dev/?api=https://example.com&backend=https://example.com'))?.href).toBe('https://ctbk.dev/')
     expect(publicView(new URL('https://ctbk.dev/?api=prod&api=dev'))?.href).toBe('https://ctbk.dev/?api=prod')
-    expect(publicView(new URL('https://ctbk.dev/?mapSel=JC014&mapLl=40.724-74.04+14&section=map&s=b&r=jh'))?.href).toBe('https://ctbk.dev/?mapLl=40.724-74.04+14&mapSel=JC014&r=jh&s=b&section=map')
+    expect(publicView(new URL('https://ctbk.dev/?mapSel=JC014&mapLl=40.724-74.04+14&p=map&s=b&r=jh'))?.href).toBe('https://ctbk.dev/?mapLl=40.724-74.04+14&mapSel=JC014&p=map&r=jh&s=b')
   })
   test('includes section, filters, deploy version and refresh hour in the image URL', () => {
-    const view = publicView(new URL('https://ctbk.dev/?s=b&section=states'))!
-    expect(imageUrl(view, 'abc', 7200000).href).toBe('https://ctbk.dev/og.jpg?view=%2F%3Fs%3Db%26section%3Dstates&v=abc&at=2')
+    const view = publicView(new URL('https://ctbk.dev/?s=b&p=states'))!
+    expect(imageUrl(view, 'abc', 7200000).href).toBe('https://ctbk.dev/og.jpg?view=%2F%3Fp%3Dstates%26s%3Db&v=abc&at=2')
     expect(previewTitle(view)).toBe('Citi Bike station states')
   })
   test('draws the homepage chart as a share card, and captures every other view', () => {
-    const views = ['https://ctbk.dev/', 'https://ctbk.dev/v2?s=b', 'https://ctbk.dev/?section=plot&y=m', 'https://ctbk.dev/?section=map', 'https://ctbk.dev/stations']
+    const views = ['https://ctbk.dev/', 'https://ctbk.dev/v2?s=b', 'https://ctbk.dev/?p=plot&y=m', 'https://ctbk.dev/?p=map', 'https://ctbk.dev/stations']
     expect(views.map(href => imageUrl(publicView(new URL(href))!, 'abc', 7200000).href)).toEqual([
       'https://ctbk.dev/og.png?view=%2F&v=abc&at=2',
       'https://ctbk.dev/og.png?view=%2Fv2%3Fs%3Db&v=abc&at=2',
-      'https://ctbk.dev/og.png?view=%2F%3Fsection%3Dplot%26y%3Dm&v=abc&at=2',
-      'https://ctbk.dev/og.jpg?view=%2F%3Fsection%3Dmap&v=abc&at=2',
+      'https://ctbk.dev/og.png?view=%2F%3Fp%3Dplot%26y%3Dm&v=abc&at=2',
+      'https://ctbk.dev/og.jpg?view=%2F%3Fp%3Dmap&v=abc&at=2',
       'https://ctbk.dev/og.jpg?view=%2Fstations&v=abc&at=2',
     ])
   })
@@ -37,22 +38,29 @@ describe('public page previews', () => {
   })
   test('long public pages preserve valid plot sections and range filters while rejecting unknown anchors', () => {
     const views = [
-      'https://ctbk.dev/health?section=feed&dm',
-      'https://ctbk.dev/health/feed?section=intervals&from=2026-10-18&to=2026-10-19&wide',
-      'https://ctbk.dev/pipeline?section=serving',
-      'https://ctbk.dev/s/Columbus%2BDrive?section=trips&ts=b',
-      'https://ctbk.dev/stations/JC014?section=states',
-      'https://ctbk.dev/health?section=not-a-section',
+      'https://ctbk.dev/health?p=feed&dm',
+      'https://ctbk.dev/health/feed?p=intervals&from=2026-10-18&to=2026-10-19&wide',
+      'https://ctbk.dev/pipeline?p=serving',
+      'https://ctbk.dev/s/Columbus%2BDrive?p=trips&ts=b',
+      'https://ctbk.dev/stations/JC014?p=states',
+      'https://ctbk.dev/health?p=not-a-section',
       'https://ctbk.dev/changes?k=mc&lm#2026-12',
     ].map(href => publicView(new URL(href))!)
     expect(views.map(view => ({ path: view.pathname, query: view.search, title: previewTitle(view) }))).toEqual([
-      { path: '/health', query: '?section=feed', title: 'Citi Bike health · Feed coverage' },
-      { path: '/health/feed', query: '?from=2026-10-18&section=intervals&to=2026-10-19&wide=', title: 'Citi Bike health · Update intervals' },
-      { path: '/pipeline', query: '?section=serving', title: 'Citi Bike data pipeline · Serving' },
-      { path: '/s/Columbus%2BDrive', query: '?section=trips&ts=b', title: 'Citi Bike station details · Monthly trips' },
-      { path: '/stations/JC014', query: '?section=states', title: 'Citi Bike station details · Station state' },
+      { path: '/health', query: '?p=feed', title: 'Citi Bike health · Feed coverage' },
+      { path: '/health/feed', query: '?from=2026-10-18&p=intervals&to=2026-10-19&wide=', title: 'Citi Bike health · Update intervals' },
+      { path: '/pipeline', query: '?p=serving', title: 'Citi Bike data pipeline · Serving' },
+      { path: '/s/Columbus%2BDrive', query: '?p=trips&ts=b', title: 'Citi Bike station details · Monthly trips' },
+      { path: '/stations/JC014', query: '?p=states', title: 'Citi Bike station details · Station state' },
       { path: '/health', query: '', title: 'Citi Bike feed and pipeline health' },
       { path: '/changes', query: '?k=mc&lm=', title: 'Citi Bike station changes' },
+    ])
+  })
+  test('reads links from before the section param was renamed `p`', () => {
+    const views = ['https://ctbk.dev/?section=map&s=b', 'https://ctbk.dev/pipeline?lm&section=serving', 'https://ctbk.dev/health?section=not-a-section']
+    expect(views.map(href => publicView(new URL(href))!.search)).toEqual(['?p=map&s=b', '?lm=&p=serving', ''])
+    expect(['?section=map', '?dm&section=feed&y=m', '?section', '?y=m&p=map', '?sections=x', '?xsection=1'].map(renameLegacySection)).toEqual([
+      '?p=map', '?dm&p=feed&y=m', '?p', null, null, null,
     ])
   })
   test('`wrangler.jsonc` routes every public page (and its preview images) to the worker, in both environments', () => {

@@ -1,12 +1,12 @@
 /** Public URL state shared by metadata generation and the capture renderer. */
-import { pageSectionLabel, pageSections } from './pageSections'
+import { LEGACY_SECTION_PARAM, pageSectionLabel, pageSections, SECTION_PARAM } from './pageSections'
 import { urlTheme } from '../contexts/theme'
 /** Pages the worker serves with their own title and preview image; `wrangler.jsonc`'s `run_worker_first` must
  *  route each to it (else the static `index.html` answers, with the site-wide defaults). */
 export const PUBLIC_PAGES = ['/', '/v2', '/stations', '/changes', '/timelapse', '/movie', '/health', '/health/feed', '/pipeline']
 /** Station pages, routed to the worker as `/s/*` and `/stations/*`. */
 const STATION_PAGE = /^\/(?:s|stations)\/[a-zA-Z0-9+._-]+$/
-const VISUAL_KEYS = new Set(('section y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to k').split(' '))
+const VISUAL_KEYS = new Set([SECTION_PARAM, ...('y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to k').split(' ')])
 export const PREVIEW_WIDTH = 1200
 export const PREVIEW_HEIGHT = 630
 export const PREVIEW_TTL = 3600
@@ -17,8 +17,9 @@ export function publicView(input: URL): URL | null {
   if (!(PUBLIC_PAGES.includes(path) || STATION_PAGE.test(path)) || input.search.length > 4096) return null
   const url = new URL(input.pathname, input.origin)
   const sections = pageSections(input.pathname)
-  for (const [key, value] of input.searchParams) {
-    if (key === 'section' && !sections.some(section => section.id === value)) continue
+  for (const [param, value] of input.searchParams) {
+    const key = param === LEGACY_SECTION_PARAM ? SECTION_PARAM : param
+    if (key === SECTION_PARAM && !sections.some(section => section.id === value)) continue
     if (VISUAL_KEYS.has(key) && value.length <= 1024) url.searchParams.append(key, value)
   }
   // Dark is the default (`DEFAULT_THEME`), so only light changes the image.
@@ -33,7 +34,7 @@ export function publicView(input: URL): URL | null {
 
 export function previewTitle(view: URL): string {
   if (view.pathname === '/' || view.pathname === '/v2') {
-    const section = view.searchParams.get('section')
+    const section = view.searchParams.get(SECTION_PARAM)
     return ({ map: 'Citi Bike stations and destinations', states: 'Citi Bike station states', pipeline: 'Citi Bike data pipeline' } as Record<string, string>)[section ?? ''] ?? 'Citi Bike rides'
   }
   if (view.pathname === '/stations') return 'Citi Bike station map'
@@ -48,7 +49,7 @@ export function previewTitle(view: URL): string {
 /** Views drawn as a share card (`/og.png`, `server/home-card.ts`) rather than captured in a
  *  browser (`/og.jpg`): the homepage rides chart. */
 export function cardView(view: URL): boolean {
-  return (view.pathname === '/' || view.pathname === '/v2') && (view.searchParams.get('section') ?? 'plot') === 'plot'
+  return (view.pathname === '/' || view.pathname === '/v2') && (view.searchParams.get(SECTION_PARAM) ?? 'plot') === 'plot'
 }
 
 /** Where a view's image is served: a drawn card (`/og.png`) or a browser capture (`/og.jpg`). */

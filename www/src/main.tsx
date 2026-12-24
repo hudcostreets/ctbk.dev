@@ -21,7 +21,7 @@ import { Box } from "@mui/material"
 import { Footer } from "./components/Footer"
 import { OgCapture } from './components/OgCapture'
 import { PageSectionSpy } from './components/PageSectionSpy'
-import { pageSections } from './lib/pageSections'
+import { pageSections, renameLegacySection } from './lib/pageSections'
 
 // Cloudflare Web Analytics (RUM: page views + Core Web Vitals). Manual
 // mode — the beacon reports directly to CF's collector (predates the
@@ -35,6 +35,11 @@ if (import.meta.env.PROD && !new URLSearchParams(location.search).has('__og')) {
   s.setAttribute('data-cf-beacon', '{"token": "4bd00e4ade70447c89813154f57c6260"}')
   document.head.appendChild(s)
 }
+
+// Links from before 2026-12-24 name the section param `section`; rename it before the router and section spies read
+// the URL.
+const renamedSearch = renameLegacySection(location.search)
+if (renamedSearch !== null) history.replaceState(history.state, '', location.pathname + renamedSearch + location.hash)
 
 // A lazy chunk that won't load means a deploy replaced this build (a tab left open across it, or a load inside the
 // seconds the deploy takes to reach the edges): reload into the new one, at most once a minute so a broken deploy

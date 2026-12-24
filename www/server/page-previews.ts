@@ -1,6 +1,7 @@
 import puppeteer, { type Browser, type BrowserWorker } from '@cloudflare/puppeteer'
 import { renderHomeCard, type ResvgWasm } from './home-card'
 import { captureView, cardView, imageUrl, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewTitle, previewTtl, publicView } from '../src/lib/pagePreview'
+import { SECTION_PARAM } from '../src/lib/pageSections'
 
 export interface PreviewEnv {
   ASSETS: { fetch(request: Request): Promise<Response> }
@@ -88,7 +89,7 @@ async function render(view: URL, env: PreviewEnv, sha: string): Promise<Response
     // `ogReady` (below) waits for the data; `load` only needs the app's code.
     await page.goto(captureView(view).href, { waitUntil: 'load', timeout: 25000 })
     phase('load')
-    const section = view.searchParams.get('section')
+    const section = view.searchParams.get(SECTION_PARAM)
     if (section && /^[a-zA-Z0-9_-]{1,64}$/.test(section)) {
       await page.waitForSelector(`[id="${section}"]`, { timeout: 15000 })
       await page.addStyleTag({ content: `html[data-og-capture] body { padding-bottom: ${PREVIEW_HEIGHT}px !important; } html[data-og-capture] :focus { outline: none !important; }` })

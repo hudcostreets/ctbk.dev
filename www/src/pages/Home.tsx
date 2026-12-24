@@ -48,6 +48,7 @@ import type { ApiTarget, Pyramid } from '../query/rides'
 import SmgPanel from '../components/SmgPanel'
 import { BrushProvider } from '../components/smgBrush'
 import { RangeWidthControl, type DurationPreset } from '../components/RangeWidthControl'
+import { SECTION_PARAM } from '../lib/pageSections'
 import { SMG_GENESIS_S, SMG_POLLER_V2_S, SYSTEM_BBOX } from '../query/smg'
 import { rangeToUnixSeconds, roundDuration, timeRangeParam } from '../time-range'
 import type { RelayoutUpdate } from 'pltly/svg'
@@ -81,7 +82,7 @@ const StationMapEmbed = lazy(() => import("../components/StationMapEmbed"))
 function WhenInView({ section, margin, placeholder, children }: { section: string; margin: string; placeholder: string; children: ReactNode }) {
   const capture = useCaptureMode()
   const location = useLocation()
-  const capturing = new URLSearchParams(location.search).get('section') === section
+  const capturing = new URLSearchParams(location.search).get(SECTION_PARAM) === section
   const [ref, isInView] = useIsInView<HTMLDivElement>(capture ? '0px' : margin)
   const empty = <div className={placeholder} data-og-page-ready={capturing ? false : undefined} />
   return <div ref={ref}>{isInView ? <Suspense fallback={empty}>{children}</Suspense> : empty}</div>
@@ -197,7 +198,7 @@ export default function Home() {
   const { data, isPending, error } = useRidesV1({ regions: Regions, pyramid, api })
   useSectionSpy({
     sections: ['plot', 'map', 'states', 'pipeline'],
-    mode: { kind: 'param', key: 'section' },
+    mode: { kind: 'param', key: SECTION_PARAM },
     nav: { location, navType },
     deps: [data],
   })
@@ -430,7 +431,7 @@ export default function Home() {
                 Citi Bike stopped publishing rider gender with the February 2021 data, so every ride since is <b>Unknown</b>.
                 {' '}Before that, Unknown was about 40% of Customer rides and 2–3% of Member rides.
                 {' '}Lyft later re-published Jan 2020 – Jan 2021 without gender; ctbk.dev kept the original values
-                {' '}(<Link to="/pipeline?section=legacy-data">details</Link>).
+                {' '}(<Link to="/pipeline?p=legacy-data">details</Link>).
               </>}
               data={[
                 { name: 'Men', label: 'Men', data: 'Men' as Gender, checked: genders.includes('Men') },

@@ -1,3 +1,15 @@
+/** The query param a page keeps its reader's section in (`?p=map`), which the section spy updates on scroll. */
+export const SECTION_PARAM = 'p'
+/** Its name in links from before 2026-12-24. */
+export const LEGACY_SECTION_PARAM = 'section'
+
+/** `search` with a legacy `section` param renamed `p`, the rest left as written (`?dm`, not `?dm=`), or null if it
+ *  has none. */
+export function renameLegacySection(search: string): string | null {
+  const renamed = search.replace(new RegExp(`([?&])${LEGACY_SECTION_PARAM}(?=[=&]|$)`), `$1${SECTION_PARAM}`)
+  return renamed === search ? null : renamed
+}
+
 export interface PageSection { id: string; label: string }
 const sections = (items: Array<[string, string]>): PageSection[] => items.map(([id, label]) => ({ id, label }))
 
@@ -31,5 +43,5 @@ export function pageSections(path: string): PageSection[] {
 }
 
 export function pageSectionLabel(view: URL): string | undefined {
-  return pageSections(view.pathname).find(section => section.id === view.searchParams.get('section'))?.label
+  return pageSections(view.pathname).find(section => section.id === view.searchParams.get(SECTION_PARAM))?.label
 }
