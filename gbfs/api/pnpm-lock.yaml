@@ -39,6 +39,9 @@ importers:
       '@types/node':
         specifier: ^22.20.4
         version: 22.20.4
+      miniflare:
+        specifier: 4.20260409.0
+        version: 4.20260409.0
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
@@ -1244,6 +1247,15 @@ packages:
 
   pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts:
     resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396}
+    version: 0.0.0
+    peerDependencies:
+      react: '>=18'
+    peerDependenciesMeta:
+      react:
+        optional: true
+
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts:
+    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4}
     version: 0.0.0
     peerDependencies:
       react: '>=18'
@@ -2653,18 +2665,25 @@ snapshots:
 
   pyrmts-cfw@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-cfw(react@19.2.6):
     dependencies:
-      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts(react@19.2.6)
+      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts(react@19.2.6)
     transitivePeerDependencies:
       - react
 
   pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-geo(react@19.2.6):
     dependencies:
-      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts(react@19.2.6)
+      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts(react@19.2.6)
       s2js: 1.44.0
     optionalDependencies:
       react: 19.2.6
 
   pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts(react@19.2.6):
+    dependencies:
+      hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
+      yaml: 2.9.0
+    optionalDependencies:
+      react: 19.2.6
+
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts(react@19.2.6):
     dependencies:
       hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
       yaml: 2.9.0
