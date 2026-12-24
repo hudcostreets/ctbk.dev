@@ -632,32 +632,37 @@ def _r2_client(rw: bool = False) -> tuple[object, str]:
 
 
 @gbfs_r2.command('ls', help='List R2 keys under a prefix (default bucket: ctbk).')
-@argument('prefix', metavar='PREFIX')
-@option('-n', '--max', 'max_keys', type=int, default=1000, show_default=True, help='Max keys to return.')
 @option('-c', '--count', 'count_only', is_flag=True, help='Print only the count, not each key.')
-@option('-s', '--size', 'show_size', is_flag=True, help='Print size (bytes) alongside each key.')
 @option('-g', '--grep', 'grep_pat', default=None, help='Filter keys by substring (client-side after fetch).')
+@option('-n', '--max', 'max_keys', type=int, default=1000, show_default=True, help='Max keys to return.')
+@option('-s', '--size', 'show_size', is_flag=True, help='Print size (bytes) alongside each key.')
+@option('-t', '--time', 'show_time', is_flag=True, help="Print each key's upload time (UTC) before it.")
+@argument('prefix', metavar='PREFIX')
 def gbfs_r2_ls(
-	prefix: str,
-	max_keys: int,
 	count_only: bool,
-	show_size: bool,
 	grep_pat: str | None,
+	max_keys: int,
+	show_size: bool,
+	show_time: bool,
+	prefix: str,
 ) -> None:
 	client, bucket = _r2_client()
-	keys: list[tuple[str, int]] = []
+	keys: list[tuple[str, int, datetime]] = []
 	paginator = client.get_paginator('list_objects_v2')  # type: ignore[attr-defined]
 	for page in paginator.paginate(Bucket=bucket, Prefix=prefix, PaginationConfig={'MaxItems': max_keys}):
 		for c in page.get('Contents') or []:
 			k = c['Key']
 			if grep_pat and grep_pat not in k:
 				continue
-			keys.append((k, int(c.get('Size', 0))))
+			keys.append((k, int(c.get('Size', 0)), c['LastModified']))
 	if count_only:
 		print(len(keys))
 		return
-	for k, sz in keys:
-		print(f'{sz:>12}  {k}' if show_size else k)
+	for k, sz, at in keys:
+		cols = [at.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')] if show_time else []
+		if show_size:
+			cols.append(f'{sz:>12}')
+		print('  '.join([*cols, k]))
 
 
 @gbfs_r2.command('cp', help='Server-side copy KEY to DEST key (same bucket). With -r, KEY/DEST are prefixes: copy every key under KEY to the same suffix under DEST.')
