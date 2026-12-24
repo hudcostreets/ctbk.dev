@@ -8,8 +8,9 @@ import { latestStations, screenPos, waitForGLMap, type Station } from './glMap'
  * link navigates the parent page (not an iframe).
  */
 
-// A click's selection reaches the drawer ~1.5s later on the production build (2026-12-23), and 2s or more on the dev
-// server with parallel workers: close to the default 5s.
+// Headless Chromium draws WebGL on a software GPU (SwiftShader): a first selection's new map layers compile their shaders
+// there, blocking the page ~1.3s before the drawer paints (2s or more on the dev server with parallel workers), close to
+// the default 5s. On a real GPU the drawer paints within ~50ms (2026-12-24).
 const expect = baseExpect.configure({ timeout: 10_000 })
 
 const CENTER = { lat: 40.758, lng: -73.965 }
