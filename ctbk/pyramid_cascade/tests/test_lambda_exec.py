@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import s2cell
 from pyrmts import ExpectedShard
@@ -100,3 +102,31 @@ class TestLucChainsCache:
         future = datetime.now(timezone.utc) + timedelta(hours=1)
         assert _luc_chains(r2, fetched_after=future) == EXPECTED_CHAINS
         assert r2.fetches == 2
+
+
+class TestLambdaAppDiscovery:
+    """The tick's discovery mode (pyrmts `specs/done/tick-discovery-without-full-list.md`):
+    off the fsck slot a tick HEADs the last hour's buildable shards and
+    LISTs nothing; the slot LISTs the whole prefix."""
+
+    def app(self, monkeypatch):
+        monkeypatch.setattr(lambda_exec, '_build_context', lambda config_yaml: ('pyramid', 'r2', 'raw_fill'))
+        return lambda_exec.build_lambda_app('', 'avail-v6')
+
+    def test_windowed_discovery_with_hourly_fsck(self, monkeypatch):
+        app = self.app(monkeypatch)
+        assert (app.discovery_window, app.fsck_every, app.fsck_slot, app.shard_index) == (
+            timedelta(hours=1), '1h', timedelta(minutes=5), None,
+        )
+
+    def test_one_scheduled_tick_an_hour_is_the_fsck_slot(self, monkeypatch):
+        """The v6 tick's EventBridge schedule (`infra/aws_hccs.py`) must put
+        exactly one tick an hour in the fsck slot; with none, older gaps
+        and stranded shards would never be found."""
+        from pyrmts_ops import in_fsck_slot
+        app = self.app(monkeypatch)
+        infra = (Path(__file__).parents[3] / 'infra' / 'aws_hccs.py').read_text()
+        [(first, step)] = re.findall(r"'ctbk-avail-cascade-v6-tick': \('cron\((\d+)/(\d+) \* \* \* \? \*\)'", infra)
+        hour = datetime(2026, 12, 24, 22, tzinfo=timezone.utc)
+        ticks = [hour + timedelta(minutes=m, seconds=30) for m in range(int(first), 60, int(step))]
+        assert [t.minute for t in ticks if in_fsck_slot(t, app.fsck_every, app.fsck_slot)] == [4]

@@ -25,7 +25,7 @@ laptop (`ctbk gbfs lambda fill`) and in the AWS Lambda handler
 from __future__ import annotations
 
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pyarrow as pa
@@ -209,7 +209,6 @@ def _fill_hole_raw(
     put may be in flight). Late-landing data repairs built shards via
     the invalidation journal. Mirrors the CFW's `readRawRows` policy."""
     import json as _json
-    from datetime import timedelta
     from collections import defaultdict
     chains = _chains(r2)
     metrics = [m.name for m in pyramid.metrics]
@@ -314,6 +313,11 @@ def build_lambda_app(
         raw_fill=raw_fill,
         sort=AVAIL_SORT,
         fill_all=os.environ.get('FILL_ALL') == '1',
+        # Off the hourly fsck slot (the :04 tick of `cron(4/5 * * * ? *)`),
+        # a tick HEADs only the shards that became buildable in the last
+        # hour and LISTs nothing; the slot LISTs the whole prefix and picks
+        # up older gaps (pyrmts `specs/done/tick-discovery-without-full-list.md`).
+        discovery_window=timedelta(hours=1),
         gc_registry=D1GcRegistry(database_id=_db(None)),
         gc_raw_prefixes=(RAW_PREFIX,),
     )

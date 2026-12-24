@@ -42,3 +42,15 @@ From the pyrmts session, 2026-12-23; updated 2026-12-24 with `3611dde`, which im
   - `rides-tl` has been superseded by `rides-tl-fine` since 10-06 and could be deleted (~0.6 GB per anchor).
   - `StationRidesPanel.tsx:12` still waits on pyrmts #122, which has landed.
   - `timelapse-map.md:89` asks for a count-only metric; pyrmts has a `count` monoid.
+
+## Status (2026-12-24, ctbk session)
+
+Done locally (not deployed):
+- Changes 1, 2 and 4: Python ≥ 3.11, the three pins at `3611dde`, and `discovery_window=timedelta(hours=1)` in `build_lambda_app`. The lock moved only the pyrmts revs (pyarrow stays 22.0.0).
+- `deploy-image.py` builds the wheels from a `git archive` of the pinned rev (the Notes' suggestion). Staging alone produced three `3611dde` wheels; `pyrmts-engine`'s requires `pyarrow<27,>=22`.
+- Tests: the hermetic suite passes on the new lock (Python 3.12, pyarrow 22). New tests in `test_lambda_exec.py` pin the app's discovery settings and check that exactly one tick an hour of the v6 schedule (`cron(4/5 * * * ? *)`, read from `infra/aws_hccs.py`) lands in the fsck slot (the :04 tick).
+
+Remaining:
+- Deploy the tick Lambda: `gbfs/lambda/deploy-image.py -5` (Docker must be running). Then check acceptance: LISTs only on the :04 ticks, the p50 duration (~30 s before), and the bucket's daily Class A.
+- Change 3: the engine base image `pyrmts-engine:3611dde`, the derived image, and a job-def revision.
+- Change 5 (JS dist pins to `f610f14`): not started.
