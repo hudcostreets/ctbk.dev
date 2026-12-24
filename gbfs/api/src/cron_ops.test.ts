@@ -365,7 +365,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT 1": 0,
 			  "SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?": 4,
 			  "SELECT MAX(updated_at) AS t FROM stations WHERE in_gbfs = 1": 2800,
-			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 18,
+			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 26,
 			}
 		`);
 	}, 120_000);
@@ -378,7 +378,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			{
 			  "delete": 0,
 			  "get": 22,
-			  "head": 41,
+			  "head": 55,
 			  "list": 48,
 			  "put": 3,
 			}
@@ -396,12 +396,13 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "get health/inventory.json": 1,
 			  "get health/snapshot.json": 2,
 			  "get tripdata/latest.json": 1,
+			  "head avail-v6/<tier>/<shard>/<period>.parquet (miss)": 7,
 			  "head gbfs/heartbeat/<date>/<hh-mm>.txt": 1,
 			  "head gbfs/probe/v11/<date>/<hh-mm>.json": 1,
 			  "head gbfs/status/<date>/<hh-mm>.json": 1,
 			  "head rides/end/<tier>/<shard>/<period>.parquet (miss)": 10,
 			  "head rides/start/<tier>/<shard>/<period>.parquet (miss)": 10,
-			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 18,
+			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 25,
 			  "list avail-v6/": 1,
 			  "list gbfs/avail/agg=15m/cons=15m/": 1,
 			  "list gbfs/avail/agg=15m/cons=1d/": 1,
@@ -446,7 +447,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT 1": 0,
 			  "SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?": 4,
 			  "SELECT MAX(updated_at) AS t FROM stations WHERE in_gbfs = 1": 2800,
-			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2506,
+			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2520,
 			  "SELECT tier, shard_dur AS sd, period_start FROM pyramid_shards WHERE pyramid = ?": 21237,
 			}
 		`);
@@ -469,8 +470,7 @@ describe('registry reconcile', () => {
 	}
 
 	/** The stranded tiles' keys, and which of them are registered after the tick. */
-	async function registeredAfterTick(at: number): Promise<{ stranded: string[]; registered: string[] }> {
-		const tiles = stranded(at);
+	async function registeredAfterTick(at: number, tiles = stranded(at)): Promise<{ stranded: string[]; registered: string[] }> {
 		const { db, errors } = await measure(at, {
 			beforeTick: async (_, raw) => {
 				for (const e of tiles) await raw.prepare('DELETE FROM pyramid_shards WHERE key = ?').bind(e.key).run();
@@ -491,6 +491,19 @@ describe('registry reconcile', () => {
 			],
 			registered: ['avail-v6/5m/1h/2026-12-24T15.parquet'],
 		});
+	}, 120_000);
+
+	it('registers the tiles the cascade just wrote, in the same minute', async () => {
+		// The cascade Lambda has no D1 client: this cron is avail-v6's only
+		// registrar, so a new tile is served once it's registered here.
+		const at = Date.parse('2026-12-24T16:23:00Z');
+		const newest = expectedCover('avail-v6/', false, at)
+			.filter((e) => e.periodEnd.getTime() <= at - 2 * MIN)
+			.sort((a, b) => b.periodEnd.getTime() - a.periodEnd.getTime())
+			.filter((e, _, es) => e.periodEnd.getTime() === es[0].periodEnd.getTime());
+		const keys = newest.map((e) => e.key).sort();
+		expect(await registeredAfterTick(at, newest)).toEqual({ stranded: keys, registered: keys });
+		expect(keys.length).toBeGreaterThan(0);
 	}, 120_000);
 
 	it('re-registers every stranded tile at minute 0', async () => {

@@ -1179,8 +1179,9 @@ async function executeRidesQuery(
  *  from avail's; omitted → avail defaults). `everyMinute`: also recheck
  *  recently ended tiles on the minutes between hourly passes. */
 const reconcilePyramids = (): { name: string; prefix: string; rides?: boolean; everyMinute?: boolean }[] => [
-	// The cascade Lambda (5-min ticks) writes and registers avail-v6's tip;
-	// its tip alert fires after an hour.
+	// The cascade Lambda (5-min ticks) writes avail-v6's tiles but has no D1
+	// client (since the 2026-07-28 D1 split): this cron is their only
+	// registrar, and a tile is served once it's registered.
 	{ name: 'avail-v6', prefix: 'avail-v6/', everyMinute: true },
 	// Same ladder + genesis as avail-v6 (`configs/pyramids/smg-v1.yaml`); the
 	// daily Batch `-f` fill writes shards but doesn't register them.
@@ -1189,11 +1190,9 @@ const reconcilePyramids = (): { name: string; prefix: string; rides?: boolean; e
 	{ name: ridesPyramidName('end'), prefix: 'rides/end/', rides: true },
 ];
 
-/** A tile is reconciled once its period has been over this long, giving its
- *  writer time to register it first (the cascade Lambda ticks every 5 min). */
-const RECONCILE_GRACE_MS = 10 * 60_000;
-/** Between hourly passes, `everyMinute` pyramids recheck the tiles that
- *  became due in this window. */
+/** Between hourly passes, `everyMinute` pyramids recheck the tiles whose
+ *  periods ended in this window. A tile the cascade hasn't written yet
+ *  misses its HEAD until the next cascade tick (≤5 min). */
 const RECONCILE_RECENT_MS = 60 * 60_000;
 
 /** Which of `slots` have a `pyramid_shards` row: one primary-key lookup per
@@ -1227,14 +1226,14 @@ const slotKey = (tier: string, shardDur: string, periodStart: number) => `${tier
  *  `reconcile_registrations` — expected-cover-filtered, so rebuild
  *  scaffolds (deliberately unregistered sub-rung tiles) are never
  *  registered. `hourly`: every pyramid's whole cover; otherwise only the
- *  `everyMinute` pyramids' tiles that became due in the last hour. A tile
+ *  `everyMinute` pyramids' tiles whose periods ended in the last hour. A tile
  *  no batch has written yet (smg-v1's today, rides past the last tripdata
  *  month) is HEADed once an hour, not every minute. */
 async function reconcileRegistry(env: Env, hourly: boolean): Promise<void> {
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
 	const { V5_TIERS, RIDES_GENESIS } = await import('./rides_v1');
 	const now = new Date();
-	const due = now.getTime() - RECONCILE_GRACE_MS;
+	const due = now.getTime();
 	for (const { name: pyramid, prefix, rides, everyMinute } of reconcilePyramids()) {
 		if (!hourly && !everyMinute) continue;
 		// listExpectedShards only reads `.tiers` and `.keyTemplate` (same
