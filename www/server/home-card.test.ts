@@ -27,9 +27,10 @@ const texts = (svg: string) => [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>
 describe('homepage share card', () => {
   test('measures text in the card font, kerned', () => {
     expect([measure('Rides', { family: 'Inter', size: 12 }), measure('Rides', { family: 'Inter', size: 12, weight: 'bold' }), measure('AV', { family: 'Inter', size: 10 })]).toEqual([
-      { width: 31.306640625, height: 12, ascent: 11.625, descent: 2.89453125 },
-      { width: 32.14453125, height: 12, ascent: 11.625, descent: 2.89453125 },
-      { width: 13.115234375, height: 10, ascent: 9.6875, descent: 2.412109375 },
+      { width: 31.306640625, height: 12, ascent: 11.625, descent: 2.89453125, inkAscent: 9.017578125, inkDescent: 0.140625 },
+      { width: 32.14453125, height: 12, ascent: 11.625, descent: 2.89453125, inkAscent: 9.146484375, inkDescent: 0.134765625 },
+      // "AV" has no ink below the baseline
+      { width: 13.115234375, height: 10, ascent: 9.6875, descent: 2.412109375, inkAscent: 7.275390625, inkDescent: -0 },
     ])
     // "AV" kerns 0.68px tighter than its letters
     expect(['A', 'V', 'AV'].map(t => measure(t, { family: 'Inter', size: 10 }).width)).toEqual([6.8994140625, 6.8994140625, 13.115234375])
