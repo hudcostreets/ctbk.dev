@@ -102,3 +102,33 @@ CREATE TABLE IF NOT EXISTS trips_loaded (
 -- The `CREATE INDEX` that briefly lived here could never have worked as part
 -- of this file anyway: a fresh `wrangler d1 execute --file` run has no
 -- `pyramid_shards` table to index — the workers create it at runtime.
+
+-- Row-group index (pyrmts-cfw `D1RowGroupIndex.schemaSql()`, pyrmts
+-- `b8acf50`; ~/c/pyrmts/specs/done/d1-row-group-index.md): one row per row
+-- group of each big shard, so the api worker serves a shard without reading
+-- or parsing its footer. Replaces `rg_manifest*` (created by hand,
+-- `specs/rg-manifest.md`), which is dropped once these are filled.
+CREATE TABLE IF NOT EXISTS "pyramid_rg_files" (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  etag TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  schema_fp TEXT NOT NULL,
+  n_rgs INTEGER NOT NULL,
+  filled_at INTEGER NOT NULL,
+  PRIMARY KEY (scope, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS "pyramid_rg_schemas" (
+  fp TEXT NOT NULL PRIMARY KEY,
+  schema TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS "pyramid_row_groups" (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  rg INTEGER NOT NULL,
+  row_start INTEGER NOT NULL,
+  num_rows INTEGER NOT NULL,
+  stats TEXT NOT NULL,
+  chunks TEXT NOT NULL,
+  PRIMARY KEY (scope, key, rg)
+) WITHOUT ROWID;

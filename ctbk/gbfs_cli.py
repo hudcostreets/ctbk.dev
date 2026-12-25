@@ -246,6 +246,55 @@ def _registry_post(env_name: str, body: dict) -> dict:
 	raise click.ClickException(f'registry {body.get("op")}: {last}')
 
 
+_ENV_OPT = dict(type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run on (shared D1, but the op must be deployed there).')
+
+
+@gbfs.group('rgi', help='Row-group index (pyrmts `D1RowGroupIndex`, `gbfs/api/src/rg_index.ts`): one D1 row per row group of each big shard, so serving skips its footer. Replaces `ctbk gbfs manifest`. Via the api worker\'s registry proxy (`rgi_*` ops, D1 binding).')
+def gbfs_rgi() -> None:
+	pass
+
+
+@gbfs_rgi.command('schema', help='Create the index\'s three tables (`CREATE TABLE IF NOT EXISTS`, so idempotent; `gbfs/d1/schema.sql`).')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+def gbfs_rgi_schema(env_name: str) -> None:
+	print(json.dumps(_registry_post(env_name, {'op': 'rgi_schema'})))
+
+
+@gbfs_rgi.command('fill', help='Index shards, one per call: the worker reads the footer and writes its row groups in one D1 batch. Shards under 512 row groups are skipped (`indexed: null`), except `rides/` ones. Prints one JSON line per key; exits 1 if any fill failed (D1\'s error in `error`). Billed ~1 row write per row group.')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+@argument('keys', nargs=-1, required=True)
+def gbfs_rgi_fill(env_name: str, keys: tuple[str, ...]) -> None:
+	failed = 0
+	for key in keys:
+		r = _registry_post(env_name, {'op': 'rgi_fill', 'key': key})
+		print(json.dumps(r))
+		failed += 'error' in r
+	if failed:
+		raise click.ClickException(f'{failed}/{len(keys)} fills failed')
+
+
+@gbfs_rgi.command('prune', help='Drop index entries of keys no `pyramid_shards` row references (superseded content-hashed shards, dropped pyramids), `-l` keys per call until none remain, then unreferenced schemas.')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+@option('-l', '--limit', type=int, default=25, show_default=True, help='Keys per call.')
+def gbfs_rgi_prune(env_name: str, limit: int) -> None:
+	total = 0
+	while True:
+		pruned = _registry_post(env_name, {'op': 'rgi_prune', 'limit': limit})['pruned']
+		for key in pruned:
+			print(key)
+		total += len(pruned)
+		if len(pruned) < limit:
+			break
+	err(f'pruned {total} keys')
+
+
+@gbfs_rgi.command('status', help='Indexed shards and row groups per top-level key prefix.')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+def gbfs_rgi_status(env_name: str) -> None:
+	for row in _registry_post(env_name, {'op': 'rgi_status'})['prefixes']:
+		print(f'{row["prefix"]}: {row["files"]} shards, {row["row_groups"]} row groups')
+
+
 @gbfs.group('manifest', help='RG manifest: D1 row-group index for parquet pyramid serving (`specs/rg-manifest.md`).')
 def gbfs_manifest() -> None:
 	pass

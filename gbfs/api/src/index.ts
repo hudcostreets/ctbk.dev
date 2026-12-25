@@ -529,6 +529,7 @@ import { DEFAULT_PYRAMID, repairGeneration, serveAvailV3, serveAvailV3Cells } fr
 import { RIDES, serveRides } from './rides_v1';
 import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
+import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexStatus } from './rg_index';
 import { backfillManifestKey, compactManifestKeys, manifestStatus, pruneManifestOrphans } from './rg_manifest';
 import { dropPyramidRows } from './registry_drop';
 import { serveTl } from './tl';
@@ -1405,6 +1406,23 @@ export default {
 					const cellCol = body.pyramid.startsWith('avail') ? 's2_cell' : 'cell';
 					const res = await backfillManifestKey(env.DB, storage, body.pyramid, body.key, cellCol);
 					return jsonResponse({ ...res, ms: Math.round(performance.now() - t0) }, env);
+				}
+				// Row-group index ops (`rg_index.ts`; `ctbk gbfs rgi`).
+				if (body.op === 'rgi_schema') {
+					return jsonResponse({ statements: await createRgIndexTables(env.DB) }, env);
+				}
+				if (body.op === 'rgi_fill') {
+					if (!body.key) return errorResponse('key required', 400, env);
+					const res = await fillRgIndexKey(env.DB, retryingStorage(r2Storage(env.R2)), body.key);
+					console.log(`registry: rgi_fill ${JSON.stringify(res)}`);
+					return jsonResponse(res, env);
+				}
+				if (body.op === 'rgi_prune') {
+					const keys = await rgIndex(env.DB).pruneOrphans({ shardsTable: 'pyramid_shards', limit: body.limit ?? 25 });
+					return jsonResponse({ pruned: keys }, env);
+				}
+				if (body.op === 'rgi_status') {
+					return jsonResponse({ prefixes: await rgIndexStatus(env.DB) }, env);
 				}
 				return errorResponse(`unknown op ${body.op}`, 400, env);
 			} catch (err: any) {

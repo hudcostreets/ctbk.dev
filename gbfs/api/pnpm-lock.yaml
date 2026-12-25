@@ -21,14 +21,14 @@ importers:
         specifier: https://github.com/runsascoded/hyparquet#0fc22700f612f32c8a6ded303bfc8d4adcc57753
         version: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
       pyrmts:
-        specifier: https://github.com/runsascoded/pyrmts#01cb9739acd3c91f705f32b3c20f14da3f465396&path:/js/packages/pyrmts
-        version: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts(react@19.2.6)
+        specifier: https://github.com/runsascoded/pyrmts#b8acf5002acb83f169c3ca927456d131f3bb28a7&path:/js/packages/pyrmts
+        version: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts(react@19.2.6)
       pyrmts-cfw:
-        specifier: https://github.com/runsascoded/pyrmts#01cb9739acd3c91f705f32b3c20f14da3f465396&path:/js/packages/pyrmts-cfw
-        version: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-cfw(react@19.2.6)
+        specifier: https://github.com/runsascoded/pyrmts#b8acf5002acb83f169c3ca927456d131f3bb28a7&path:/js/packages/pyrmts-cfw
+        version: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts-cfw(react@19.2.6)
       pyrmts-geo:
-        specifier: https://github.com/runsascoded/pyrmts#01cb9739acd3c91f705f32b3c20f14da3f465396&path:/js/packages/pyrmts-geo
-        version: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-geo(react@19.2.6)
+        specifier: https://github.com/runsascoded/pyrmts#b8acf5002acb83f169c3ca927456d131f3bb28a7&path:/js/packages/pyrmts-geo
+        version: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts-geo(react@19.2.6)
       satori:
         specifier: ^0.26.0
         version: 0.26.0
@@ -1232,21 +1232,12 @@ packages:
   property-information@7.2.0:
     resolution: {integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==}
 
-  pyrmts-cfw@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-cfw:
-    resolution: {path: /js/packages/pyrmts-cfw, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396}
+  pyrmts-cfw@https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts-cfw:
+    resolution: {path: /js/packages/pyrmts-cfw, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7}
     version: 0.0.0
 
-  pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-geo:
-    resolution: {path: /js/packages/pyrmts-geo, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396}
-    version: 0.0.0
-    peerDependencies:
-      react: '>=18'
-    peerDependenciesMeta:
-      react:
-        optional: true
-
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts:
-    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396}
+  pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts-geo:
+    resolution: {path: /js/packages/pyrmts-geo, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7}
     version: 0.0.0
     peerDependencies:
       react: '>=18'
@@ -1254,8 +1245,8 @@ packages:
       react:
         optional: true
 
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts:
-    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4}
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts:
+    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7}
     version: 0.0.0
     peerDependencies:
       react: '>=18'
@@ -2663,27 +2654,20 @@ snapshots:
 
   property-information@7.2.0: {}
 
-  pyrmts-cfw@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-cfw(react@19.2.6):
+  pyrmts-cfw@https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts-cfw(react@19.2.6):
     dependencies:
-      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts(react@19.2.6)
+      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts(react@19.2.6)
     transitivePeerDependencies:
       - react
 
-  pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts-geo(react@19.2.6):
+  pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts-geo(react@19.2.6):
     dependencies:
-      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts(react@19.2.6)
+      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts(react@19.2.6)
       s2js: 1.44.0
     optionalDependencies:
       react: 19.2.6
 
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/01cb9739acd3c91f705f32b3c20f14da3f465396#path:/js/packages/pyrmts(react@19.2.6):
-    dependencies:
-      hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
-      yaml: 2.9.0
-    optionalDependencies:
-      react: 19.2.6
-
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/771857a18965eb92baedb16af1d23183a483f0b4#path:/js/packages/pyrmts(react@19.2.6):
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/b8acf5002acb83f169c3ca927456d131f3bb28a7#path:/js/packages/pyrmts(react@19.2.6):
     dependencies:
       hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
       yaml: 2.9.0
