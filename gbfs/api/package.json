@@ -21,9 +21,9 @@
     "@rdub/thrds": "https://github.com/runsascoded/thrds#ts-dist",
     "@resvg/resvg-wasm": "^2.6.2",
     "hyparquet": "https://github.com/runsascoded/hyparquet#0fc22700f612f32c8a6ded303bfc8d4adcc57753",
-    "pyrmts": "https://github.com/runsascoded/pyrmts#b8acf5002acb83f169c3ca927456d131f3bb28a7&path:/js/packages/pyrmts",
-    "pyrmts-cfw": "https://github.com/runsascoded/pyrmts#b8acf5002acb83f169c3ca927456d131f3bb28a7&path:/js/packages/pyrmts-cfw",
-    "pyrmts-geo": "https://github.com/runsascoded/pyrmts#b8acf5002acb83f169c3ca927456d131f3bb28a7&path:/js/packages/pyrmts-geo",
+    "pyrmts": "https://github.com/runsascoded/pyrmts#7b1986960929696a9918e32a1691e28d51c616bd&path:/js/packages/pyrmts",
+    "pyrmts-cfw": "https://github.com/runsascoded/pyrmts#7b1986960929696a9918e32a1691e28d51c616bd&path:/js/packages/pyrmts-cfw",
+    "pyrmts-geo": "https://github.com/runsascoded/pyrmts#7b1986960929696a9918e32a1691e28d51c616bd&path:/js/packages/pyrmts-geo",
     "satori": "^0.26.0"
   }
 }

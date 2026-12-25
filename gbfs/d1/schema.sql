@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS trips_loaded (
 -- `pyramid_shards` table to index — the workers create it at runtime.
 
 -- Row-group index (pyrmts-cfw `D1RowGroupIndex.schemaSql()`, pyrmts
--- `b8acf50`; ~/c/pyrmts/specs/done/d1-row-group-index.md): one row per row
+-- `7b19869`; ~/c/pyrmts/specs/done/d1-row-group-index.md): one row per row
 -- group of each big shard, so the api worker serves a shard without reading
 -- or parsing its footer. Replaces `rg_manifest*` (created by hand,
 -- `specs/rg-manifest.md`), which is dropped once these are filled.
