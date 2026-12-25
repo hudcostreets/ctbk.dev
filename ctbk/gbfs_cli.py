@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -260,17 +261,38 @@ def gbfs_rgi_schema(env_name: str) -> None:
 	print(json.dumps(_registry_post(env_name, {'op': 'rgi_schema'})))
 
 
+def _rgi_fill_keys(env_name: str, keys: Sequence[str]) -> None:
+	"""One `rgi_fill` per key, a JSON line each on stdout and progress on stderr; raises if any failed."""
+	failed = 0
+	for i, key in enumerate(keys, 1):
+		r = _registry_post(env_name, {'op': 'rgi_fill', 'key': key})
+		print(json.dumps(r), flush=True)
+		indexed = r.get('indexed')
+		state = 'ERROR' if 'error' in r else 'gone' if r.get('gone') else f'{indexed["n_rgs"]} rgs' if indexed else 'skipped'
+		err(f'[{i}/{len(keys)}] {key}: {state} ({r["ms"]}ms)')
+		failed += 'error' in r
+	if failed:
+		raise click.ClickException(f'{failed}/{len(keys)} fills failed')
+
+
 @gbfs_rgi.command('fill', help='Index shards, one per call: the worker reads the footer and writes its row groups in one D1 batch. Shards under 512 row groups are skipped (`indexed: null`), except `rides/` ones. Prints one JSON line per key; exits 1 if any fill failed (D1\'s error in `error`). Billed ~1 row write per row group.')
 @option('-e', '--env', 'env_name', **_ENV_OPT)
 @argument('keys', nargs=-1, required=True)
 def gbfs_rgi_fill(env_name: str, keys: tuple[str, ...]) -> None:
-	failed = 0
-	for key in keys:
-		r = _registry_post(env_name, {'op': 'rgi_fill', 'key': key})
-		print(json.dumps(r))
-		failed += 'error' in r
-	if failed:
-		raise click.ClickException(f'{failed}/{len(keys)} fills failed')
+	_rgi_fill_keys(env_name, keys)
+
+
+@gbfs_rgi.command('backfill', help='Index every registered shard `rg_manifest` has filled and the index hasn\'t (`rgi_pending`), one `rgi_fill` each: the migration off `rg_manifest`. Rerunning resumes. Output as `fill`.')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+@option('-n', '--dry-run', is_flag=True, help='Print the pending keys; fill nothing.')
+def gbfs_rgi_backfill(env_name: str, dry_run: bool) -> None:
+	keys = _registry_post(env_name, {'op': 'rgi_pending'})['keys']
+	err(f'{len(keys)} keys pending')
+	if dry_run:
+		for key in keys:
+			print(key)
+		return
+	_rgi_fill_keys(env_name, keys)
 
 
 @gbfs_rgi.command('prune', help='Drop index entries of keys no `pyramid_shards` row references (superseded content-hashed shards, dropped pyramids), `-l` keys per call until none remain, then unreferenced schemas.')

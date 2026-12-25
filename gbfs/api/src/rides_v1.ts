@@ -54,7 +54,7 @@ import { parquetBackend, CachedShardIndex, type ShardIndex } from 'pyrmts';
 import { r2Storage, D1ShardIndex } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
 import { acquireFooterSlot, busyResponse, FetchBusyError } from './fetch_guard';
-import { fetchShardRows } from './rg_manifest';
+import { fetchSegmentIndexed, rgIndex } from './rg_index';
 import {
 	planGeoQueryFromInventory,
 	s2Index,
@@ -173,8 +173,8 @@ function errorResponse(status: number, message: string, cors: string | null): Re
 // exceededMemory`). See `fetch_guard.ts` for the load-shed rationale.
 // Footer-parsing paths run segments sequentially within a request (one
 // metadata graph alive at a time) under the guard's in-flight cap; the
-// RG-manifest path (`rg_manifest.ts`, `specs/rg-manifest.md`) never
-// parses footers and bypasses both bounds.
+// row-group index path (`rg_index.ts`) parses footers only on a miss,
+// one at a time under the same guard.
 async function fetchSegmentsSequential<S, R>(segments: S[], fn: (seg: S) => Promise<R>): Promise<R[]> {
 	const out: R[] = [];
 	for (const seg of segments) out.push(await fn(seg));
@@ -256,7 +256,7 @@ export const V5_TIERS: Tier[] = [
 //   - atoms: pre-coalesce ragged packing atoms = source rows fetched and
 //            stitched. A badly-packed calendar target is few bins, many
 //            atoms (the axis calendar-tier composition improves).
-//   - keys:  distinct shards = R2 GETs + manifest lookups. The axis that
+//   - keys:  distinct shards = R2 range reads per shard. The axis that
 //            costs money and drives tail latency.
 // Sized off observed good plans with headroom: the full-history Home query
 // is ~160 bins / 1 key; a het-tiled current-year month view is ~21 keys.
@@ -272,7 +272,7 @@ export const V5_TIERS: Tier[] = [
 const V5_LIMITS: PlanLimits = { maxOutputBins: 2048, maxAtoms: 512, maxKeys: 128 };
 
 // pyrmts' three axes don't capture what actually kills this worker: CF caps
-// subrequests per invocation, and the manifest path issues byte-range reads
+// subrequests per invocation, and the index path issues byte-range reads
 // per matched row-group per key, so cost scales as keys × cover-tokens —
 // neither factor alone. Measured against the deployed worker:
 //     1 key × 386 tokens → 0.6s ok        5 keys ×  12 tokens → ok
@@ -364,8 +364,8 @@ export async function serveRides(
 	request: Request,
 	corsOrigin: string,
 	cellsRoute: boolean,
-	// ctx.waitUntil passthrough — carries deferred RG-manifest fills past
-	// the response (`rg_manifest.ts`).
+	// ctx.waitUntil passthrough — carries row-group index fills past the
+	// response (`rg_index.ts`).
 	defer: (p: Promise<unknown>) => void = () => {},
 ): Promise<Response> {
 	const cors = corsOrigin || null;
@@ -472,37 +472,27 @@ export async function serveRides(
 			+ `(${keyCount} shards × ${include.length} cover terms) — narrow the range, the area, or use a coarser bin`, cors);
 	}
 	const rgFilters = parseDimFilters(url) ?? [];
-	// RG-manifest path (`specs/rg-manifest.md` P1+P3): serve from the D1
-	// row-group index — no footer parse, so segments fan out in parallel
-	// and the footer guard doesn't apply (misses fall back to the guarded
-	// footer path per key, and fill the manifest via `defer`). `include`
-	// is always a vocab term list here (`s:` passthrough, or raw
-	// covers/bboxes translated positive-only via `vocabCover`), so
-	// per-token exact-match predicates are valid for every shape;
-	// region-scale covers measure ≤16 tokens (NYC), inside the predicate
-	// builder's 45-token cap. Dim-filtered queries keep the legacy
-	// guarded sequential path (dim RG-prune semantics are out of scope).
-	const manifestEligible = rgFilters.length === 0;
+	// Row-group index path (`rg_index.ts`): serve from D1's per-row-group
+	// stats — no footer parse on a hit, so segments fan out in parallel
+	// (misses take the guarded footer path per key, and fill the index via
+	// `defer`). `include` is always a vocab term list here (`s:`
+	// passthrough, or raw covers/bboxes translated positive-only via
+	// `vocabCover`), so per-token membership in a row group's cell range is
+	// exact for every shape. Dim-filtered queries keep the legacy guarded
+	// sequential path (the index keeps no dim stats).
+	const indexEligible = rgFilters.length === 0;
 	let shardRows: Row[][];
 	try {
-		if (manifestEligible) {
-			const writtenAtByKey = new Map(registered.map((s) => [s.key, s.writtenAt?.getTime() ?? 0]));
+		if (indexEligible) {
+			const index = rgIndex(db);
 			const storage = retryingStorage(r2Storage(bucket));
-			shardRows = await Promise.all(plan.segments.map(async (seg) => {
-				const perKey = await Promise.all(seg.keys.map((key) => fetchShardRows({
-					db,
-					storage,
-					pyramid: pyramidName,
-					key,
-					writtenAt: writtenAtByKey.get(key) ?? 0,
-					from: seg.from,
-					to: seg.to,
-					cells: include,
-					cellCol: 'cell',
-					defer,
-				})));
-				return perKey.flat();
-			}));
+			shardRows = await Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
+				index,
+				storage,
+				keys: seg.keys,
+				query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: 'cell', values: include }] },
+				waitUntil: defer,
+			})));
 		} else {
 			const releaseSlot = await acquireFooterSlot();
 			try {

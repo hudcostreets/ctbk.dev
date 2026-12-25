@@ -41,7 +41,7 @@ import { parquetBackend, CachedShardIndex, type ShardIndex } from 'pyrmts';
 import { r2Storage, D1ShardIndex } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
 import { busyResponse, FetchBusyError } from './fetch_guard';
-import { fetchShardRows } from './rg_manifest';
+import { fetchSegmentIndexed, rgIndex } from './rg_index';
 import {
 	buildVocabGraph,
 	filterCellsAndRes,
@@ -490,8 +490,8 @@ async function serveGeoReduced(
 	request: Request,
 	cors: string | null,
 	pyramidName: string,
-	// ctx.waitUntil passthrough — carries deferred RG-manifest fills past
-	// the response (`rg_manifest.ts`).
+	// ctx.waitUntil passthrough — carries row-group index fills past the
+	// response (`rg_index.ts`).
 	defer: (p: Promise<unknown>) => void = () => {},
 ): Promise<Response> {
 	const url = new URL(request.url);
@@ -641,47 +641,37 @@ async function serveGeoReduced(
 		? [{ col: cellCol, values: allCoverCells }]
 		: [];
 
-	// RG-manifest path (`specs/rg-manifest.md` P3): all-`s:` covers with no
-	// excludes (the StationDetail avail chart shape on the vocab pyramids)
-	// serve from the D1 row-group index — no footer parse. Misses fall
-	// back to the footer path per key and lazily fill (big shards only —
-	// see `MIN_FILL_RGS`; the Lambda-churned tip shards stay on the cheap
-	// fallback so their constant rewrites don't grind D1 writes).
-	// Manifest fast path (`specs/rg-manifest.md` P3): explicit covers on
-	// vocab pyramids use exact-match per-token predicates — valid for any
-	// vocab term (`s:` keys AND vocab cells; rows exist only at vocab
-	// terms, so a non-vocab token matches nothing on either path).
-	// Region-scale vocab covers measure ≤16 tokens (NYC), well inside the
-	// predicate builder's 45-token cap. Excludes stay on the legacy path
+	// Row-group index path (`rg_index.ts`): explicit covers on vocab
+	// pyramids, and all-`s:` covers (the StationDetail avail chart shape),
+	// with no excludes, serve from D1's per-row-group stats — no footer
+	// parse on a hit. Misses take the guarded footer path per key and
+	// lazily fill (big shards only — see `MIN_INDEX_RGS`; the
+	// Lambda-churned tip shards stay on the cheap footer path so their
+	// constant rewrites don't grind D1 writes). Per-token membership in a
+	// row group's cell range is exact for any vocab term (`s:` keys AND
+	// vocab cells; rows exist only at vocab terms, so a non-vocab token
+	// matches nothing on either path). Excludes stay on the legacy path
 	// (query-time subtraction; rare). Non-vocab pyramids (avail-v3) keep
 	// the legacy path: their S2 cover cells match rows by containment,
-	// not equality, so per-token exact predicates would undercount.
-	const manifestEligible = userCells !== null
+	// not equality, so per-token membership would undercount.
+	const indexEligible = userCells !== null
 		&& userCellsExclude.length === 0
 		&& (PYRAMIDS[pyramidName]?.vocab === true || userCells.every((c) => c.startsWith('s:')));
 	// Thread `binCol` + per-segment range so hyparquet prunes row groups by
 	// `dt` column stats — shards are `(dt, s2_cell)`-sorted with small
 	// row groups, so a sub-shard time window reads only the matching RGs.
 	let shardRows: Row[][];
-	if (manifestEligible) {
-		const writtenAtByKey = new Map(registeredShards.map((s) => [s.key, s.writtenAt?.getTime() ?? 0]));
+	if (indexEligible) {
+		const index = rgIndex(db);
 		const storage = retryingStorage(r2Storage(bucket));
 		try {
-			shardRows = await Promise.all(plan.segments.map(async (seg) => {
-				const perKey = await Promise.all(seg.keys.map((key) => fetchShardRows({
-					db,
-					storage,
-					pyramid: pyramidName,
-					key,
-					writtenAt: writtenAtByKey.get(key) ?? 0,
-					from: seg.from,
-					to: seg.to,
-					cells: userCells!,
-					cellCol,
-					defer,
-				})));
-				return perKey.flat();
-			}));
+			shardRows = await Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
+				index,
+				storage,
+				keys: seg.keys,
+				query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: cellCol, values: userCells! }] },
+				waitUntil: defer,
+			})));
 		} catch (err) {
 			if (err instanceof FetchBusyError) return busyResponse(cors);
 			throw err;

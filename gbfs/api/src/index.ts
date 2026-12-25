@@ -529,7 +529,7 @@ import { DEFAULT_PYRAMID, repairGeneration, serveAvailV3, serveAvailV3Cells } fr
 import { RIDES, serveRides } from './rides_v1';
 import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
-import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexStatus } from './rg_index';
+import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
 import { backfillManifestKey, compactManifestKeys, manifestStatus, pruneManifestOrphans } from './rg_manifest';
 import { dropPyramidRows } from './registry_drop';
 import { serveTl } from './tl';
@@ -1423,6 +1423,9 @@ export default {
 				}
 				if (body.op === 'rgi_status') {
 					return jsonResponse({ prefixes: await rgIndexStatus(env.DB) }, env);
+				}
+				if (body.op === 'rgi_pending') {
+					return jsonResponse({ keys: await rgIndexPending(env.DB) }, env);
 				}
 				return errorResponse(`unknown op ${body.op}`, 400, env);
 			} catch (err: any) {

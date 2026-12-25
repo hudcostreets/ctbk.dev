@@ -1,9 +1,10 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { memStorage } from 'pyrmts';
-import { describe, expect, it } from 'vitest';
-import { createRgIndexTables, fillRgIndexKey, minIndexRgs, rgIndex, rgIndexStatus } from './rg_index';
+import { fetchShardData, memStorage, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { acquireFooterSlot, resetFooterSlotsForTest } from './fetch_guard';
+import { createRgIndexTables, fetchSegmentIndexed, fillRgIndexKey, minIndexRgs, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
@@ -50,8 +51,40 @@ async function setup() {
 	return { sqlite, db, storage };
 }
 
+/** `storage` with each `head` recorded in `log`: the footer path starts with one; an index hit makes none. */
+const traced = (storage: Storage, log: string[]): Storage => ({
+	...storage,
+	head: async (key) => {
+		log.push(`head ${key}`);
+		return storage.head(key);
+	},
+});
+
+const QUERY_B: RowGroupQuery = {
+	binCol: 'dt',
+	range: { from: new Date('2025-06-10T00:00Z'), to: new Date('2025-06-11T00:00Z') },
+	filters: [{ col: 'cell', values: ['s:b'] }],
+};
+
+/** Reads `RIDES_KEY` for `QUERY_B` through the index, with index errors' phases in `errors` and `waitUntil`'s
+ *  promises in `pending`. */
+function readB(db: D1Database, storage: Storage) {
+	const errors: RowGroupIndexPhase[] = [];
+	const pending: Promise<unknown>[] = [];
+	const rows = fetchSegmentIndexed({
+		index: rgIndex(db, (_e, phase) => errors.push(phase)),
+		storage,
+		keys: [RIDES_KEY],
+		query: QUERY_B,
+		waitUntil: (p) => pending.push(p),
+	});
+	return { rows, errors, settled: async () => { await rows; await Promise.all(pending); } };
+}
+
 const tables = (sqlite: InstanceType<typeof DatabaseSync>) =>
 	sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pyramid_r%' ORDER BY name").all().map((r) => r.name);
+
+afterEach(resetFooterSlotsForTest);
 
 describe('rg_index', () => {
 	it('exempts rides shards from the fill floor', () => {
@@ -109,5 +142,85 @@ describe('rg_index', () => {
 		await fillRgIndexKey(db, storage, kept);
 		expect(await rgIndex(db).pruneOrphans({ shardsTable: 'pyramid_shards', limit: 25 })).toEqual([RIDES_KEY]);
 		expect(await rgIndexStatus(db)).toEqual([{ prefix: 'rides', files: 1, row_groups: 3 }]);
+	});
+
+	it('lists keys `rg_manifest` filled that the index lacks, for the migration backfill', async () => {
+		const { sqlite, db, storage } = await setup();
+		await createRgIndexTables(db);
+		sqlite.exec('CREATE TABLE rg_manifest_fills (pyramid TEXT, key TEXT)');
+		const [indexed, pending, superseded] = ['a', 'b', 'c'].map((h) => `rides/start/15m/1d/2025-06-10.${h.repeat(12)}.parquet`);
+		for (const key of [indexed, pending, superseded]) sqlite.prepare('INSERT INTO rg_manifest_fills VALUES (?, ?)').run('rides-start', key);
+		// A candidate build registers the same key under a second pyramid name.
+		sqlite.prepare('INSERT INTO rg_manifest_fills VALUES (?, ?)').run('rides-cand-start', pending);
+		for (const pyramid of ['rides-start', 'rides-cand-start']) {
+			for (const key of [indexed, pending]) sqlite.prepare('INSERT INTO pyramid_shards VALUES (?, ?)').run(pyramid, key);
+		}
+		await storage.put(indexed, SHARD);
+		await fillRgIndexKey(db, storage, indexed);
+		expect(await rgIndexPending(db)).toEqual([pending]);
+	});
+
+	it("reads a hit's matching row groups with no `head` and no footer", async () => {
+		const { db, storage } = await setup();
+		await createRgIndexTables(db);
+		await fillRgIndexKey(db, storage, RIDES_KEY);
+		const log: string[] = [];
+		const { rows, errors, settled } = readB(db, traced(storage, log));
+		await settled();
+		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
+		expect((await rows).map((r) => r.cell)).toEqual(['s:b', 's:b']);
+		expect(log).toEqual([]);
+		expect(errors).toEqual([]);
+	});
+
+	it("reads a miss's footer only once it holds the footer slot, then indexes it", async () => {
+		const { db, storage } = await setup();
+		await createRgIndexTables(db);
+		const log: string[] = [];
+		const release = await acquireFooterSlot();
+		const { rows, errors, settled } = readB(db, traced(storage, log));
+		await new Promise((r) => setTimeout(r, 50));
+		log.push('release');
+		release();
+		await settled();
+		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
+		expect(log).toEqual(['release', `head ${RIDES_KEY}`]);
+		expect(errors).toEqual([]);
+		expect(await rgIndexStatus(db)).toEqual([{ prefix: 'rides', files: 1, row_groups: 3 }]);
+		const again: string[] = [];
+		await readB(db, traced(storage, again)).settled();
+		expect(again).toEqual([]);
+	});
+
+	it('falls back to the footer path, under the slot, when a hit\'s shard was rewritten, and reindexes it', async () => {
+		const { sqlite, db, storage } = await setup();
+		await createRgIndexTables(db);
+		await fillRgIndexKey(db, storage, RIDES_KEY);
+		const etag = (await storage.head(RIDES_KEY))!.etag;
+		sqlite.exec("UPDATE pyramid_rg_files SET etag = 'stale'");
+		const log: string[] = [];
+		const release = await acquireFooterSlot();
+		const { rows, errors, settled } = readB(db, traced(storage, log));
+		await new Promise((r) => setTimeout(r, 50));
+		log.push('release');
+		release();
+		await settled();
+		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
+		expect(log).toEqual(['release', `head ${RIDES_KEY}`]);
+		expect(errors).toEqual(['read']);
+		expect(sqlite.prepare('SELECT etag FROM pyramid_rg_files').all()).toEqual([{ etag }]);
+	});
+
+	it('serves from the footer path when the lookup fails', async () => {
+		const { sqlite, db, storage } = await setup();
+		await createRgIndexTables(db);
+		await fillRgIndexKey(db, storage, RIDES_KEY);
+		sqlite.exec('DROP TABLE pyramid_row_groups');
+		const log: string[] = [];
+		const { rows, errors, settled } = readB(db, traced(storage, log));
+		await settled();
+		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
+		expect(log).toEqual([`head ${RIDES_KEY}`]);
+		expect(errors).toEqual(['lookup', 'fill']);
 	});
 });
