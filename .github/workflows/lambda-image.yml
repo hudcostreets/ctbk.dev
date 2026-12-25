@@ -1,0 +1,53 @@
+# Build the avail-cascade Lambda image (`gbfs/lambda/deploy-image.py`:
+# handler + trimmed `ctbk` + pyrmts wheels at the `pyproject.toml` pin) on a
+# native arm64 runner, push `ctbk-avail-lambda:<sha8>` to HCCS ECR via OIDC
+# (`ctbk-gha`, `infra/aws_hccs.py`), and with `deploy` point the tick function
+# (`ctbk-avail-cascade-v5`) at it. The deploy changes the function's code
+# only; its env, memory and schedule stay as Pulumi set them.
+# Rollback: `deploy-image.py -c -i <previous ResolvedImageUri>`.
+name: Lambda image
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'ctbk.dev branch or FULL commit SHA to build (`actions/checkout` can''t fetch a short SHA; default: this run''s SHA)'
+        required: false
+      deploy:
+        description: "Point the tick function at the new image"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: astral-sh/setup-uv@v7
+      - name: Before
+        if: inputs.deploy
+        run: .github/scripts/hccs-aws.sh aws lambda get-function --function-name ctbk-avail-cascade-v5 --query Code.ResolvedImageUri --output text | tee before.txt
+      - name: Build + push${{ inputs.deploy && ' + deploy' || '' }}
+        run: .github/scripts/hccs-aws.sh gbfs/lambda/deploy-image.py ${{ inputs.deploy && '-c' || '-p' }}
+      - name: Summary
+        run: |
+          {
+            echo "Pushed \`688066488567.dkr.ecr.us-east-1.amazonaws.com/ctbk-avail-lambda:$(git rev-parse --short=8 HEAD)\`"
+            if [ -f before.txt ]; then
+              echo
+              echo "Deployed to \`ctbk-avail-cascade-v5\`. Previous image (rollback): \`$(cat before.txt)\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Notify Slack — outcome
+        if: always()
+        uses: ./.github/actions/slack-notify
+        with:
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ job.status }}
+          recovered: ":white_check_mark: *Lambda image build recovered*"
+          text: ":x: *Lambda image build failed* — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"

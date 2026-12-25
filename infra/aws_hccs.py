@@ -178,7 +178,7 @@ def provision() -> None:
     )
     gha = aws.iam.Role(
         'ctbk-gha', name='ctbk-gha',
-        description=f'GitHub Actions ({GITHUB_REPO}): Batch submit, reproc/engine image push, s3://tripdata reads, read-only infra checks',
+        description=f'GitHub Actions ({GITHUB_REPO}): Batch submit, reproc/engine/Lambda image push, Lambda code deploy, s3://tripdata reads, read-only infra checks',
         max_session_duration=4 * 3600,  # `Process new month` can outlast the 1h default
         assume_role_policy=oidc.arn.apply(lambda arn: json.dumps({
             'Version': '2012-10-17',
@@ -216,14 +216,28 @@ def provision() -> None:
                     'Resource': '*',
                 },
                 {
-                    # `reproc-image.yml` / `engine-image.yml` push the trips-DAG
-                    # and derived rides-engine images.
+                    # `reproc-image.yml` / `engine-image.yml` / `lambda-image.yml`
+                    # push the trips-DAG, derived rides-engine and cascade-Lambda
+                    # images.
                     'Sid': 'ImagePush',
                     'Effect': 'Allow',
                     'Action': ['ecr:BatchCheckLayerAvailability', 'ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer',
                                'ecr:InitiateLayerUpload', 'ecr:UploadLayerPart', 'ecr:CompleteLayerUpload',
                                'ecr:PutImage', 'ecr:DescribeImages'],
-                    'Resource': [a[4], f'arn:aws:ecr:{REGION}:{ACCOUNT}:repository/ctbk-engine'],
+                    'Resource': [
+                        a[4],
+                        f'arn:aws:ecr:{REGION}:{ACCOUNT}:repository/ctbk-engine',
+                        f'arn:aws:ecr:{REGION}:{ACCOUNT}:repository/ctbk-avail-lambda',
+                    ],
+                },
+                {
+                    # `lambda-image.yml` with `deploy`: points the tick function
+                    # at the image it pushed (`deploy-image.py -c`). Code only;
+                    # the function's config stays Pulumi's.
+                    'Sid': 'LambdaCodeDeploy',
+                    'Effect': 'Allow',
+                    'Action': 'lambda:UpdateFunctionCode',
+                    'Resource': a[2],
                 },
                 {
                     # `gbfs/engine/Dockerfile` builds `FROM` the pyrmts base image.

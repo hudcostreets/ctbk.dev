@@ -45,12 +45,13 @@ From the pyrmts session, 2026-12-23; updated 2026-12-24 with `3611dde`, which im
 
 ## Status (2026-12-24, ctbk session)
 
-Done locally (not deployed):
+Done (pushed in `6ab0e179`; not yet deployed):
 - Changes 1, 2 and 4: Python ≥ 3.11, the three pins at `3611dde`, and `discovery_window=timedelta(hours=1)` in `build_lambda_app`. The lock moved only the pyrmts revs (pyarrow stays 22.0.0).
 - `deploy-image.py` builds the wheels from a `git archive` of the pinned rev (the Notes' suggestion). Staging alone produced three `3611dde` wheels; `pyrmts-engine`'s requires `pyarrow<27,>=22`.
 - Tests: the hermetic suite passes on the new lock (Python 3.12, pyarrow 22). New tests in `test_lambda_exec.py` pin the app's discovery settings and check that exactly one tick an hour of the v6 schedule (`cron(4/5 * * * ? *)`, read from `infra/aws_hccs.py`) lands in the fsck slot (the :04 tick).
+- The image builds in CI: `.github/workflows/lambda-image.yml` runs `deploy-image.py` on an arm64 runner as `ctbk-gha`, pushes `ctbk-avail-lambda:<sha8>`, and with `deploy` replaces only the tick function's code (`-c`). `-5` would rewrite the function's environment from the deploying shell. The role needs the `ImagePush` / `LambdaCodeDeploy` grants in `infra/aws_hccs.py`, applied with a targeted `pulumi up` (`-t` the `ctbk-gha` role and policy). An untargeted `up` also shows a Lambda `environment` diff, but the values match the live ones (compared by hash), so that diff is only how secrets render.
 
 Remaining:
-- Deploy the tick Lambda: `gbfs/lambda/deploy-image.py -c` (Docker must be running), which replaces only its image. `-5` would rewrite its environment from the deploying shell, whose R2 / Cloudflare variables differ. The live image is `ctbk-avail-lambda:rac-09fb47b9`, unchanged since the 2026-10-12 cutover, so this deploy also ships every `ctbk/pyramid_cascade` and pyrmts change since. Rollback: `update-function-code` back to its digest (`sha256:09fb47b9e958…`). Then check acceptance: LISTs only on the :04 ticks, the p50 duration (~30 s before), and the bucket's daily Class A.
+- Deploy the tick Lambda: dispatch `lambda-image.yml` with `deploy`. The live image is `ctbk-avail-lambda:rac-09fb47b9`, copied into HCCS ECR on 2026-09-25 at the cutover, so this deploy also ships every `ctbk/pyramid_cascade` and pyrmts change since. Rollback: `deploy-image.py -c -i <digest URI>` (the run summary prints the previous one; today it is `ctbk-avail-lambda@sha256:09fb47b9e958c2580c69403c6f2fd0170e2cba1779982181bccb3677084807f3`). Then check acceptance: LISTs only on the :04 ticks, the p50 duration (~30 s before), and the bucket's daily Class A.
 - Change 3: the engine base image `pyrmts-engine:3611dde`, the derived image, and a job-def revision.
 - Change 5 (JS dist pins to `f610f14`): not started.
