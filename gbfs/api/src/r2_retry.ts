@@ -52,6 +52,6 @@ export function retryingStorage(storage: Storage): Storage {
 		...storage,
 		head: (key) => withR2Retry(`head ${key}`, () => storage.head(key)),
 		get: (key) => withR2Retry(`get ${key}`, () => storage.get(key)),
-		getRange: (key, start, end) => withR2Retry(`getRange ${key}`, () => storage.getRange(key, start, end)),
+		getRange: (key, start, end, opts) => withR2Retry(`getRange ${key}`, () => storage.getRange(key, start, end, opts)),
 	};
 }
