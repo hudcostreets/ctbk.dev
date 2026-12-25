@@ -60,9 +60,15 @@ def _tier_key(t: str) -> tuple[int, str]:
 
 
 def _run_wrangler_d1(sql: str, *, db: str, wrangler_cwd: Path) -> list[dict]:
-	"""Shell out to `wrangler d1 execute --remote --json` and return the
-	first result set's `results` list. Uses `npx --no-install` so the
-	worker's own wrangler pin is used (no global-install drift)."""
+	"""The first result set's `results` list (`_wrangler_d1_sets`)."""
+	return _wrangler_d1_sets(sql, db=db, wrangler_cwd=wrangler_cwd)[0]['results']
+
+
+def _wrangler_d1_sets(sql: str, *, db: str, wrangler_cwd: Path) -> list[dict]:
+	"""Shell out to `wrangler d1 execute --remote --json` and return its
+	result sets (one per statement: `results` + `meta`). Uses `npx
+	--no-install` so the worker's own wrangler pin is used (no
+	global-install drift)."""
 	if not wrangler_cwd.is_dir():
 		raise click.ClickException(f'wrangler cwd not found: {wrangler_cwd}')
 	proc = subprocess.run(
@@ -82,7 +88,7 @@ def _run_wrangler_d1(sql: str, *, db: str, wrangler_cwd: Path) -> list[dict]:
 		if idx < 0:
 			raise click.ClickException(f'unparseable wrangler output: {e}\n{proc.stdout[:500]}') from e
 		data = json.loads(proc.stdout[idx:])
-	return data[0]['results']
+	return data
 
 
 @ctbk.group('gbfs', help='GBFS pipeline ops: D1 queries, cascade ticks, R2 checks, health.')
@@ -111,6 +117,25 @@ def gbfs_d1_drop(env_name: str, pyramids: tuple[str, ...], yes: bool) -> None:
 			err(f'{pyramid}: deleted {deleted}, {r["remaining"]} remain')
 			if r.get('cleared'):
 				break
+
+
+_READ_ONLY_SQL = re.compile(r'^\s*(SELECT|WITH|EXPLAIN|PRAGMA)\b', re.IGNORECASE)
+
+
+@gbfs_d1.command('query', help='Run SQL against the D1 database; each result row prints to stdout as a JSON line, each statement\'s rows read/written to stderr. Reads only (`SELECT` / `WITH` / `EXPLAIN` / `PRAGMA` statements) unless `-w`.')
+@option('-C', '--wrangler-cwd', 'wrangler_cwd', default=str(DEFAULT_WRANGLER_CWD), show_default=True, help='Directory containing a `wrangler` binary (in `node_modules/.bin`).')
+@option('-D', '--db', default=DEFAULT_DB, show_default=True, help='D1 database name.')
+@option('-w', '--write', is_flag=True, help='Allow statements that write (billed per row written).')
+@argument('sql')
+def gbfs_d1_query(wrangler_cwd: str, db: str, write: bool, sql: str) -> None:
+	stmts = [st for st in sql.split(';') if st.strip()]
+	if not write and not all(_READ_ONLY_SQL.match(st) for st in stmts):
+		raise click.ClickException('a statement may write; pass -w to run it')
+	for i, rs in enumerate(_wrangler_d1_sets(sql, db=db, wrangler_cwd=Path(wrangler_cwd))):
+		for row in rs['results']:
+			print(json.dumps(row))
+		meta = rs['meta']
+		err(f'statement {i + 1}: {len(rs["results"])} rows, {meta.get("rows_read")} read, {meta.get("rows_written")} written')
 
 
 @gbfs_d1.command('shards', help='Tabulate `pyramid_shards` grouped by (tier, shard_dur).')
