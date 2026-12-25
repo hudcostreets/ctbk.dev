@@ -88,8 +88,8 @@ importers:
         specifier: ^2.30.1
         version: 2.30.1
       pltly:
-        specifier: https://github.com/runsascoded/pltly#21c7963d9592335ee4f1a60e0f74215b51ad62eb
-        version: https://codeload.github.com/runsascoded/pltly/tar.gz/21c7963d9592335ee4f1a60e0f74215b51ad62eb(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: https://github.com/runsascoded/pltly#37108ca6289dfa98482fd652916c1f079182fa20
+        version: https://codeload.github.com/runsascoded/pltly/tar.gz/37108ca6289dfa98482fd652916c1f079182fa20(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       pnpm-dep-source:
         specifier: ^0.1.0
         version: 0.1.0
@@ -3855,9 +3855,9 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  pltly@https://codeload.github.com/runsascoded/pltly/tar.gz/21c7963d9592335ee4f1a60e0f74215b51ad62eb:
-    resolution: {tarball: https://codeload.github.com/runsascoded/pltly/tar.gz/21c7963d9592335ee4f1a60e0f74215b51ad62eb}
-    version: 0.1.0-dist.a0ce050
+  pltly@https://codeload.github.com/runsascoded/pltly/tar.gz/37108ca6289dfa98482fd652916c1f079182fa20:
+    resolution: {tarball: https://codeload.github.com/runsascoded/pltly/tar.gz/37108ca6289dfa98482fd652916c1f079182fa20}
+    version: 0.1.0-dist.8988927
     peerDependencies:
       plotly.js: '>=2'
       react: '>=17'
@@ -3956,8 +3956,8 @@ packages:
       react:
         optional: true
 
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/2eaae83e77529d986ac5e07f0d6e3dfa35e8d93e#path:/js/packages/pyrmts:
-    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/2eaae83e77529d986ac5e07f0d6e3dfa35e8d93e}
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0#path:/js/packages/pyrmts:
+    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0}
     version: 0.0.0
     peerDependencies:
       react: '>=18'
@@ -9066,7 +9066,7 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.2
 
-  pltly@https://codeload.github.com/runsascoded/pltly/tar.gz/21c7963d9592335ee4f1a60e0f74215b51ad62eb(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+  pltly@https://codeload.github.com/runsascoded/pltly/tar.gz/37108ca6289dfa98482fd652916c1f079182fa20(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       d3-format: 3.1.2
       d3-time-format: 4.1.0
@@ -9174,12 +9174,12 @@ snapshots:
 
   pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5#path:/js/packages/pyrmts-geo(react@18.3.1):
     dependencies:
-      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/2eaae83e77529d986ac5e07f0d6e3dfa35e8d93e#path:/js/packages/pyrmts(react@18.3.1)
+      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0#path:/js/packages/pyrmts(react@18.3.1)
       s2js: 1.44.0
     optionalDependencies:
       react: 18.3.1
 
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/2eaae83e77529d986ac5e07f0d6e3dfa35e8d93e#path:/js/packages/pyrmts(react@18.3.1):
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0#path:/js/packages/pyrmts(react@18.3.1):
     dependencies:
       hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
       yaml: 2.9.1

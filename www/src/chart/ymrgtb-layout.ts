@@ -29,6 +29,17 @@ export interface BuildLayoutConfig {
   yAxisRevision?: string
 }
 
+const HALF_MONTH_MS = 15 * 24 * 60 * 60 * 1000
+
+/** The x range showing `months` (YYYY-MM strings), half a month past each end so the end bars show whole. */
+export function monthsXRange(months: string[]): [Date, Date] | undefined {
+  if (months.length === 0) return undefined
+  return [
+    new Date(monthToDate(months[0]).getTime() - HALF_MONTH_MS),
+    new Date(monthToDate(months[months.length - 1]).getTime() + HALF_MONTH_MS),
+  ]
+}
+
 export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
   const {
     months, inactive = [], plotWidth, stackPercents, showLegend,
@@ -63,10 +74,7 @@ export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
     tickAxisFormat = "'%y"
   }
 
-  const xAxisRange: [Date, Date] | undefined = months.length > 0 ? [
-    new Date(monthToDate(months[0]).getTime() - 15 * 24 * 60 * 60 * 1000),
-    new Date(monthToDate(months[months.length - 1]).getTime() + 15 * 24 * 60 * 60 * 1000),
-  ] : undefined
+  const xAxisRange = monthsXRange(months)
 
   // Outages: a tinted band plus a ⓘ icon in its top-right corner (after
   // `crashes`' `annotations/plot.ts`). Details show on hover: the icon's own

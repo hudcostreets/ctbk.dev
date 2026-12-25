@@ -42,7 +42,7 @@ import {
   UserTypes,
 } from '../data'
 import { monthToDate } from '../chart/ymrgtb-traces'
-import { buildLayout } from '../chart/ymrgtb-layout'
+import { buildLayout, monthsXRange } from '../chart/ymrgtb-layout'
 import { useRidesV1 } from '../query/ridesV1'
 import type { ApiTarget, Pyramid } from '../query/rides'
 import SmgPanel from '../components/SmgPanel'
@@ -51,7 +51,7 @@ import { RangeWidthControl, type DurationPreset } from '../components/RangeWidth
 import { SECTION_PARAM } from '../lib/pageSections'
 import { SMG_GENESIS_S, SMG_POLLER_V2_S, SYSTEM_BBOX } from '../query/smg'
 import { rangeToUnixSeconds, roundDuration, timeRangeParam } from '../time-range'
-import type { RelayoutUpdate } from 'pltly/svg'
+import type { XRange } from 'pltly/svg'
 
 const { floor, max } = Math
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -130,7 +130,6 @@ export default function Home() {
   const [showLegend, setShowLegend] = useState<boolean | null>(null)
   const showLegendValue = showLegend === null ? defaultShowLegend({ stackBy, rollingAvgs }) : showLegend
   const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 800)
-  const [snapCounter, setSnapCounter] = useState(0)
 
   // System-wide station-state chart (`smg-v1`; `specs/avail-smg-pyramid.md`
   // §5 "L"): own window param `ar` (Latest-anchored, default = since poller
@@ -229,15 +228,13 @@ export default function Home() {
     }
   }, [allMonths])
 
-  const handleRelayout = useCallback((event: RelayoutUpdate) => {
-    const x0 = event['xaxis.range[0]']
-    const x1 = event['xaxis.range[1]']
-    if (x0 === undefined || x1 === undefined || !dataBounds) return
-    if (dateRange === "All") {
-      setSnapCounter(c => c + 1)
-      return
-    }
-    const newEnd = new Date(x1 as unknown as string)
+  // The chart's x range is controlled (`xRange` below): a pan asks for a range, and this turns it into a date range
+  // that keeps the duration, ending on a month boundary inside the data. Whatever comes back is what the axis shows,
+  // so a pan that leaves `dateRange` as it was (a double-click, a pan of "All", one clamped to where it started) puts
+  // the range back.
+  const handleXRangeChange = useCallback((range: XRange | null) => {
+    if (range === null || !dataBounds || dateRange === "All") return
+    const newEnd = new Date(range[1])
     let durationMonths: number
     let durationStr: string
     if (isDurationBased(dateRange)) {
@@ -254,9 +251,8 @@ export default function Home() {
     const minEnd = new Date(dataBounds.start)
     minEnd.setMonth(minEnd.getMonth() + durationMonths)
     let clampedEnd = newEnd
-    let snapped = false
-    if (clampedEnd < minEnd) { clampedEnd = minEnd; snapped = true }
-    if (clampedEnd > dataBounds.end) { clampedEnd = dataBounds.end; snapped = true }
+    if (clampedEnd < minEnd) clampedEnd = minEnd
+    if (clampedEnd > dataBounds.end) clampedEnd = dataBounds.end
     const fullDurationMonths = (dataBounds.end.getFullYear() - dataBounds.start.getFullYear()) * 12 +
       (dataBounds.end.getMonth() - dataBounds.start.getMonth())
     if (durationMonths >= fullDurationMonths) {
@@ -266,7 +262,6 @@ export default function Home() {
     const endMonth = dateToMonth(clampedEnd)
     const endDate = monthToDate(endMonth)
     endDate.setMonth(endDate.getMonth() + 1)
-    if (snapped) setSnapCounter(c => c + 1)
     setDateRange({ duration: durationStr, end: endDate })
   }, [dataBounds, dateRange, setDateRange])
 
@@ -282,7 +277,7 @@ export default function Home() {
   const { gridcolor, tickcolor } = theme
 
   const uiRevision = (() => {
-    const suffix = `${snapCounter}-${stackPercents}-${yAxis}`
+    const suffix = `${stackPercents}-${yAxis}`
     if (dateRange === "All") return `All-${suffix}`
     if (isDurationBased(dateRange)) return `dur-${dateRange.duration}-${dateRange.end?.getTime() ?? "present"}-${suffix}`
     return `exp-${dateRange.start.getTime()}-${dateRange.end?.getTime() ?? "present"}-${suffix}`
@@ -297,6 +292,7 @@ export default function Home() {
     rollingAvgs.join(','),
   ].join('|')
 
+  const xRange = monthsXRange(months)
   const layout = buildLayout({
     months, plotWidth: windowWidth, stackPercents, showLegend: showLegendValue,
     tickcolor, gridcolor, isDark, uiRevision, yAxisRevision,
@@ -328,7 +324,8 @@ export default function Home() {
             layout={layout}
             style={{ height: '100%' }}
             config={{ displayModeBar: false, scrollZoom: false }}
-            onRelayout={handleRelayout}
+            xRange={xRange}
+            onXRangeChange={handleXRangeChange}
           />
         </div>
 
