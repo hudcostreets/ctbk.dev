@@ -21,10 +21,9 @@ type Placed = Station & { x: number; y: number }
 async function openHomeMap(page: Page) {
   await page.goto('/')
   await page.waitForSelector('svg.pltly-svg')
-  // Straight to the map's section: a stop where the section spy still reads `plot` (`scrollIntoViewIfNeeded` leaves
-  // the heading low in the viewport) lets the map's first param writes carry `?p=plot` back into the router, and
-  // the spy then scrolls to it (`use-prms`' `specs/section-spy-synthetic-pop.md`).
-  await page.locator('#map').evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  // A reader's stop: the heading lands low in the viewport, where the section spy may still read `plot` when the
+  // map's first param writes land.
+  await page.locator('#map').scrollIntoViewIfNeeded()
   await waitForGLMap(page)
   // The map is taller than the viewport: center it, so its center is on screen.
   await page.locator('.maplibregl-map').evaluate((el) => el.scrollIntoView({ block: 'center' }))
