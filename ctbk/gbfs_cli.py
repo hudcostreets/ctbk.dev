@@ -1103,6 +1103,87 @@ def gbfs_api_check(
 		sys.exit(1)
 
 
+def _timed_get_json(url: str) -> tuple[object, float]:
+	"""GET `url`; its parsed JSON body and wall time in ms (an HTTP error's JSON body, if any, is returned as the body)."""
+	t0 = time.perf_counter()
+	req = _urlrequest.Request(url, headers={'User-Agent': 'ctbk-api-compare/1.0'})
+	try:
+		with _urlrequest.urlopen(req, timeout=120) as r:
+			raw = r.read()
+		body: object = json.loads(raw)
+	except HTTPError as e:
+		raw = e.read()
+		try:
+			body = {'http_status': e.code, 'body': json.loads(raw)}
+		except ValueError:
+			body = {'http_status': e.code, 'body': raw.decode(errors='replace')[:200]}
+	return body, (time.perf_counter() - t0) * 1000
+
+
+def _body_diff(a: object, b: object) -> str:
+	"""One line on where two JSON bodies first differ."""
+	if isinstance(a, dict) and isinstance(b, dict):
+		if a.keys() != b.keys():
+			return f'keys {sorted(a)} vs {sorted(b)}'
+		for k in a:
+			if a[k] != b[k]:
+				return f'{k}: {_body_diff(a[k], b[k])}'
+	if isinstance(a, list) and isinstance(b, list):
+		if len(a) != len(b):
+			return f'{len(a)} vs {len(b)} items'
+		i = next(i for i, (x, y) in enumerate(zip(a, b)) if x != y)
+		return f'[{i}] {_body_diff(a[i], b[i])}'
+	return f'{json.dumps(a)[:120]} vs {json.dumps(b)[:120]}'
+
+
+@gbfs.command('api-compare', help='Replay api paths against two workers (default prod, then dev), alternating, `-n` rounds each: compare the bodies of each side\'s first response, and report each side\'s median latency (the first round is cold for a shard neither side has touched). Paths as `/api/…?…` arguments, or one per line from `-f` (`#` lines skipped, a leading `<n>ms ` dropped). A window reaching the present can differ legitimately (tip shards change every minute). Exits 1 if any pair of bodies differs.')
+@option('-a', '--a-env', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='First worker.')
+@option('-b', '--b-env', type=click.Choice(['dev', 'prod']), default='dev', show_default=True, help='Second worker.')
+@option('-C', '--no-cache', is_flag=True, help='Miss the workers\' edge caches: append a unique `_nc=` param to every request (the routes cache by full URL), so each round times the read path itself.')
+@option('-f', '--paths-file', type=click.File(), default=None, help='Read paths from this file (`-` for stdin).')
+@option('-n', '--rounds', type=int, default=3, show_default=True, help='Requests per path per worker.')
+@argument('paths', nargs=-1)
+def gbfs_api_compare(
+	a_env: str,
+	b_env: str,
+	no_cache: bool,
+	paths_file,
+	rounds: int,
+	paths: tuple[str, ...],
+) -> None:
+	todo = list(paths)
+	if paths_file is not None:
+		for line in paths_file:
+			line = re.sub(r'^\d+ms\s+', '', line.strip())
+			if line and not line.startswith('#'):
+				todo.append(line)
+	if not todo:
+		raise click.UsageError('no paths given')
+	differ = 0
+	for path in todo:
+		times: dict[str, list[float]] = {a_env: [], b_env: []}
+		first: dict[str, object] = {}
+		for _ in range(rounds):
+			for env in (a_env, b_env):
+				url = API_URLS[env] + path
+				if no_cache:
+					url += f'{"&" if "?" in path else "?"}_nc={time.time_ns()}'
+				body, ms = _timed_get_json(url)
+				first.setdefault(env, body)
+				times[env].append(ms)
+		same = first[a_env] == first[b_env]
+		differ += not same
+		med = {env: sorted(t)[len(t) // 2] for env, t in times.items()}
+		cold = {env: t[0] for env, t in times.items()}
+		print(
+			f'{"=" if same else "≠"} {a_env} {med[a_env]:.0f}ms (cold {cold[a_env]:.0f}) | {b_env} {med[b_env]:.0f}ms (cold {cold[b_env]:.0f}) {path}'
+			+ ('' if same else f'\n    {_body_diff(first[a_env], first[b_env])}'),
+			flush=True,
+		)
+	if differ:
+		raise click.ClickException(f'{differ}/{len(todo)} paths\' bodies differ')
+
+
 @gbfs.command('parity', help='API-level parity + latency: query the baseline (`avail`) and candidate (`avail-v5`) pyramids over a station + coarse-cell matrix, compare series values, report timings. Station mapping: v3 `cells=<LUC L15 cell>` ≡ v5 `cells=s:<short_name>`. `-B` adds v5 bbox-exactness cases (bbox rollup ≡ rollup of its stations\' identity keys).')
 @option('-B', '--bbox', 'bboxes', multiple=True, help='v5 bbox exactness case, `minLat,minLng,maxLat,maxLng` (repeatable) [default: one Bay Ridge box].')
 @option('-b', '--bin-budget', type=int, default=24, show_default=True, help='Bins per query.')
