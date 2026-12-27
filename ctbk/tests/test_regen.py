@@ -30,6 +30,14 @@ def test_job_env_chained_script():
     }
 
 
+def test_job_env_extra_vars_override():
+    assert job_env(None, (), pin_upstream=False, results_prefix='regen-results', extra=('DVX_PUSH_REMOTE=none', 'RESULTS_PREFIX=smg-results', 'X=a=b')) == {
+        'RESULTS_PREFIX': 'smg-results',
+        'DVX_PUSH_REMOTE': 'none',
+        'X': 'a=b',
+    }
+
+
 def test_job_env_full_unpinned():
     assert job_env(None, (), pin_upstream=False, results_prefix='reproc-results') == {
         'RESULTS_PREFIX': 'reproc-results',

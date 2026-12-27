@@ -38,9 +38,12 @@ def job_env(
     pin_upstream: bool,
     results_prefix: str,
     base_ref: str | None = None,
+    extra: tuple[str, ...] = (),
 ) -> dict[str, str]:
     """Container env for a regen job (the entrypoint's `$REGEN_TARGETS` /
-    `$DVX_CACHED` / `$RESULTS_PREFIX` / `$BASE_REF` contract)."""
+    `$DVX_CACHED` / `$RESULTS_PREFIX` / `$BASE_REF` contract), plus `extra`
+    `NAME=VALUE`s (e.g. `DVX_PUSH_REMOTE=none` for a script that writes no DVX
+    outputs, `CLOUDFLARE_ACCOUNT_ID` for one that talks to R2 directly)."""
     env = {'RESULTS_PREFIX': results_prefix}
     if base_ref:
         env['BASE_REF'] = base_ref
@@ -53,6 +56,11 @@ def job_env(
         env['REGEN_TARGETS'] = shlex.join(targets)
     if pin_upstream:
         env['DVX_CACHED'] = ' '.join(PIN_UPSTREAM)
+    for kv in extra:
+        k, eq, v = kv.partition('=')
+        if not eq or not k:
+            raise ValueError(f'expected NAME=VALUE, got {kv!r}')
+        env[k] = v
     return env
 
 
@@ -69,10 +77,12 @@ def job_command(
 
 @ctbk.command('regen')
 @option('-b', '--base-ref', help="Start from this branch's `s3/` data pointers (chain onto an earlier job's `regen-results/<ts>` branch).")
+@option('-e', '--env', 'extra_env', multiple=True, help='Extra container env var, `NAME=VALUE` (repeatable).')
 @option('-f', '--family', 'families', multiple=True, help='`batch/regen-targets` family (repeatable; default: all but norm/v0). Ignored with -s.')
 @flag('-F', '--no-force', help="Don't `dvx run -f` (only stale targets re-run).")
 @option('-j', '--jobs', type=int, help='`dvx run -j` (default: the job\'s vCPUs).')
 @option('-m', '--months', help='Months to regen: `YYYYMM` / `YYYYMM-YYYYMM`, comma-separated (default: all).')
+@option('-M', '--memory', type=int, help='Override job memory MiB (job def: 65536; must suit the vCPUs on Fargate).')
 @option('-n', '--job-name', help='Batch job name (default: `regen-<months|script>`).')
 @flag('-N', '--dry-run', help='Print the job (command + env) without submitting.')
 @flag('-P', '--no-pin-upstream', help='Also re-run upstream `norm`/`v0` stages (re-reads s3://tripdata).')
@@ -82,10 +92,12 @@ def job_command(
 @flag('-w', '--watch', help='Tail the job log; exit with its status.')
 def regen(
     base_ref: str | None,
+    extra_env: tuple[str, ...],
     families: tuple[str, ...],
     no_force: bool,
     jobs: int | None,
     months: str | None,
+    memory: int | None,
     job_name: str | None,
     dry_run: bool,
     no_pin_upstream: bool,
@@ -101,6 +113,7 @@ def regen(
         pin_upstream=not no_pin_upstream and not script,
         results_prefix=results_prefix,
         base_ref=base_ref,
+        extra=extra_env,
     )
     command = job_command(script, force=not no_force, jobs=jobs)
     name = job_name or ('regen-script' if script else f'regen-{months or "all"}')
@@ -118,6 +131,7 @@ def regen(
         job_name=name,
         prefix=PREFIX,
         vcpus=vcpus,
+        memory_mib=memory,
         environment=env,
         watch=watch,
     )
