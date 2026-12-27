@@ -111,8 +111,8 @@ binding = "R2"
 bucket_name = "ctbk"
 
 # Same AE binding on dev — diagnostic runs against dev should also write
-# data points (dataset is shared with prod; filter by `script_name` in
-# queries to disambiguate).
+# data points (dataset is shared with prod; filter on `blob7`, the
+# `DEPLOY_ENV`, to disambiguate — layout in `src/perf.ts`).
 [[env.dev.analytics_engine_datasets]]
 binding = "PERF"
 dataset = "ctbk_perf"

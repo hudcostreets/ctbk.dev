@@ -51,12 +51,10 @@ interface Env extends ServeEnv {
 	 *  The binding has been consistently truthful throughout). Absent ⇒
 	 *  route disabled. */
 	REGISTRY_SECRET?: string;
-	/** Workers Analytics Engine dataset for per-request perf telemetry.
-	 *  Configured in `wrangler.toml` `[[analytics_engine_datasets]]`.
-	 *  `writeDataPoint({ blobs, doubles, indexes })`:
-	 *    blobs[0] = route, blobs[1] = workerColo, blobs[2] = d1Colo,
-	 *    blobs[3] = status, doubles[0] = perCallMs, doubles[1] = wallMs.
-	 *  Queryable via CF GraphQL `viewer.accounts.workersAnalyticsEngine`. */
+	/** Workers Analytics Engine dataset `ctbk_perf` (`wrangler.toml`
+	 *  `[[analytics_engine_datasets]]`): one point per data-route request,
+	 *  hits and errors included; layout in `perf.ts`. Queryable via the AE
+	 *  SQL API. */
 	PERF?: AnalyticsEngineDataset;
 	/** Deploy stamp, set by `gbfs/deploy.sh` (`--var`): the commit this
 	 *  bundle was built from, whether its tree was dirty, when it shipped,
@@ -533,6 +531,7 @@ import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexPending, rgIndexSt
 import { backfillManifestKey, compactManifestKeys, manifestStatus, pruneManifestOrphans } from './rg_manifest';
 import { dropPyramidRows } from './registry_drop';
 import { serveTl } from './tl';
+import { perfDataPoint, requestColo, type PerfCache } from './perf';
 import { httpStorage } from './http_storage';
 
 /**
@@ -1543,6 +1542,11 @@ export default {
 		// go from ~1.3 s to ~edge-cache-instant.
 		if (url.pathname === '/api/avail-v3' || url.pathname === '/api/avail-v3/cells') {
 			const cellsRoute = url.pathname.endsWith('/cells');
+			const tStart = performance.now();
+			const colo = requestColo(request);
+			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
+				route: `/api/avail-v3${cellsRoute ? '/cells' : ''}`, colo, status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+			}));
 			const cache = caches.default;
 			// Round a now-touching `to` DOWN to the last closed 5-min
 			// boundary (the ladder's finest shard span): every request in
@@ -1574,25 +1578,20 @@ export default {
 			if (hit) {
 				const headers = new Headers(hit.headers);
 				headers.set('X-Cache', 'HIT');
+				perf(hit.status, 'hit');
 				return new Response(hit.body, { status: hit.status, headers });
 			}
-			const tStart = performance.now();
 			let resp: Response;
 			try {
 				resp = cellsRoute
 					? await serveAvailV3Cells(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p))
 					: await serveAvailV3(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p));
 			} catch (err: any) {
-				return errorResponse(err.message ?? `avail-v3${cellsRoute ? '/cells' : ''} error`, 500, env);
+				const msg = err.message ?? `avail-v3${cellsRoute ? '/cells' : ''} error`;
+				perf(500, 'error', msg);
+				return errorResponse(msg, 500, env);
 			}
-			if (env.PERF) {
-				const workerColo = resp.headers.get('X-Worker-Colo') ?? '';
-				env.PERF.writeDataPoint({
-					blobs: [`/api/avail-v3${cellsRoute ? '/cells' : ''}`, workerColo, String(resp.status)],
-					doubles: [performance.now() - tStart],
-					indexes: ['/api/avail-v3'],
-				});
-			}
+			perf(resp.status, 'miss');
 			if (resp.ok) {
 				// `to` exclusive — past-only iff `to` ≤ now − 5min (cron
 				// slack). Now-touching windows were rounded to the last closed
@@ -1630,6 +1629,10 @@ export default {
 			const variant = RIDES;
 			const route = `/api/${variant.prefix}`;
 			const cellsRoute = !!ridesMatch[1];
+			const tStart = performance.now();
+			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
+				route: `${route}${cellsRoute ? '/cells' : ''}`, colo: requestColo(request), status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+			}));
 			// Edge cache: rides-* cold queries are O(seconds) since they
 			// fan out to many R2 GETs + decode + filter + stitch. Mirroring
 			// the /api/totals pattern (`index.ts:1232-1280`): past-only
@@ -1646,31 +1649,19 @@ export default {
 			if (hit) {
 				const headers = new Headers(hit.headers);
 				headers.set('X-Cache', 'HIT');
+				perf(hit.status, 'hit');
 				return new Response(hit.body, { status: hit.status, headers });
 			}
-			const tRidesStart = performance.now();
 			let resp: Response;
 			try {
 				// Inventory-driven (D1 `pyramid_shards`) — see rides_v1.ts.
 				resp = await serveRides(variant, env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', cellsRoute, (p) => ctx.waitUntil(p));
 			} catch (err: any) {
-				return errorResponse(err.message ?? `${variant.prefix} error`, 500, env);
+				const msg = err.message ?? `${variant.prefix} error`;
+				perf(500, 'error', msg);
+				return errorResponse(msg, 500, env);
 			}
-			// Workers Analytics Engine: per-request perf telemetry. Lets us
-			// (a) detect when an EWR D1 replica spawns, (b) track per-route
-			// p50/p99 over time, (c) verify the keep-warm / replication fix
-			// once it lands. blobs are string-typed; doubles numeric; indexes
-			// is the sampling key (route — buckets writes by route for
-			// efficient quantile estimation).
-			if (env.PERF) {
-				const workerColo = resp.headers.get('X-Worker-Colo') ?? '';
-				const wallMs = performance.now() - tRidesStart;
-				env.PERF.writeDataPoint({
-					blobs: [`${route}${cellsRoute ? '/cells' : ''}`, workerColo, String(resp.status)],
-					doubles: [wallMs],
-					indexes: [route],
-				});
-			}
+			perf(resp.status, 'miss');
 			if (resp.ok) {
 				// `to` exclusive — past-only iff `to` ≤ now − 5min (cron slack).
 				// Rides data lands MONTHLY (tripdata drops), so even windows
@@ -1699,6 +1690,10 @@ export default {
 		// the prefix.
 		if (url.pathname === '/api/tl') {
 			const prefix = env.TL_PREFIX || 'rides-tl';
+			const tStart = performance.now();
+			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
+				route: '/api/tl', colo: requestColo(request), status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+			}));
 			const cache = caches.default;
 			const cacheUrl = new URL(url.toString());
 			if (env.RIDES_CACHE_GEN) cacheUrl.searchParams.set('cache_gen', env.RIDES_CACHE_GEN);
@@ -1708,9 +1703,9 @@ export default {
 			if (hit) {
 				const headers = new Headers(hit.headers);
 				headers.set('X-Cache', 'HIT');
+				perf(hit.status, 'hit');
 				return new Response(hit.body, { status: hit.status, headers });
 			}
-			const tStart = performance.now();
 			const storage = env.TL_HTTP_BASE ? httpStorage(env.TL_HTTP_BASE) : retryingStorage(r2Storage(env.R2));
 			let resp: Response;
 			try {
@@ -1719,15 +1714,11 @@ export default {
 					canonicalized: env.TL_CANONICALIZED === '1',
 				});
 			} catch (err: any) {
-				return errorResponse(err.message ?? 'tl error', 500, env);
+				const msg = err.message ?? 'tl error';
+				perf(500, 'error', msg);
+				return errorResponse(msg, 500, env);
 			}
-			if (env.PERF) {
-				env.PERF.writeDataPoint({
-					blobs: ['/api/tl', resp.headers.get('X-Worker-Colo') ?? '', String(resp.status)],
-					doubles: [performance.now() - tStart],
-					indexes: ['/api/tl'],
-				});
-			}
+			perf(resp.status, 'miss');
 			if (resp.ok) ctx.waitUntil(cache.put(cacheKey, resp.clone()));
 			return resp;
 		}
