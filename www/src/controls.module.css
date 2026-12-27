@@ -28,6 +28,32 @@
 .subControl {
     margin-bottom: 0.6em
 }
+/* `Toggle look="dots"` as `Radios` looked: a column beside the `Checklist`s, with a bold heading and one option per
+   line. `.control`'s rules don't fit: its `label { display: block }` would outrank `.tk-tg-option`. */
+.radios {
+    --tk-tg-direction: column;
+    --tk-tg-options-direction: column;
+    --tk-tg-align: flex-start;
+    --tk-tg-gap: 0;
+    --tk-tg-font-size: 16px;
+    --tk-tg-legend-font-size: 1em;
+    /* The browser's own accent, as the `Checklist`s' checkboxes beside them have */
+    --tk-tg-on-bg: auto;
+    float: left;
+    min-width: 4em;
+    margin: 0 0.6em 0.6em 0;
+}
+.radios:global(.tk-tg) :global(.tk-tg-options) {
+    gap: 0;
+}
+.radios:global(.tk-tg) :global(.tk-tg-option) {
+    gap: 0.3em;
+    line-height: 1.5;
+}
+.radios:global(.tk-tg) :global(.tk-tg-legend) {
+    font-weight: bold;
+    white-space: nowrap;
+}
 .checkbox {
     font-weight: bold;
     margin-bottom: 0;

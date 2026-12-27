@@ -20,7 +20,7 @@ import YmrgtbChart from '../chart/YmrgtbChart'
 import { processData } from '../chart/ymrgtb-traces'
 import { Checkbox } from '../components/Checkbox'
 import { Checklist } from '../components/Checklist'
-import { Radios } from '../components/Radios'
+import { Toggle } from '../components/Toggle'
 import { useStationTrips } from '../hooks/useStationTrips'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -794,15 +794,17 @@ function StationDetailPage() {
               value={tripsBinMs > 0 ? tripsBinMs : undefined}
               onChange={(ms) => setTripsBinMs(ms ?? 0)}
             />
-            <Radios
-              label="Include"
+            <Toggle
+              look="dots"
+              className={controlCss.radios}
+              legend="Include"
               options={[
-                { label: 'Both', data: 'both' },
-                { label: 'Starts', data: 'start' },
-                { label: 'Ends', data: 'end' },
+                { label: 'Both', value: 'both' },
+                { label: 'Starts', value: 'start' },
+                { label: 'Ends', value: 'end' },
               ]}
-              cb={setTripsDocking}
-              choice={tripsDocking}
+              value={tripsDocking}
+              onChange={setTripsDocking}
             />
           </Box>
           {rollupQuery.isPending && !rollupData && (
@@ -901,26 +903,30 @@ function StationDetailPage() {
           >
             <summary style={{ paddingLeft: '1em' }}><span className={css.settingsGear}>⚙</span>️</summary>
             <div style={{ display: 'flex', flexWrap: 'wrap', paddingLeft: '1em' }}>
-              <Radios
-                label="Stack by"
+              <Toggle
+                look="dots"
+                className={controlCss.radios}
+                legend="Stack by"
                 options={[
-                  { label: 'None', data: 'None' },
-                  { label: 'Docking', data: 'Docking' },
-                  { label: 'User Type', data: 'User Type' },
-                  { label: 'Bike Type', data: 'Rideable Type' },
-                  { label: 'Gender', data: 'Gender' },
+                  { label: 'None', value: 'None' },
+                  { label: 'Docking', value: 'Docking' },
+                  { label: 'User Type', value: 'User Type' },
+                  { label: 'Bike Type', value: 'Rideable Type' },
+                  { label: 'Gender', value: 'Gender' },
                 ]}
-                cb={setTripsStackBy}
-                choice={tripsStackBy}
+                value={tripsStackBy}
+                onChange={setTripsStackBy}
               />
-              <Radios
-                label="Y Axis"
+              <Toggle
+                look="dots"
+                className={controlCss.radios}
+                legend="Y Axis"
                 options={[
-                  { label: 'Rides', data: 'Rides' },
-                  { label: 'Minutes', data: 'Ride minutes' },
+                  { label: 'Rides', value: 'Rides' },
+                  { label: 'Minutes', value: 'Ride minutes' },
                 ]}
-                cb={setTripsYAxis}
-                choice={tripsYAxis}
+                value={tripsYAxis}
+                onChange={setTripsYAxis}
               />
               <div className={controlCss.control}>
                 <Checkbox
@@ -934,15 +940,17 @@ function StationDetailPage() {
                   cb={setTripsStackPercent}
                 />
               </div>
-              <Radios
-                label="Include"
+              <Toggle
+                look="dots"
+                className={controlCss.radios}
+                legend="Include"
                 options={[
-                  { label: 'Both', data: 'both' },
-                  { label: 'Starts', data: 'start' },
-                  { label: 'Ends', data: 'end' },
+                  { label: 'Both', value: 'both' },
+                  { label: 'Starts', value: 'start' },
+                  { label: 'Ends', value: 'end' },
                 ]}
-                cb={setTripsDocking}
-                choice={tripsDocking}
+                value={tripsDocking}
+                onChange={setTripsDocking}
               />
               <Checklist
                 label="User Type"

@@ -17,7 +17,7 @@ import { Link } from 'react-router-dom'
 import { CircleMarker, MapContainer, TileLayer, Tooltip as LTooltip, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Plot } from '../chart/Plot'
-import Seg from '../components/Seg'
+import { Toggle } from '../components/Toggle'
 import { enumParam, stringParam, stringsParam, useUrlState } from 'use-prms'
 import { useTheme } from '../contexts/ThemeContext'
 import { Tip, TipRows } from '../components/Tip'
@@ -324,8 +324,8 @@ function SeriesAndMap({ canon, members, anchor, setAnchor, mapKey }: {
         <div className={css.sectionHead}>
           <h3>Monthly {anchor === 'start' ? 'starts' : 'ends'}</h3>
           <div className={css.segs}>
-            <Seg label="Chart" options={[['bars', 'Bars'], ['lines', 'Lines']] as const} value={mode} set={setMode} />
-            <Seg label="Anchor" options={[['start', 'Starts'], ['end', 'Ends']] as const} value={anchor} set={setAnchor} />
+            <Toggle aria-label="Chart" options={[{ value: 'bars', label: 'Bars' }, { value: 'lines', label: 'Lines' }]} value={mode} onChange={setMode} />
+            <Toggle aria-label="Anchor" options={[{ value: 'start', label: 'Starts' }, { value: 'end', label: 'Ends' }]} value={anchor} onChange={setAnchor} />
           </div>
         </div>
         <SeriesChart canon={canon} members={members} anchor={anchor} mode={mode} />
@@ -633,13 +633,7 @@ export default function MergeReview() {
       {asset.isError && <p className={css.error}>Couldn't load <code>station-merges.json</code>: {String(asset.error)}</p>}
 
       <div className={css.filters}>
-        <div className={css.seg} role="tablist" aria-label="View">
-          {VIEWS.map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? css.segOn : ''} onClick={() => setView(v)}>
-              {v === 'clusters' ? 'Clusters' : 'Decisions'}
-            </button>
-          ))}
-        </div>
+        <Toggle aria-label="View" options={VIEWS.map((v) => ({ value: v, label: v === 'clusters' ? 'Clusters' : 'Decisions' }))} value={view} onChange={setView} />
         <input
           id="merge-review-search"
           className={css.search}

@@ -176,15 +176,12 @@
 !src/components/PipelineDiagram.tsx
 !src/components/PlotDownload.module.css
 !src/components/PlotDownload.tsx
-!src/components/Radios.tsx
 !src/components/RangeWidthControl.module.css
 !src/components/RangeWidthControl.tsx
 !src/components/RidesTable.module.css
 !src/components/RidesTable.tsx
 !src/components/RollupTripsChart.tsx
 !src/components/S2CellTip.tsx
-!src/components/Seg.module.css
-!src/components/Seg.tsx
 !src/components/SmgByHour.tsx
 !src/components/SmgChart.tsx
 !src/components/SmgGrid.tsx
@@ -209,6 +206,7 @@
 !src/components/TimeAgo.tsx
 !src/components/Tip.module.css
 !src/components/Tip.tsx
+!src/components/Toggle.tsx
 !src/components/flowDirections.test.ts
 !src/components/flowDirections.ts
 !src/components/flowLens.test.ts

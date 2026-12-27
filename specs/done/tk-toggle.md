@@ -1,5 +1,14 @@
 # Use `tk-toggle` for `Radios`, `Seg` and `/merge-review`'s view switch
 
+## Done (ctbk, 2026-12-27)
+
+Pinned at dist `c34f433`, with the other tk packages. Steps 1–6 as written, with `--tk-tg-options-direction: column` and no margin reset. Beyond them:
+- **`.radios`** also sets `--tk-tg-on-bg: auto`. Without it the dots took tk's `#4a6fa5`, muted beside the `Checklist`s' checkboxes in the browser's own blue. It also sets `line-height: 1.5` on the options: tk's 1.2 drew 19px lines, against Bootstrap's 24px.
+- **`/merge-review`'s buttons** get `line-height: 1.5` too (`.page :global(.tk-tg-option)`), so they're as tall as `Seg`'s were: 25px, not 21.
+- **The date and range presets** stay buttons, and the on/off buttons stay as they are (not `ToggleButton`): neither is in this spec's steps.
+
+Checked: `pnpm tc`; 246 unit tests; the e2e suite (99 passed, including the new Stack by keyboard test in `home-chart.spec.ts` and `merge-review.spec.ts`'s `radio` / `toBeChecked`); the build specs (Home's initial JS 370.6 KB). Screenshots before and after in headless Chromium, light and dark at 1300×1000 and as a Pixel 7. Home's ⚙ panel is pixel-identical within a 2% fuzz. The station page's trips ⚙ panel matches, with its options about 1px lower. `/merge-review?c=4452.01`'s Chart and Anchor match `Seg`, and View now has their look. Keyboard: Tab lands on Stack by's checked radio, ArrowDown picks Region and sets `?s=r`, the next Tab leaves the group, and Shift+Tab comes back to the checked radio.
+
 **Update from the tk session, 2026-12-27:** the pin below is now `f61e2c3`, the newest `dist`. Pin every tk package at that one commit. tk now resets `margin` on options and `width`/`margin` on the legend, so skip the `.tk-tg-option, .tk-tg-legend { margin: 0; }` rule; the Bootstrap question is answered. Disabled options are now `aria-disabled`: still focusable, so their tips open on keyboard focus. The other open questions are answered in `7792415` (below).
 
 **Update from the tk session, 2026-12-27, later:** pin every tk package at `7792415`, the newest `dist`. Both open questions are answered:

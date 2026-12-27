@@ -27,7 +27,7 @@ import { Tip } from "../components/Tip"
 import { PlotDownload } from "../components/PlotDownload"
 import { useCaptureMode } from "../components/OgCapture"
 import MonthRangePicker from "../components/MonthRangePicker"
-import { Radios } from "../components/Radios"
+import { Toggle } from "../components/Toggle"
 import { useIsInView } from "../hooks/useIsInView"
 import { useTheme } from "../contexts/ThemeContext"
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts"
@@ -380,17 +380,19 @@ export default function Home() {
               cb={setRegions}
             />
 
-            <Radios
-              label="Stack by"
+            <Toggle
+              look="dots"
+              className={controlCss.radios}
+              legend="Stack by"
               options={[
-                { label: "None", data: "None" },
-                { label: "Region", data: "Region" },
-                { label: "User Type", data: "User Type" },
-                { label: "Gender", data: "Gender" },
-                { label: "Bike Type", data: "Rideable Type" },
+                { label: "None", value: "None" },
+                { label: "Region", value: "Region" },
+                { label: "User Type", value: "User Type" },
+                { label: "Gender", value: "Gender" },
+                { label: "Bike Type", value: "Rideable Type" },
               ]}
-              cb={setStackBy as (v: StackBy) => void}
-              choice={stackBy}
+              value={stackBy}
+              onChange={setStackBy as (v: StackBy) => void}
             />
 
             <div className={controlCss.control}>
@@ -399,14 +401,16 @@ export default function Home() {
               <Checkbox label="Stack %" checked={stackRelative} cb={setStackRelative} />
             </div>
 
-            <Radios
-              label="Y Axis"
+            <Toggle
+              look="dots"
+              className={controlCss.radios}
+              legend="Y Axis"
               options={[
-                { label: "Rides", data: "Rides" },
-                { label: "Minutes", data: "Ride minutes" },
+                { label: "Rides", value: "Rides" },
+                { label: "Minutes", value: "Ride minutes" },
               ]}
-              cb={setYAxis}
-              choice={yAxis}
+              value={yAxis}
+              onChange={setYAxis}
             />
 
             <Checklist

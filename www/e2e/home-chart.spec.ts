@@ -137,6 +137,25 @@ test.describe('Home chart updates', () => {
   })
 })
 
+test.describe('Home controls', () => {
+  test('Stack by is one tab stop, and ArrowDown picks the next option', async ({ page }) => {
+    await ready(page)
+    const stackBy = page.getByRole('group', { name: 'Stack by' })
+    // Tab from the Region checklist's last box lands on the checked radio, and the next Tab leaves the group
+    await page.getByRole('checkbox', { name: 'NYC' }).focus()
+    await page.keyboard.press('Tab')
+    await expect(stackBy.getByRole('radio', { name: 'None' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(stackBy.getByRole('radio', { name: 'Region' })).toBeChecked()
+    await expect(page).toHaveURL(/[?&]s=r\b/)
+    await expect.poll(async () => legendItems(page), { timeout: 5000 }).toEqual(
+      ['NYC', 'NYC (12mo)', 'HOB', 'HOB (12mo)', 'JC', 'JC (12mo)'],
+    )
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('checkbox', { name: '12mo avg' })).toBeFocused()
+  })
+})
+
 /** Automated captures (page previews, `scrns` `?screenshot` images) frame the
  *  chart at 1200×630: no corner widget, and title + subtitle + plot + legend
  *  fit the frame. Interactive views keep the widget and the image menu. */

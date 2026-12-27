@@ -78,7 +78,7 @@ test('a cluster: members, eras, and c: = Σ members', async ({ page }) => {
 test('a reviewed split decision shows both ids with their own series', async ({ page }) => {
   const d = asset.decisions.find((x) => x.verdict === 'split' && x.ids.includes('233'))!
   await page.goto(`/merge-review?v=decisions&d=${encodeURIComponent(d.key)}`)
-  await expect(page.getByRole('tab', { name: 'Decisions' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('radio', { name: 'Decisions' })).toBeChecked()
   await expect(page.locator('main [class*=detailSub] [class*=chip]')).toHaveText('split')
   await expect(page.locator('main [class*=rationale]')).toHaveText(d.rationale)
   await expect(page.locator('main table code[style]')).toHaveText(d.ids.map((i) => `s:${i}`))
