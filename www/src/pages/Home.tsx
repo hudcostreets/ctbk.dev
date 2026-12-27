@@ -452,6 +452,7 @@ export default function Home() {
           <Tip
             interactive
             placement="bottom"
+            maxWidth="36em"
             content={
               <div className={css.examplesTip}>
                 <ul>

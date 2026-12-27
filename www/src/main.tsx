@@ -1,5 +1,6 @@
 import 'bootstrap/dist/css/bootstrap.css'
 import 'use-kbd/styles.css'
+import 'tk-tooltip/style.css'
 import '../styles/globals.css'
 import { HotkeysProvider, ShortcutsModal, Omnibar, LookupModal, SequenceModal, useHotkeysContext } from 'use-kbd'
 import { ThemeProvider as MuiThemeProvider, createTheme } from "@mui/material"
@@ -21,6 +22,7 @@ import { Box } from "@mui/material"
 import { Footer } from "./components/Footer"
 import { OgCapture } from './components/OgCapture'
 import { PageSectionSpy } from './components/PageSectionSpy'
+import { TitleTooltip, TooltipGroup } from './components/Tip'
 import { pageSections, renameLegacySection } from './lib/pageSections'
 
 // Cloudflare Web Analytics (RUM: page views + Core Web Vitals). Manual
@@ -91,7 +93,9 @@ function AppContent() {
   }, [])
 
   return (
-    <>
+    // Once one tip is open, a neighbor's opens at once: scanning a row of
+    // controls or a column of headers doesn't wait at each.
+    <TooltipGroup>
       <OgCapture />
       {pathname !== '/' && pathname !== '/v2' && pageSections(pathname).length > 0 && <PageSectionSpy key={pathname} />}
       <Suspense fallback={null}>
@@ -129,13 +133,14 @@ function AppContent() {
         isOpen={isModalOpen}
         onClose={closeModal}
         editable
+        TooltipComponent={TitleTooltip}
       />
       <Omnibar />
       <LookupModal />
       <SequenceModal />
       <FlagsPanel />
       <DbgPanel />
-    </>
+    </TooltipGroup>
   )
 }
 

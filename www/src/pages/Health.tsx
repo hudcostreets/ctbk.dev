@@ -6,7 +6,7 @@ import { healthCardSvg } from '../lib/healthCard'
  *  See `specs/gbfs-health-page.md`. */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Tooltip } from '@mui/material'
+import { Tip } from '../components/Tip'
 import type { CSSProperties } from 'react'
 import { localToPageHost } from '../lib/apiBase'
 
@@ -267,12 +267,12 @@ function DriftSparkline({ series }: { series: NonNullable<FeedHealth['drift']>['
   const y = (v: number) => H - PAD - (Math.max(0, v) / vMax) * (H - 2 * PAD)
   const path = series.map(([t, v], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ')
   return (
-    <Tooltip title={`feed drift over last 24h (${series.length} polls); scale max ${vMax}s`} arrow>
+    <Tip content={`feed drift over last 24h (${series.length} polls); scale max ${vMax}s`} arrow>
       <svg width={W} height={H} style={{ display: 'block', opacity: 0.9 }}>
         <line x1={PAD} x2={W - PAD} y1={y(60)} y2={y(60)} stroke="#888" strokeDasharray="3 3" strokeWidth={0.5} />
         <path d={path} fill="none" stroke="#6699cc" strokeWidth={1.2} />
       </svg>
-    </Tooltip>
+    </Tip>
   )
 }
 
@@ -297,7 +297,7 @@ function FeedSection({ feed, generatedAt }: { feed: FeedHealth; generatedAt: num
           status={ok ? 'ok' : 'warn'}
         />
         {drift && (
-          <Tooltip title="poll wall-clock minus the feed's own last_updated — how stale the GBFS payload was when we fetched it" arrow>
+          <Tip content="poll wall-clock minus the feed's own last_updated — how stale the GBFS payload was when we fetched it" arrow>
             <span>
               <Stat
                 label="Feed drift"
@@ -306,7 +306,7 @@ function FeedSection({ feed, generatedAt }: { feed: FeedHealth; generatedAt: num
                 status={drift.latestS < 120 ? 'ok' : drift.latestS < 300 ? 'warn' : 'bad'}
               />
             </span>
-          </Tooltip>
+          </Tip>
         )}
         {drift && <DriftSparkline series={drift.series} />}
       </div>
@@ -706,7 +706,7 @@ function CoverBars({ pyramid }: { pyramid: PyramidCoverStatus }) {
                   const l = pct(Date.parse(s.start))
                   const r = pct(Date.parse(s.end))
                   const seg = (
-                    <Tooltip title={<ShardTip tier={t} seg={s} />} placement="top" arrow enterDelay={150}>
+                    <Tip content={<ShardTip tier={t} seg={s} />} arrow>
                       <div
                         style={{
                           position: 'absolute', top: 0, bottom: 0,
@@ -716,7 +716,7 @@ function CoverBars({ pyramid }: { pyramid: PyramidCoverStatus }) {
                           ...(s.key ? { cursor: 'pointer' } : {}),
                         }}
                       />
-                    </Tooltip>
+                    </Tip>
                   )
                   // Present segments deep-link into the /files browser's
                   // parquet viewer (paginated table of the R2 object).

@@ -1,5 +1,13 @@
 # Use `tk-tooltip` for `Tip`, `SpeedDialTip` and `/health`'s MUI tooltips
 
+## Done (ctbk, 2026-12-27)
+
+Pinned at dist `c34f433` (tk `7276563`), the commit every tk package in ctbk uses. Steps 1–7 as written, without `--tk-tip-z` (tk's 10000 default). Beyond them:
+- **Examples' tip:** `maxWidth="36em"`, and its `<li>`s lost `white-space: nowrap`. At the old 26em cap, the "8 Ave & W 33 St …" line overflowed the box; it did under the old `.tip` too. It now fits on desktop and wraps on a phone.
+- **`/health`'s three tips** keep `arrow`. The shard segments drop `enterDelay={150}` for the `TooltipGroup`'s delay. `HTip` is unchanged.
+
+Checked: `pnpm tc`; 246 unit tests; `pnpm build`; the e2e suite (97 of 98 on the first run; the one failure was `home-chart`'s first test timing out against a cold dev server, and it passed on rerun); the build specs, with Home's initial JS at 370 KB against the 800 KB budget. In headless Chromium, light and dark at 1300×1000, every target in the acceptance list was hovered, its tip cropped, and checked to be topmost at its center: Examples (link navigates), User Type, Gender, the `SpeedDial`'s buttons, the shortcuts modal's footer tip (over the modal), the station states legend, `/health/feed`'s headers, `/health`'s drift stat, sparkline and a shard segment, `/merge-review`'s flag chip, and `/timelapse`'s bin control (over the bar). At Pixel 7 width, tapping opens Examples, User Type and Gender and holds them open (Chrome's compatibility mouse events after a tap), and the links in Examples' and Gender's tips work. No `pinnable` was needed. A first run said otherwise, but only because the check script sent a synthetic `page.mouse.move()` / `click()` in the touch context before tapping, which no phone sends. Not checked: `/files`' parquet cells (`TipRows`) and `/health/feed`'s lost-minutes cells. `cell` isn't used yet.
+
 **Update from the tk session, 2026-12-27:** the pin below is now `f61e2c3`, the newest `dist`. Pin every tk package at that one commit. tk's `--tk-tip-z` now defaults to 10000, above use-kbd's modals, so drop `--tk-tip-z: 3000`: it would now put tips *under* the shortcuts modal. The default is already above timelapse's bar and `StationSearch`'s overlay.
 
 From the tk session (`~/c/hccs/tk`), 2026-12-27. First of three: [`tk-multi-select.md`] and [`tk-toggle.md`] pass this spec's `Tip` in, so do this one first.

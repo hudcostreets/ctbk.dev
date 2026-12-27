@@ -120,6 +120,9 @@ importers:
       react-router-dom:
         specifier: ^6.30.6
         version: 6.30.6(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      tk-tooltip:
+        specifier: github:hudcostreets/tk#c34f433b09540da9749d9f98f8d1e78366718b54&path:/js/packages/tk-tooltip
+        version: https://codeload.github.com/hudcostreets/tk/tar.gz/c34f433b09540da9749d9f98f8d1e78366718b54#path:/js/packages/tk-tooltip(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       uplot:
         specifier: ^1.6.32
         version: 1.6.32
@@ -3956,8 +3959,8 @@ packages:
       react:
         optional: true
 
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0#path:/js/packages/pyrmts:
-    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0}
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5#path:/js/packages/pyrmts:
+    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5}
     version: 0.0.0
     peerDependencies:
       react: '>=18'
@@ -3965,8 +3968,8 @@ packages:
       react:
         optional: true
 
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5#path:/js/packages/pyrmts:
-    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5}
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/7b1986960929696a9918e32a1691e28d51c616bd#path:/js/packages/pyrmts:
+    resolution: {path: /js/packages/pyrmts, tarball: https://codeload.github.com/runsascoded/pyrmts/tar.gz/7b1986960929696a9918e32a1691e28d51c616bd}
     version: 0.0.0
     peerDependencies:
       react: '>=18'
@@ -4443,6 +4446,13 @@ packages:
 
   tinyqueue@3.0.0:
     resolution: {integrity: sha512-gRa9gwYU3ECmQYv3lslts5hxuIa90veaEcxDYuu3QGOIAEM2mOZkVHp48ANJuu1CURtRdHKUBY5Lm1tHV+sD4g==}
+
+  tk-tooltip@https://codeload.github.com/hudcostreets/tk/tar.gz/c34f433b09540da9749d9f98f8d1e78366718b54#path:/js/packages/tk-tooltip:
+    resolution: {path: /js/packages/tk-tooltip, tarball: https://codeload.github.com/hudcostreets/tk/tar.gz/c34f433b09540da9749d9f98f8d1e78366718b54}
+    version: 0.0.0
+    peerDependencies:
+      react: ^18.2.0 || ^19.0.0
+      react-dom: ^18.2.0 || ^19.0.0
 
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
@@ -9174,21 +9184,21 @@ snapshots:
 
   pyrmts-geo@https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5#path:/js/packages/pyrmts-geo(react@18.3.1):
     dependencies:
-      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0#path:/js/packages/pyrmts(react@18.3.1)
+      pyrmts: https://codeload.github.com/runsascoded/pyrmts/tar.gz/7b1986960929696a9918e32a1691e28d51c616bd#path:/js/packages/pyrmts(react@18.3.1)
       s2js: 1.44.0
-    optionalDependencies:
-      react: 18.3.1
-
-  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/0bbd2d8a5320ab561e6c7f611c0146ee5531c8b0#path:/js/packages/pyrmts(react@18.3.1):
-    dependencies:
-      hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
-      yaml: 2.9.1
     optionalDependencies:
       react: 18.3.1
 
   pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/55825c1b0548732f93f753f9cf2eddd85eb23da5#path:/js/packages/pyrmts(react@18.3.1):
     dependencies:
       hyparquet: 1.26.0
+      yaml: 2.9.1
+    optionalDependencies:
+      react: 18.3.1
+
+  pyrmts@https://codeload.github.com/runsascoded/pyrmts/tar.gz/7b1986960929696a9918e32a1691e28d51c616bd#path:/js/packages/pyrmts(react@18.3.1):
+    dependencies:
+      hyparquet: https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753
       yaml: 2.9.1
     optionalDependencies:
       react: 18.3.1
@@ -9861,6 +9871,12 @@ snapshots:
       picomatch: 4.0.7
 
   tinyqueue@3.0.0: {}
+
+  tk-tooltip@https://codeload.github.com/hudcostreets/tk/tar.gz/c34f433b09540da9749d9f98f8d1e78366718b54#path:/js/packages/tk-tooltip(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+    dependencies:
+      '@floating-ui/react': 0.27.20(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
 
   trim-lines@3.0.1: {}
 
