@@ -13,15 +13,15 @@ Survey done against `h/main` at `b1e6e842`; local `main` is 58 commits behind it
 
 ## Pin
 
-ctbk has no tk packages yet. Pin every tk package at dist `c34f433` (tk `7276563`), one commit for all:
+Pin every tk package at dist `9a03fd0` (tk `955b9eb`), one commit for all, moving ctbk's `tk-cfw` and `tk-tooltip` from `c34f433` with them. Once on it, drop ctbk's own touch pin hints: tk-tooltip's defaults under `(pointer: coarse)` now say "tap".
 
 ```
-"tk-replay": "github:hudcostreets/tk#c34f433b09540da9749d9f98f8d1e78366718b54&path:/js/packages/tk-replay"
+"tk-replay": "github:hudcostreets/tk#9a03fd05bbbe854ea368dc5a9223fc6b3f965ca0&path:/js/packages/tk-replay"
 ```
 
 This supersedes the pins in the four other tk specs waiting here: `tk-tooltip.md`, `tk-toggle.md`, `tk-multi-select.md` and `tk-rows-read.md` say `f61e2c3` or `7792415`. Whichever lands first sets the pin, and the rest follow it.
 
-Peers: `@deck.gl/core`, `@deck.gl/geo-layers` and `@deck.gl/layers` at `^9.4.0`, and react 18 or 19. ctbk has them all. tk-replay depends on mediabunny (MPL-2.0), which loads only from `tk-replay/record`.
+Peers: `@deck.gl/core`, `@deck.gl/geo-layers` and `@deck.gl/layers` at `^9.4.0`, and react 18 or 19. ctbk has them all. Recording moved to `tk-movie` (see `specs/tk-movie.md`), so tk-replay has no dependencies of its own.
 
 ## Part 1: the ride animation on tk-replay
 
@@ -95,33 +95,9 @@ What stays in ctbk:
 
 Error messages become `Seek to <tt>: <stage> timed out after …: {…}` for tk's stages. Wrap them with the frame index if anything reads `Frame <i>:`.
 
-## Part 2: export in the browser (MovieStudio)
+## Part 2: moved
 
-`tk-replay/record`'s `recordMovie` seeks each frame and has the site draw it onto a canvas of the video's size. It encodes with WebCodecs into an MP4 (H.264), or a WebM where H.264 isn't encodable. It needs no server, sign-in, queue or AWS. MovieStudio already previews an iframe of `/timelapse?mv…` at the export size, scaled to fit, which is the setup it needs.
-
-- **`__tl.draw(ctx)`** in movie mode paints the frame shown onto a 2D context the size of the video:
-  - the background;
-  - `drawCanvases(ctx, [map.getCanvas(), overlay.getCanvas()])`. The map already has `preserveDrawingBuffer` in `mv` (`GLMap`'s `canvasContextAttributes`). Deck's overlay canvas (`interleaved: false`) preserves by default.
-  - the header ctbk shows as HTML: the title and dates, `DayClock`, the sparkline and its cursor, the bike legend, and the map's attribution, which the tile licenses require.
-
-  Draw text and the sparkline's polyline with canvas 2D, from the data the header renders from. Parts that don't change between frames (title, legend) can be rasterized once and blitted each frame. Rasterizing the whole header per frame (SVG `foreignObject`) would look exact but costs tens of milliseconds a frame, and the fonts must be embedded.
-- **Pixel ratio 1 in `mv`.** Set MapLibre's `pixelRatio: 1` and the overlay's `useDevicePixels: 1`, so the canvases are the export size on any screen. That's what render-timelapse's default `deviceScaleFactor` of 1 gives now. On a 2× screen it's a quarter of the drawing.
-- **Export in this browser**, beside **Export MP4**, where `canRecord(width, height)` is true:
-
-  ```ts
-  const { recordMovie, saveMovie } = await import('tk-replay/record')
-  const tl = iframe.current!.contentWindow!.__tl!
-  const video = await recordMovie({
-    times: Array.from({ length: tl.frames }, (_, i) => i),   // __tl.seek takes frame indices
-    seek: i => tl.seek(i),
-    draw: ctx => tl.draw(ctx),
-    width, height, fps: tl.fps,
-    onProgress: (done, total) => …, signal,
-  })
-  ```
-  - While it records, stop MovieStudio's own preview seeks and freeze the iframe's pan and zoom (`pv`): seeks chain, and a camera move mid-recording would show in the video.
-  - Show progress and Cancel (an `AbortController`), then a `<video>` preview and Save (`saveMovie`, or `<a download>` on an object URL).
-- **The hosted pipeline stays** (Ryan, 2026-12-27). That's the Worker with sign-in and quotas, the Lambda gateway and Batch Spot renderer, on `ctbk-movies-preview` only, waiting on a Google OAuth client. Export in the browser sits beside it, for what a visitor's machine can encode. The server covers long or 4K movies, slow machines, and links to share. tk is looking at factoring the hosted pipeline, its IaC included, so njt can use it too; until then, change it in ctbk as needed.
+Export in the browser, and the hosted pipeline, are now `specs/tk-movie.md`. Recording moved from `tk-replay/record` to a new tk package, `tk-movie`, with one movie-mode contract every exporter shares.
 
 ## Acceptance
 
@@ -135,8 +111,3 @@ Error messages become `Seek to <tt>: <stage> timed out after …: {…}` for tk'
   - switch tabs for 30 s while it plays: on return it carries on from about where it was;
   - color by bike and by user;
   - a long ride fades.
-- **Part 2:** record a 10 s preview range in MovieStudio at 1080×1080.
-  - The video is 10 s at 1080×1080.
-  - Its frames match the local renderer's for the same query, away from the header.
-  - Cancel works.
-  - Report what Safari and Firefox give.
