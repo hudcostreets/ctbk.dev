@@ -93,6 +93,35 @@ test.describe('Station page', () => {
     expect(new URL(page.url()).searchParams.get('hd')).toBe('d')
   })
 
+  test.describe('availability window steps', () => {
+    // `r` encodes the window end in local time; pin the zone and the clock so
+    // the stepped windows are exact.
+    test.use({ timezoneId: 'America/New_York' })
+
+    test('◀ / ▶ move the window a week at a time; ▶ back to now returns to Latest', async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-12-20T15:30:20Z'))  // 10:30 ET
+      await page.goto('/s/herkimer+eastern')
+      const prev = page.getByRole('button', { name: 'Previous 7d' })
+      const next = page.getByRole('button', { name: 'Next 7d' })
+      const latest = page.getByRole('button', { name: 'Latest' })
+      const r = () => new URL(page.url()).searchParams.get('r')
+      await expect(next).toBeDisabled()
+      await expect(latest).toHaveAttribute('aria-pressed', 'true')
+
+      await prev.click()
+      await expect.poll(r).toBe('261213T1030')
+      await prev.click()
+      await expect.poll(r).toBe('261206T1030')
+      await expect(latest).toHaveAttribute('aria-pressed', 'false')
+      await next.click()
+      await expect.poll(r).toBe('261213T1030')
+      await next.click()
+      await expect.poll(r).toBe(null)
+      await expect(next).toBeDisabled()
+      await expect(latest).toHaveAttribute('aria-pressed', 'true')
+    })
+  })
+
   for (const [from, to] of [
     ['/s/lafayette-ave-classon-ave', '/s/lafayette+classon'],
     ['/s/4452.01', '/s/lafayette+classon'],

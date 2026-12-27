@@ -182,6 +182,33 @@ export function rangeToUnixSeconds(range: TimeRange): [fromS: number, toS: numbe
   return [Math.floor(fromMs / 1000), Math.floor(toMs / 1000)]
 }
 
+/** A window ending within this much of now counts as Latest (matches drag-pan's snap). */
+export const LATEST_SNAP_MS = 10 * MIN_MS
+
+/** End of `range` in ms: its timestamp, else `nowMs` floored to the minute (Latest). */
+export function rangeEndMs(range: TimeRange, nowMs: number): number {
+  return range.timestamp?.getTime() ?? floor(nowMs / MIN_MS) * MIN_MS
+}
+
+/**
+ * Move `range` one window earlier (`dir = -1`) or later (`dir = 1`), keeping its duration. Stepping back
+ * stops flush against `minMs` (the start of the data), if given; stepping forward to within
+ * `LATEST_SNAP_MS` of now returns Latest mode.
+ */
+export function stepRange(range: TimeRange, dir: -1 | 1, nowMs: number, minMs?: number): TimeRange {
+  const { duration } = range
+  let end = rangeEndMs(range, nowMs) + dir * duration
+  if (dir < 0 && minMs != null) end = Math.max(end, minMs + duration)
+  if (dir > 0 && end >= nowMs - LATEST_SNAP_MS) return { timestamp: null, duration }
+  return { timestamp: new Date(end), duration }
+}
+
+/** Whether `stepRange(range, dir, …)` would move the window. */
+export function canStepRange(range: TimeRange, dir: -1 | 1, nowMs: number, minMs?: number): boolean {
+  if (dir > 0) return range.timestamp !== null
+  return minMs == null || rangeEndMs(range, nowMs) - range.duration > minMs
+}
+
 /** Human-readable `TimeRange` summary (e.g. "Latest · 3d" or "Nov 23, 2025 04:32 · 1d3h"). */
 export function formatTimeRange(range: TimeRange): string {
   const dur = encodeDuration(range.duration)

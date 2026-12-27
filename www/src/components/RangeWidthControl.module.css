@@ -52,3 +52,36 @@
     font-weight: 600;
     cursor: default;
 }
+
+.steps {
+    display: inline-flex;
+}
+.step {
+    padding: 0.25em 0.6em;
+    border: 1px solid rgba(127, 127, 127, 0.4);
+    background: transparent;
+    font-size: 0.9em;
+    line-height: 1.5;
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+    touch-action: manipulation;
+}
+.step:first-child {
+    border-radius: 4px 0 0 4px;
+}
+.step:last-child {
+    border-radius: 0 4px 4px 0;
+    border-left: none;
+}
+.step:hover:not(:disabled) {
+    background: rgba(127, 127, 127, 0.1);
+}
+.step:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+.step:focus-visible {
+    outline: 2px solid rgba(25, 118, 210, 0.6);
+    outline-offset: 1px;
+}

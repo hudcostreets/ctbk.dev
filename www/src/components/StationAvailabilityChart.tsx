@@ -31,6 +31,10 @@ interface Props {
    *  aren't empty while dragging. */
   visibleFromS?: number
   visibleToS?: number
+  /** Earliest x (unix seconds) a drag can reach: the start of the data, not
+   *  of `rows` — a drag past the loaded rows shows blank until the release
+   *  refetches. Absent → the first row. */
+  clampMinS?: number
   /** When `rows` are pre-binned aggregates from `/api/totals` (not raw
    *  1-min polls), bin width in seconds. Used to label the tooltip with
    *  the bin's time range. Absent → tooltip uses point timestamp. */
@@ -88,7 +92,7 @@ function smoothRow(r: AvailabilityRow, capacity: number) {
 const SERIES_KEYS = ['classic', 'ebike', 'docks', 'disabled', 'pending'] as const
 type SeriesKey = (typeof SERIES_KEYS)[number]
 
-export default function StationAvailabilityChart({ rows, capacity, height = 400, onPan, visibleFromS, visibleToS, binS }: Props) {
+export default function StationAvailabilityChart({ rows, capacity, height = 400, onPan, visibleFromS, visibleToS, clampMinS, binS }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
@@ -262,16 +266,12 @@ export default function StationAvailabilityChart({ rows, capacity, height = 400,
   }
   const onLegendDoubleClick = () => setVisible(null)
 
-  // Clamp drag to the fetched data's extents — user can't pan past the
-  // earliest row or into the future beyond `now`. Prevents exposing the
-  // data-retention gap (`HOT_DAYS_RETAIN=7` on the backend) via drag.
-  const clampMinS = rows.length ? rows[0].polled_at : undefined
-  const clampMaxS = Math.floor(Date.now() / 1000)
+  // A drag can't go before the start of the data or past `now`.
   useDragPan(plotRef, containerRef, {
     enabled: !!onPan,
     onPan: (minS, maxS) => onPan?.(minS, maxS),
-    clampMinS,
-    clampMaxS,
+    clampMinS: clampMinS ?? (rows.length ? rows[0].polled_at : undefined),
+    clampMaxS: Math.floor(Date.now() / 1000),
   })
 
   // Sync x-scale to the visible window when it changes (preset-button click,

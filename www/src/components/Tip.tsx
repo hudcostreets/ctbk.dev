@@ -26,9 +26,12 @@ export interface TipProps {
    *  content). Off by default — most tips are read-only. */
   interactive?: boolean
   delay?: number
+  /** Open on mouse hover only, not on a tap: for controls whose label says
+   *  it all, where a tip left open after a tap would cover its neighbors. */
+  mouseOnly?: boolean
 }
 
-export function Tip({ content, children, placement = 'top', interactive = false, delay = 120 }: TipProps) {
+export function Tip({ content, children, placement = 'top', interactive = false, delay = 120, mouseOnly = false }: TipProps) {
   const [open, setOpen] = useState(false)
   const { refs, floatingStyles, context } = useFloating({
     open,
@@ -39,6 +42,7 @@ export function Tip({ content, children, placement = 'top', interactive = false,
   })
   const hover = useHover(context, {
     move: false,
+    mouseOnly,
     delay: { open: delay, close: 0 },
     ...(interactive ? { handleClose: safePolygon() } : {}),
   })

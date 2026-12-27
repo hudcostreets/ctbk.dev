@@ -160,19 +160,22 @@ function StationDetailPage() {
   const isLatestMode = rangeTimestampMs === null
   // Latest mode tracks "now" as a ticking state (minute-quantized so the
   // query key advances in whole steps, not per render): a 60s interval
-  // matches the liveRefresh refetch cadence, and a visibilitychange
+  // matches the liveRefresh refetch cadence (windows up to
+  // `LIVE_REFRESH_MAX_MS`; a wider chart's end would move every minute and
+  // refetch the station-state panel for nothing), and a visibilitychange
   // handler catches long-backgrounded tabs immediately on return —
   // browsers throttle hidden-tab timers, which previously left the
   // window end frozen at mount-time "now" (stale-tab bug).
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const ticking = isLatestMode && rangeDuration <= LIVE_REFRESH_MAX_MS
   useEffect(() => {
     if (!isLatestMode) return
     const tick = () => setNowMs(Date.now())
-    const iv = setInterval(tick, 60_000)
+    const iv = ticking ? setInterval(tick, 60_000) : undefined
     const onVis = () => { if (document.visibilityState === 'visible') tick() }
     document.addEventListener('visibilitychange', onVis)
     return () => { clearInterval(iv); document.removeEventListener('visibilitychange', onVis) }
-  }, [isLatestMode])
+  }, [isLatestMode, ticking])
   const { fromS, toS } = useMemo(() => {
     const toMs = rangeTimestampMs ?? Math.floor(nowMs / 60_000) * 60_000
     const wantFrom = Math.floor((toMs - rangeDuration) / 1000)
@@ -204,7 +207,9 @@ function StationDetailPage() {
   // Availability hook: always calls `/api/totals?metric=all&bin=…`. Worker
   // routes the request through the right tier (mo1/d1/h1/raw) for the chosen
   // bin. `liveRefresh` flips on a 60s TSQ refetch interval in Latest mode so
-  // newly-polled values bubble in without a manual reload.
+  // newly-polled values bubble in without a manual reload — for windows up to
+  // `LIVE_REFRESH_MAX_MS` only: a new minute barely moves a wider chart, and
+  // refetching (and redrawing) a year of bins every minute stalls phones.
   //
   // `availViewportPx` is the *chart container's* width, observed via
   // `ResizeObserver` on `chartContainerRef`. Used by `pickAvailBinAuto` to
@@ -234,7 +239,7 @@ function StationDetailPage() {
     availSrc,
     info?.gbfs_station_id, bufFromS, bufToS, availViewportPx, info?.capacity ?? null,
     binMs > 0 ? Math.floor(binMs / 1000) : undefined,
-    isLatestMode,
+    isLatestMode && rangeDuration <= LIVE_REFRESH_MAX_MS,
   )
   const data = rangeQuery.data ?? null
   const error = rangeQuery.error ? String(rangeQuery.error) : null
@@ -387,45 +392,67 @@ function StationDetailPage() {
   }, [manifest, retired, info?.last_seen])
   const effMapMonth = mapMonth ?? defaultMapMonth
 
-  // (Re)load stations + pair data when the map month changes
+  // (Re)load the month's stations when the map month changes
   useEffect(() => {
     if (!manifest || !effMapMonth) return
     const stationsUrl = manifest.stations[effMapMonth]
-    const pairsUrl = manifest.pairs[effMapMonth]
     if (!stationsUrl) return
     setStations(null)
-    setPairCounts(null)
     // The default month can change once `info` arrives (a retired station's
     // last month); drop a superseded month's late response.
     let stale = false
-    Promise.all([
-      fetch(stationsUrl).then((r) => r.json()),
-      pairsUrl ? fetch(pairsUrl).then((r) => r.json()) : Promise.resolve(null),
-    ])
-      .then(([stationsData, pairsData]) => {
-        if (stale) return
-        setStations(stationsData)
-        if (pairsData) {
-          // Pairs use index keys; convert to ID keys
-          const stationIds = Object.keys(stationsData)
-          const idx2id: Record<string, string> = {}
-          stationIds.forEach((sid, idx) => { idx2id[idx.toString()] = sid })
-          const converted: StationPairCounts = {}
-          for (const [srcIdx, dsts] of Object.entries(pairsData as Record<string, Record<string, number>>)) {
-            const srcId = idx2id[srcIdx]
-            if (!srcId) continue
-            converted[srcId] = {}
-            for (const [dstIdx, count] of Object.entries(dsts)) {
-              const dstId = idx2id[dstIdx]
-              if (dstId) converted[srcId][dstId] = count
-            }
-          }
-          setPairCounts(converted)
-        }
-      })
-      .catch((err) => console.warn('Failed to load month data:', err))
+    fetch(stationsUrl)
+      .then((r) => r.json())
+      .then((stationsData: Stations) => { if (!stale) setStations(stationsData) })
+      .catch((err) => console.warn('Failed to load month stations:', err))
     return () => { stale = true }
   }, [manifest, effMapMonth])
+
+  // The month's station pairs (every station's destinations, ~1.5 MB
+  // compressed) only draw the map's destination lines, and the map sits below
+  // the charts: fetch them once the user scrolls the map near the viewport, or
+  // points at it. Not an `IntersectionObserver`: while the sections above load,
+  // the map renders near the top of the page, then drops ~1000px in steps.
+  const [mapEl, setMapEl] = useState<HTMLElement | null>(null)
+  const [mapNear, setMapNear] = useState(false)
+  useEffect(() => {
+    if (mapNear || !mapEl) return
+    const onScroll = () => { if (mapEl.getBoundingClientRect().top < window.innerHeight + 400) setMapNear(true) }
+    const onEnter = () => setMapNear(true)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    mapEl.addEventListener('pointerenter', onEnter)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      mapEl.removeEventListener('pointerenter', onEnter)
+    }
+  }, [mapEl, mapNear])
+  useEffect(() => {
+    setPairCounts(null)
+    if (!mapNear || !manifest || !effMapMonth || !stations) return
+    const pairsUrl = manifest.pairs[effMapMonth]
+    if (!pairsUrl) return
+    let stale = false
+    fetch(pairsUrl)
+      .then((r) => r.json())
+      .then((pairsData: Record<string, Record<string, number>>) => {
+        if (stale) return
+        // Pairs use index keys; convert to ID keys
+        const idx2id = Object.keys(stations)
+        const converted: StationPairCounts = {}
+        for (const [srcIdx, dsts] of Object.entries(pairsData)) {
+          const srcId = idx2id[+srcIdx]
+          if (!srcId) continue
+          converted[srcId] = {}
+          for (const [dstIdx, count] of Object.entries(dsts)) {
+            const dstId = idx2id[+dstIdx]
+            if (dstId) converted[srcId][dstId] = count
+          }
+        }
+        setPairCounts(converted)
+      })
+      .catch((err) => console.warn('Failed to load month pairs:', err))
+    return () => { stale = true }
+  }, [mapNear, manifest, effMapMonth, stations])
 
   // Sorted list of available months (newest first)
   const availableMonths = useMemo(() => {
@@ -552,7 +579,7 @@ function StationDetailPage() {
           {/* Clicking "Latest" while already tracking still kicks `nowMs` so a
               stale window jumps forward immediately (setRange alone would
               no-op — the param value is unchanged). */}
-          <RangeWidthControl value={range} onChange={(r) => { if (r.timestamp === null) setNowMs(Date.now()); setRange(r) }} />
+          <RangeWidthControl value={range} minMs={GENESIS_S * 1000} onChange={(r) => { if (r.timestamp === null) setNowMs(Date.now()); setRange(r) }} />
           <BinSelect
             value={binMs > 0 ? binMs : undefined}
             onChange={(ms) => setBinMs(ms ?? 0)}
@@ -602,6 +629,7 @@ function StationDetailPage() {
                   capacity={info?.capacity ?? null}
                   visibleFromS={fromS}
                   visibleToS={toS}
+                  clampMinS={GENESIS_S}
                   binS={data.binS}
                   onPan={onAvailPan}
                 />
@@ -659,6 +687,7 @@ function StationDetailPage() {
       {mapCenter && mapShortName && (
         <>
           <Box id="map"
+            ref={setMapEl}
             sx={{
               height: mapHeight,
               width: '100%',
@@ -951,3 +980,5 @@ function StationDetailPage() {
  *  of any GBFS-availability query — older data simply doesn't exist). The
  *  compactor + backfill cover data from 2026-04-07 onward. */
 const GENESIS_S = Math.floor(new Date('2026-04-07T00:00:00Z').getTime() / 1000)
+/** Widest window that refetches every minute in Latest mode. */
+const LIVE_REFRESH_MAX_MS = 24 * 60 * 60 * 1000
