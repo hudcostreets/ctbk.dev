@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { GitHubIcon, HealthIcon, R2Icon, BlueskyIcon, PipelineIcon, HomeIcon, ChangesIcon } from './icons'
+import { GitHubIcon, HealthIcon, R2Icon, BlueskyIcon, PipelineIcon, HomeIcon, ChangesIcon, TimelapseIcon } from './icons'
 import css from './Footer.module.css'
 
 interface FooterProps {
@@ -26,6 +26,10 @@ export function Footer({ showPipeline = true, showHome = false }: FooterProps) {
           Pipeline: <PipelineIcon className={`${css.icon} ${css.pipeline}`} />
         </Link>
       )}
+      {/* Every ride as a moving dot (`anim=1`), on the latest day with data. */}
+      <Link to="/timelapse?anim=1" className={css.item}>
+        Timelapse: <TimelapseIcon className={`${css.icon} ${css.timelapse}`} />
+      </Link>
       <Link to="/changes" className={css.item}>
         Changes: <ChangesIcon className={`${css.icon} ${css.changes}`} />
       </Link>

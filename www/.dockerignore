@@ -223,6 +223,7 @@
 !src/components/icons/R2.tsx
 !src/components/icons/S3.tsx
 !src/components/icons/Shift.tsx
+!src/components/icons/Timelapse.tsx
 !src/components/icons/index.ts
 !src/components/parquetCells.module.css
 !src/components/parquetCells.tsx

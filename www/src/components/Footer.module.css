@@ -32,6 +32,7 @@
 .pipeline { color: #526b83; }
 .health { color: #16845b; }
 .changes { color: #c2185b; }
+.timelapse { color: #00897b; }
 .author { color: #1185fe; }
 
 :global([data-theme="dark"]) .home { color: #6cb4ee; }
@@ -39,3 +40,4 @@
 :global([data-theme="dark"]) .pipeline { color: #a0b8cc; }
 :global([data-theme="dark"]) .health { color: #4cce9a; }
 :global([data-theme="dark"]) .changes { color: #f48fb1; }
+:global([data-theme="dark"]) .timelapse { color: #4db6ac; }
