@@ -304,8 +304,6 @@
 !src/query/flowRoutes.test.ts
 !src/query/flowRoutes.ts
 !src/query/mergeReview.ts
-!src/query/movieCapture.test.ts
-!src/query/movieCapture.ts
 !src/query/movieExport.ts
 !src/query/movieStudio.test.ts
 !src/query/movieStudio.ts

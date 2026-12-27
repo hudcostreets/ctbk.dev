@@ -1,5 +1,39 @@
 # Adopt `tk-replay` for the ride animation, and export movies in the browser
 
+## Done (ctbk, 2026-12-27): Part 1
+
+Every tk package is pinned at dist `5e70c89` (tk `1ee602f`), which adds `useReplayClock`'s `tRef` and documents the two points below. Part 2 is `specs/tk-movie.md`, not started.
+
+- **Paths.** `ridePaths` returns `{ steady, fading }`. Each is `{ paths, flags, routed }`: a tk `Paths` from `bucket - trail`, with one flags byte and one routed byte per path. Rides with flag bit 2 go in `fading`. The selection, the route choice, `pathTimes` and the round-trip loops are unchanged. `rideHead` is gone; `headsAt` reuses last frame's `Heads`, held in a ref, and the memo keys on the moment.
+- **Layers.** `movingRideLayers(rides, steadyColors, heads, seconds, trail, colorBy)` returns `[steadyTrails, fadingTrails, steadyHeads, fadingHeads]`, with the `replayLayers` options above. `ridePathColors` is memoized per bucket and color mode. The fading rides' trail and head colors are rebuilt each frame. `_pathType` is left at tk's `'open'`: `null` changed no frame for the better.
+- **The clock.** `useReplayClock` replaces ctbk's rAF driver. It returns `[t, setT, tRef]`:
+  - ctbk's synchronous reads (`commitT`, play, pause and step, `tDay`, `editLinked`) use `tRef.current`;
+  - every write goes through `setT` (the scrubber, the bin effect, the movie seek);
+  - `next` ends at `iEnd`, `loop` is `iStart` with loop on, and `onEnd` sets `t` to `iEnd`, pauses and writes `t` to the URL;
+  - `ready` is a function that reads `clockReady` / `readyRef` each frame.
+
+  At first only `advance` was taken: `useReplayClock` owned `t` with no way to read it synchronously, which tk added in `1ee602f`. One more effect of the 100 ms cap: a frame slower than 100 ms counts as 100 ms, so heavy frames slow playback down instead of skipping ahead. In headless Chromium with SwiftShader, 2 s at `sp=8` moved 12–13 frames. Movie exports aren't affected, since they seek.
+- **Movie seek.** `useMovieSeek`, with `ready(t)` as above. `GLMap`'s `onAfterRender` now passes the layers deck drew, recorded where `DeckOverlay` hands them to the overlay. `Timelapse` reports `onFrame(t)` only when those are the layers its last ready render made for `t`, and `null` otherwise. Two cases needed handling:
+  - A frame's layers can be the very objects drawn while its data loaded (e.g. waiting on the movie's totals). deck doesn't draw unchanged layers again, so when they become ready and are already drawn, the layout effect calls `onFrame(t)` itself. Otherwise the deck stage would wait out its timeout.
+  - The map mounting sets state, so a render reruns tk's map-stage check.
+
+  tk took this case into `useMovieSeek`'s README and `onFrame`'s JSDoc as the rule, rather than changing the API: identity breaks for sites that make new layer objects each render.
+
+  The pre-stages use tk's `stage`. `query/movieCapture.ts` and its test are gone. Errors read `Frame <i>: Seek to <tt>: <stage> timed out after …` and `Frame <i>: totals data timed out after …`; nothing parses them.
+
+### Checked
+
+- **Frames, before and after.** Movie-mode frames 0, 225, …, 1575 and 1799 of `/timelapse?anim=1&mv=1&b=1m&d=250610-250610&t=250610T1800&len=60`, with and without `flow=routes`, plus four frames with `clr=user`. Captured with `__tl.seek(i)` in headless Chromium with SwiftShader, at 1080×1080; the "before" frames repeat byte for byte across runs.
+  - Ride counts match in every frame.
+  - The images differ in 36–5,000 pixels a frame (of 1.17M), nearly all by 1–2 levels. Up to about 60 a frame differ by more than 32, all single pixels at the edge of a trail or dot. That fits the times now being Float32 seconds after the bucket's start instead of seconds of the day.
+  - No difference shows at round-trip loops or long rides.
+- **Playback** (Playwright, headless Chromium), with `advance` and again with `useReplayClock`: play and pause write `t`; next and previous step a minute; the scrubber seeks; loop wraps 23:55 → 00:0x; without loop it stops at 23:59 and writes `t`.
+- **The background tab:** a 30 s gap between frames (Playwright's fake clock) moves 1 frame at `sp=8`. The old clock moved 240.
+- **Movie frames with `useReplayClock`** are byte-identical to those with `advance`, all 18.
+- **e2e flakes:** in three full runs on the final code, the movie-capture test in `timelapse.spec.ts` timed out twice at its 30 s test timeout, waiting for the first seek. Before these changes it passed every full run. It passed 12 of 12 repeated four at a time, and 66 of 66 in a run of the map-heavy specs (`timelapse`, `ride-animation`, `movie-studio`, `station-map-gl`, `page-previews`) three times over, at a load average of 14.5. The rest were one-offs: `movie-studio`, during a Vite dependency reload; the movie-length text box test, which then passed 8 of 8; and `page-previews`, as before these changes.
+- **Tests:** unit tests for the `Paths` layout, per-vertex colors, layer order, active and routed counts, and the fade (alpha 115 halfway through a 3 h ride). `pnpm tc`, 246 unit tests, 100 e2e tests, and the build specs (Home's initial JS unchanged, 373.7 KB) pass.
+- **Not checked:** the user's real Chrome. The HCCSx window doesn't render for the extension here, so every browser check above ran in Playwright.
+
 From tk's session, 2026-12-27. tk-replay holds what njt's bus replay and ctbk's ride animation share:
 - typed-array paths and their heads at a moment;
 - the trail and head layers;

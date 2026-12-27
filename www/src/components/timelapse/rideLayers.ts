@@ -1,13 +1,49 @@
-import { TripsLayer } from '@deck.gl/geo-layers'
-import { ScatterplotLayer } from '@deck.gl/layers'
+import { headsAt, replayLayers, type Heads, type Paths } from 'tk-replay'
 import { routeGeometry, type RouteSample } from '../../query/flowRoutes'
 import type { LoadedRideDay } from '../../query/useRideAnimation'
+import type { Layer } from '@deck.gl/core'
 
-export interface MovingRide {
-  path: [number, number][]
-  times: number[]
-  flags: number
-  routed?: boolean
+const { max, round } = Math
+
+/** One bucket's rides as tk `Paths` (seconds after `paths.from`, in the day's base), with each path's ride flags and
+ *  whether it follows an inferred route. */
+export interface RidePaths {
+  paths: Paths
+  flags: Uint8Array
+  routed: Uint8Array
+}
+
+/** A bucket's rides, split: rides capped at 3h (flag bit 2) fade over their duration, so their colors change each
+ *  frame; the rest keep theirs for the bucket. */
+export interface RideBucket {
+  steady: RidePaths
+  fading: RidePaths
+}
+
+/** Fills `RidePaths` one ride at a time. */
+class PathsBuilder {
+  offsets = [0]
+  times: number[] = []
+  positions: number[] = []
+  flags: number[] = []
+  routed: number[] = []
+  constructor(readonly from: number) {}
+  add(path: readonly [number, number][], times: readonly number[], flags: number, routed: boolean) {
+    for (let i = 0; i < path.length; i++) {
+      this.times.push(times[i] - this.from)
+      this.positions.push(path[i][0], path[i][1])
+    }
+    this.offsets.push(this.times.length)
+    this.flags.push(flags)
+    this.routed.push(routed ? 1 : 0)
+  }
+  build(): RidePaths {
+    return {
+      paths: { from: this.from, offsets: Uint32Array.from(this.offsets), times: Float32Array.from(this.times), positions: Float64Array.from(this.positions) },
+      flags: Uint8Array.from(this.flags),
+      routed: Uint8Array.from(this.routed),
+    }
+  }
 }
 
 export const BIKE_COLORS = { electric: [202, 170, 255], classic: [80, 160, 255], unknown: [160, 160, 160] } as const
@@ -50,15 +86,19 @@ export function pathTimes(path: [number, number][], start: number, end: number):
   return lengths.map((length) => start + (end - start) * length / total)
 }
 
-/** Geometry is held for a 15-minute clock bucket; currentTime moves on the GPU. */
-export function ridePaths(day: LoadedRideDay, bucket: number, trail: number, routes?: RouteSample, midnight = 0): MovingRide[] {
+/** Geometry is held for a 15-minute clock bucket; the clock moves on the GPU. Times count from `bucket - trail`, so
+ *  Float32 keeps them to well under a millisecond. */
+export function ridePaths(day: LoadedRideDay, bucket: number, trail: number, routes?: RouteSample, midnight = 0): RideBucket {
   const { rides: r, stations } = day
-  const paths: MovingRide[] = []
+  const from = bucket - trail
+  const steady = new PathsBuilder(from)
+  const fading = new PathsBuilder(from)
   const lookup = new Map(routes?.pairs.map((p) => [JSON.stringify([p.source, p.destination]), p.routes]))
   for (let i = 0; i < r.starts.length; i++) {
     const start = r.starts[i]
     const end = start + r.durations[i]
     if (start > bucket + 900 + trail || end < bucket - trail) continue
+    const out = r.flags[i] & 4 ? fading : steady
     const source = stations[r.sources[i]]
     const destination = stations[r.destinations[i]]
     const a: [number, number] = [source.lng, source.lat]
@@ -72,58 +112,88 @@ export function ridePaths(day: LoadedRideDay, bucket: number, trail: number, rou
       const geometry = routeGeometry(routes!, route)
       if (geometry.length) {
         const path = [a, ...geometry, b].filter((p, i, points) => !i || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1])
-        paths.push({ path, times: pathTimes(path, start, end), flags: r.flags[i], routed: true })
+        out.add(path, pathTimes(path, start, end), r.flags[i], true)
         continue
       }
     }
-    paths.push({
-      path: roundTrip ? [a, [a[0] + .001, a[1] + .001], b] : [a, b],
-      times: roundTrip ? [start, start + r.durations[i] / 2, end] : [start, end],
-      flags: r.flags[i],
-    })
+    out.add(
+      roundTrip ? [a, [a[0] + .001, a[1] + .001], b] : [a, b],
+      roundTrip ? [start, start + r.durations[i] / 2, end] : [start, end],
+      r.flags[i],
+      false,
+    )
   }
-  return paths
+  return { steady: steady.build(), fading: fading.build() }
 }
 
-export function rideHead(ride: MovingRide, seconds: number): [number, number] | null {
-  if (seconds < ride.times[0] || seconds >= ride.times[ride.times.length - 1]) return null
-  let lo = 1, hi = ride.times.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (ride.times[mid] <= seconds) lo = mid + 1
-    else hi = mid
+const ALPHA = 230
+
+/** Each vertex's RGBA, from its ride's flags: the steady rides' trail colors, made once per bucket and color mode. */
+export function ridePathColors({ paths: { offsets }, flags }: RidePaths, colorBy: 'bike' | 'user'): Uint8Array {
+  const out = new Uint8Array(4 * offsets[offsets.length - 1])
+  for (let i = 0; i < flags.length; i++) {
+    const [r, g, b] = rideRgb(flags[i], colorBy)
+    for (let v = offsets[i]; v < offsets[i + 1]; v++) out.set([r, g, b, ALPHA], 4 * v)
   }
-  const segment = lo - 1
-  const f = (seconds - ride.times[segment]) / (ride.times[segment + 1] - ride.times[segment])
-  const a = ride.path[segment]
-  const b = ride.path[segment + 1]
-  return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]
+  return out
 }
 
-export function movingRideLayers(paths: MovingRide[], seconds: number, trail: number, colorBy: 'bike' | 'user') {
-  const color = (r: MovingRide): [number, number, number, number] => {
-    const rgb = rideRgb(r.flags, colorBy)
-    const duration = r.times[r.times.length - 1] - r.times[0]
-    const opacity = r.flags & 4 ? Math.max(0, 1 - (seconds - r.times[0]) / duration) : 1
-    return [...rgb, Math.round(230 * opacity)] as [number, number, number, number]
+/** A long ride's opacity at `seconds`: 1 at its start, 0 at its end. */
+function fade({ from, offsets, times }: Paths, i: number, seconds: number): number {
+  const start = times[offsets[i]]
+  const duration = times[offsets[i + 1] - 1] - start
+  return max(0, 1 - (seconds - from - start) / duration)
+}
+
+export interface RideHeads {
+  steady?: Heads
+  fading?: Heads
+}
+
+/**
+ * The rides' trails and heads at `seconds`: `[steadyTrails, fadingTrails, steadyHeads, fadingHeads]`, so heads draw over
+ * every trail. `steadyColors` is `ridePathColors(rides.steady, colorBy)`, kept while the bucket and color mode last.
+ * `heads` holds the last frame's `Heads`, reused.
+ */
+export function movingRideLayers(rides: RideBucket, steadyColors: Uint8Array, heads: RideHeads, seconds: number, trail: number, colorBy: 'bike' | 'user') {
+  const steady = heads.steady = headsAt(rides.steady.paths, seconds, heads.steady)
+  const fading = heads.fading = headsAt(rides.fading.paths, seconds, heads.fading)
+  const headColors = (heads: Heads, { flags }: RidePaths, alpha: (path: number) => number) => {
+    const out = new Uint8Array(4 * heads.count)
+    for (let k = 0; k < heads.count; k++) {
+      const i = heads.paths[k]
+      const [r, g, b] = rideRgb(flags[i], colorBy)
+      out.set([r, g, b, alpha(i)], 4 * k)
+    }
+    return out
   }
-  const active = paths.flatMap((r) => {
-    const position = rideHead(r, seconds)
-    return position ? [{ ride: r, position }] : []
+  const f = rides.fading
+  const fadingAlpha = (i: number) => round(ALPHA * fade(f.paths, i, seconds))
+  const fadingColors = new Uint8Array(4 * f.paths.offsets[f.paths.offsets.length - 1])
+  for (let i = 0; i < f.flags.length; i++) {
+    const [r, g, b] = rideRgb(f.flags[i], colorBy)
+    const a = fadingAlpha(i)
+    for (let v = f.paths.offsets[i]; v < f.paths.offsets[i + 1]; v++) fadingColors.set([r, g, b, a], 4 * v)
+  }
+  const look = {
+    t: seconds, trail, width: 1, radius: 4,
+    trailsProps: { widthUnits: 'meters', widthMinPixels: 1.5, opacity: .8, capRounded: false, jointRounded: false },
+    headsProps: { radiusUnits: 'meters', radiusMinPixels: 2, radiusMaxPixels: 5 },
+  } as const
+  const [steadyTrails, steadyHeads] = replayLayers({
+    ...look, paths: rides.steady.paths, heads: steady, pathColors: steadyColors, headColors: headColors(steady, rides.steady, () => ALPHA),
+    ids: { trails: 'moving-ride-trails', heads: 'moving-ride-heads' },
   })
+  const [fadingTrails, fadingHeads] = replayLayers({
+    ...look, paths: f.paths, heads: fading, pathColors: fadingColors, headColors: headColors(fading, f, fadingAlpha),
+    ids: { trails: 'fading-ride-trails', heads: 'fading-ride-heads' },
+  })
+  let routed = 0
+  for (let k = 0; k < steady.count; k++) routed += rides.steady.routed[steady.paths[k]]
+  for (let k = 0; k < fading.count; k++) routed += f.routed[fading.paths[k]]
   return {
-    active: active.length,
-    routed: active.filter((r) => r.ride.routed).length,
-    layers: [
-      new TripsLayer<MovingRide>({
-        id: 'moving-ride-trails', data: paths, getPath: (r) => r.path, getTimestamps: (r) => r.times,
-        getColor: color, currentTime: seconds, trailLength: trail, fadeTrail: true,
-        widthMinPixels: 1.5, opacity: .8, updateTriggers: { getColor: [colorBy, seconds] },
-      }),
-      new ScatterplotLayer({
-        id: 'moving-ride-heads', data: active, getPosition: (r) => r.position, getFillColor: (r) => color(r.ride),
-        getRadius: 4, radiusMinPixels: 2, radiusMaxPixels: 5,
-      }),
-    ],
+    active: steady.count + fading.count,
+    routed,
+    layers: [steadyTrails, fadingTrails, steadyHeads, fadingHeads] as Layer[],
   }
 }

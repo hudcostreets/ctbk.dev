@@ -451,7 +451,7 @@ export function TlTransport({ tl, wide, settingsOpen, onToggleSettings }: {
   settingsOpen: boolean
   onToggleSettings: () => void
 }) {
-  const { bin, iStart, iEnd, t, tRef, setT, shown, playing, toggle, step, commitT, peek, onPeek, totals } = tl
+  const { bin, iStart, iEnd, t, setT, shown, playing, toggle, step, commitT, peek, onPeek, totals } = tl
   const unit = binUnit(bin)
   const big = bigStep(bin)
   const iMs = frameStartMs(bin, floor(shown))
@@ -477,7 +477,7 @@ export function TlTransport({ tl, wide, settingsOpen, onToggleSettings }: {
         i={floor(t)}
         peek={peek}
         totals={totals}
-        onScrub={(v) => { tRef.current = v; setT(v) }}
+        onScrub={setT}
         onCommit={commitT}
         onPeek={onPeek}
       />

@@ -43,12 +43,12 @@ import { clockLabel, shortLabel, binUnit } from '../query/timelapseControls'
 import { ANCHORS, chunksCovering, chunkOf, formatT, formatYmd, frameStartMs, type Bin, type StationTable } from '../query/timelapseFrames'
 import { radiusFactor } from '../query/timelapseSize'
 import { movieGrid, movieRange } from '../query/timelapseMovie'
-import { captureStage } from '../query/movieCapture'
 import { useRideAnimation } from '../query/useRideAnimation'
-import { BIKE_COLORS, movingRideLayers, ridePaths, rideRouteOrigins } from '../components/timelapse/rideLayers'
+import { BIKE_COLORS, movingRideLayers, ridePathColors, ridePaths, rideRouteOrigins, type RideHeads } from '../components/timelapse/rideLayers'
 import { DayClock } from '../components/timelapse/DayClock'
 import { MovieTimeline } from '../components/timelapse/MovieTimeline'
 import { useFlowRoutes } from '../query/flowRoutes'
+import { stage, useMovieSeek } from 'tk-replay'
 import css from '../timelapse.module.css'
 import type { Layer, PickingInfo } from '@deck.gl/core'
 import type { MapboxOverlay } from '@deck.gl/mapbox'
@@ -80,7 +80,7 @@ export default function Timelapse() {
   const animationReady = useRef(false)
   const tl = useTimelapse({ mv, defaultBin: anim ? '1m' : '1d', clockReady: anim ? animationReady : undefined })
   const {
-    qc, src, bin, range, iStart, iEnd, tUrl, tToI, tRef, setT, playing, peek, table, frames, shown: countShown, shownFrames, frame,
+    qc, src, bin, range, iStart, iEnd, tUrl, tToI, setT, playing, peek, table, frames, shown: countShown, shownFrames, frame,
     scale, scaleFrozen, preset, sz, sp, shownWindows, windowWidth,
   } = tl
   const shown = anim ? tl.tView : countShown
@@ -93,8 +93,13 @@ export default function Timelapse() {
   const ready = animation.ready && (!routeMode || !!routeData.data || !!routeData.error)
   animationReady.current = ready
   const midnight = floor(shownMs / 86400000) * 86400
-  const paths = useMemo(() => animation.day ? ridePaths(animation.day, bucket, trail, routeMode ? routeData.data : undefined, midnight) : [], [animation.day, bucket, trail, routeMode, routeData.data, midnight])
-  const moving = useMemo(() => movingRideLayers(paths, animation.seconds, trail, colorBy), [paths, animation.seconds, trail, colorBy])
+  const rides = useMemo(() => animation.day ? ridePaths(animation.day, bucket, trail, routeMode ? routeData.data : undefined, midnight) : null, [animation.day, bucket, trail, routeMode, routeData.data, midnight])
+  const steadyColors = useMemo(() => rides && ridePathColors(rides.steady, colorBy), [rides, colorBy])
+  // The last frame's heads, whose arrays `headsAt` reuses: the memo keys on the moment, not on them
+  const heads = useRef<RideHeads>({})
+  const moving = useMemo(() => rides && steadyColors
+    ? movingRideLayers(rides, steadyColors, heads.current, animation.seconds, trail, colorBy)
+    : { active: 0, routed: 0, layers: [] }, [rides, steadyColors, animation.seconds, trail, colorBy])
   const [view, setView] = useUrlState('ll', viewParam)
   useEffect(() => {
     if (mv && pv) window.parent.postMessage({ type: 'ctbk-movie-view', view: viewParam.encode(view) ?? '' }, window.location.origin)
@@ -147,61 +152,52 @@ export default function Timelapse() {
   const layers = anim ? moving.layers : circleLayers
 
   // ---- Movie mode: `window.__tl.seek(i)` -----------------------------------
-  // Each seek: fetch the chunk(s) under the sampled playback clock, set `t`, then
-  // wait for (1) a committed render showing exactly that `t` with its frame
-  // pair ready and the scale frozen, (2) a deck redraw of those layers
-  // (`onAfterRender`), (3) MapLibre idle; then set `data-tl-frame`.
+  // Each seek: fetch what the frame needs (the range's totals; outside `anim`, the station chunks under it), then
+  // tk-replay's staged seek: a committed render showing exactly that `t` with its data ready, a deck draw of those
+  // layers, then MapLibre idle; then set `data-tl-frame`.
   const pageRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MaplibreMapInstance | null>(null)
-  const waiters = useRef(new Set<() => void>())
-  const notify = useCallback(() => { for (const w of Array.from(waiters.current)) w() }, [])
-  const waitFor = useCallback((pred: () => boolean, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-    if (pred()) return resolve()
-    const cleanup = () => { waiters.current.delete(w); signal.removeEventListener('abort', abort) }
-    const abort = () => { cleanup(); reject(new Error('Movie capture aborted')) }
-    const w = () => { if (pred()) { cleanup(); resolve() } }
-    waiters.current.add(w)
-    signal.addEventListener('abort', abort, { once: true })
-  }), [])
-  const rendered = useRef({ t: NaN, ready: false, totalsReady: false, layers: [] as Layer[] })
-  const drawn = useRef<Layer[] | null>(null)
-  const layersRef = useRef(layers)
-  layersRef.current = layers
-  useLayoutEffect(() => {
-    rendered.current = { t: shown, ready: (!mv || movieTotalsReady) && (anim ? ready : shownFrames.ready && (windowWidth === 1 || shownWindows.ready) && scaleFrozen && layers.length > 0), totalsReady: movieTotalsReady, layers }
-    notify()
+  const [, setMapMounted] = useState(false)
+  const frameReady = (!mv || movieTotalsReady) && (anim ? ready : shownFrames.ready && (windowWidth === 1 || shownWindows.ready) && scaleFrozen && layers.length > 0)
+  const rendered = useRef({ t: NaN, ready: false, totalsReady: false })
+  const movie = useMovieSeek({
+    on: mv,
+    setT,
+    ready: (tt) => rendered.current.t === tt && rendered.current.ready,
+    map: () => mapRef.current,
   })
-  const onAfterRender = useCallback(() => {
-    drawn.current = layersRef.current
-    notify()
-  }, [notify])
+  // What deck drew, and the moment of the layers that are ready: deck's frame counts for a seek only if it drew those
+  // layers. Layers made while a frame's data loaded may be the same objects once it's ready, and deck doesn't draw again
+  // for the same layers, so a frame already drawn counts when its layers become ready.
+  const drawn = useRef<Layer[] | null>(null)
+  const readyLayers = useRef<{ layers: Layer[]; t: number } | null>(null)
+  useLayoutEffect(() => {
+    rendered.current = { t: shown, ready: frameReady, totalsReady: movieTotalsReady }
+    readyLayers.current = frameReady ? { layers, t: shown } : null
+    if (mv && frameReady && drawn.current === layers) movie.onFrame(shown)
+  })
+  const onAfterRender = useCallback((layersDrawn: Layer[]) => {
+    drawn.current = layersDrawn
+    const r = readyLayers.current
+    movie.onFrame(r && r.layers === layersDrawn ? r.t : null)
+  }, [movie])
+  // Seeks run one at a time: frame i + 1's fetches don't start before frame i is drawn.
   const seekChain = useRef<Promise<void>>(Promise.resolve())
   useEffect(() => {
     if (!mv) return
     const totalsReady = Promise.all(chunksCovering(bin, captureStart, captureAfter - 1).map((k) => ensureChunk(qc, src, 'start', bin, k)))
     const doSeek = async (i: number) => {
       const tt = captureStart + grid.offset(i)
-      const diagnostic = () => ({ frame: i, requested: tt, rendered: rendered.current.t, ready: rendered.current.ready, totalsReady: rendered.current.totalsReady, drawn: drawn.current === rendered.current.layers, mapLoaded: mapRef.current?.loaded(), tilesLoaded: mapRef.current?.areTilesLoaded() })
-      const stage = <T,>(label: string, run: (signal: AbortSignal) => Promise<T>) => captureStage(`Frame ${i}: ${label}`, run, diagnostic)
-      await stage('totals data', () => totalsReady)
-      const a = floor(tt)
-      const ks = Array.from(new Set([chunkOf(bin, a), chunkOf(bin, a + 1)]))
-      if (!anim) await stage('station data', () => Promise.all(ks.flatMap((k) => ANCHORS.map((anchor) => ensureChunk(qc, src, anchor, bin, k)))))
-      tRef.current = tt
-      setT(tt)
-      await stage('committed frame data', (signal) => waitFor(() => rendered.current.t === tt && rendered.current.ready, signal))
-      await stage('deck redraw', (signal) => waitFor(() => drawn.current === rendered.current.layers, signal))
-      await stage('map mount', (signal) => waitFor(() => !!mapRef.current, signal))
-      const m = mapRef.current!
-      await stage('map idle', (signal) => new Promise<void>((resolve, reject) => {
-        const cleanup = () => { m.off('idle', check); signal.removeEventListener('abort', abort) }
-        const abort = () => { cleanup(); reject(new Error('Movie capture aborted')) }
-        const check = () => { if (m.loaded() && m.areTilesLoaded()) { cleanup(); resolve() } }
-        // Listen before checking, so an idle transition cannot be missed.
-        m.on('idle', check)
-        signal.addEventListener('abort', abort, { once: true })
-        check()
-      }))
+      const diagnostic = () => ({ requested: tt, rendered: rendered.current.t, totalsReady: rendered.current.totalsReady })
+      try {
+        await stage('totals data', () => totalsReady, diagnostic)
+        const a = floor(tt)
+        const ks = Array.from(new Set([chunkOf(bin, a), chunkOf(bin, a + 1)]))
+        if (!anim) await stage('station data', () => Promise.all(ks.flatMap((k) => ANCHORS.map((anchor) => ensureChunk(qc, src, anchor, bin, k)))), diagnostic)
+        await movie.seek(tt)
+      } catch (e) {
+        throw new Error(`Frame ${i}: ${e instanceof Error ? e.message : String(e)}`)
+      }
       pageRef.current?.setAttribute('data-tl-frame', String(i))
     }
     const seek = (i: number) => {
@@ -214,7 +210,7 @@ export default function Timelapse() {
     seek(Math.max(0, Math.min(grid.frames - 1, round((tToI(tUrl) - captureStart) / grid.step)))).catch((e) => console.error('__tl.seek', e))
     return () => { delete window.__tl }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mv, bin, captureStart, captureAfter, grid, src, anim])
+  }, [mv, bin, captureStart, captureAfter, grid, src, anim, movie])
 
   // ---- Selection gestures (`lib/mapSelection`) -----------------------------
   // Taps pick with deck's `pickObject` (a wider radius for fingers);
@@ -277,7 +273,7 @@ export default function Timelapse() {
         center={[view.lat, view.lng]}
         zoom={view.zoom}
         onMove={mv && !pv ? undefined : (la, ln, z) => setView({ lat: la, lng: ln, zoom: z })}
-        onReady={(m) => { mapRef.current = m; notify() }}
+        onReady={(m) => { mapRef.current = m; setMapMounted(true) }}
         onOverlay={(o, m) => { overlayRef.current = o; setGestureMap(m) }}
         onAfterRender={mv ? onAfterRender : undefined}
         interactive={!mv || pv}

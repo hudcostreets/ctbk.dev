@@ -10,6 +10,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useReplayClock } from 'tk-replay'
 import { useAction } from 'use-kbd'
 import { boolParam, codeParam, stringParam, useUrlState, type Param } from 'use-prms'
 import {
@@ -169,19 +170,34 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
   const clampI = useCallback((i: number) => max(iStart, min(iEnd, i)), [iStart, iEnd])
   const tToI = useCallback((ms: number | undefined) => clampI(ms === undefined ? iStart : frameIndex(bin, ms)), [bin, clampI, iStart])
 
-  // Continuous playhead (frame index + φ). The ref is the source of truth for
-  // the rAF loop; the state mirrors it for rendering.
-  const tRef = useRef(tToI(tUrl))
-  const [t, setT] = useState(tRef.current)
+  // Continuous playhead (frame index + φ): tk-replay's clock advances it by
+  // `sp` bins per second while playing, stalling while the frame pair under
+  // the playhead isn't cached, and loops or stops at the range's end. A
+  // frame counts at most 100ms, so a tab back from the background carries on
+  // from where it was. `setT` seeks; `tRef` is the time for handlers that read
+  // it synchronously, ahead of React's render of `t`.
   const [playing, setPlaying] = useState(false)
+  const readyRef = useRef(false)
+  const [t, setT, tRef] = useReplayClock({
+    start: tToI(tUrl),
+    rate: sp,
+    playing,
+    ready: () => (clockReady ? clockReady.current : readyRef.current),
+    next: (i) => (i < iEnd ? i : null),
+    loop: loop ? iStart : undefined,
+    onEnd: () => {
+      setT(iEnd)
+      setPlaying(false)
+      setTUrl(frameStartMs(bin, iEnd))
+    },
+  })
 
   // Write `t` (replace) only on pause/step/scrub — never per frame.
   const commitT = useCallback((i: number) => {
     const c = clampI(i)
-    tRef.current = c
     setT(c)
     setTUrl(c === iStart ? undefined : frameStartMs(bin, c))
-  }, [bin, clampI, iStart, setTUrl])
+  }, [bin, clampI, iStart, setTUrl, setT])
 
   // On mount and on a bin switch: re-derive the frame under the URL's
   // instant (`t` is bin-independent) and normalize it (clamped to the
@@ -202,7 +218,6 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
     if (!p || p.bin !== bin) {
       setPlaying(false)
       const i = tToI(tUrl)
-      tRef.current = i
       setT(i)
       if (!mv && tUrl !== undefined && frameStartMs(bin, i) !== tUrl) commitT(i)
     } else if (p.iStart !== iStart || p.iEnd !== iEnd) {
@@ -297,7 +312,6 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
   const windows = useTlWindow(src, bin, tView, windowSpec.width, kernel, table)
   const frames = { ...rawFrames, ready: rawFrames.ready && windows.ready }
   const scaleFrames = useTlFrames(src, windowSpec.code, frameIndex(windowSpec.code, frameStartMs(bin, floor(tView))), 0)
-  const readyRef = useRef(frames.ready)
   readyRef.current = frames.ready
   const rangeChunks = useMemo(() => chunksCovering(bin, iStart, iEnd), [bin, iStart, iEnd])
   useTlPrefetch(src, bin, chunkOf(bin, floor(tView)), rangeChunks[0], rangeChunks[rangeChunks.length - 1])
@@ -331,36 +345,6 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
     setPlaying(false)
     commitT(floor(tRef.current) + n)
   }, [commitT])
-
-  // One rAF driver: advance `t` by `sp × dt` (bins/s), stalling while the
-  // frame pair under the playhead isn't cached; pause (or loop) at the end.
-  useEffect(() => {
-    if (!playing) return
-    let raf = 0
-    let last = performance.now()
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000
-      last = now
-      if (clockReady ? clockReady.current : readyRef.current) {
-        let next = tRef.current + sp * dt
-        if (next >= iEnd) {
-          if (loop) next = iStart
-          else {
-            tRef.current = iEnd
-            setT(iEnd)
-            setPlaying(false)
-            setTUrl(frameStartMs(bin, iEnd))
-            return
-          }
-        }
-        tRef.current = next
-        setT(next)
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [playing, sp, iStart, iEnd, loop, setTUrl, bin, clockReady])
 
   // Keyboard (`use-kbd`): all show up in the ShortcutsModal / Omnibar. Off in
   // movie mode (interaction disabled) and whenever the caller says so.
@@ -441,7 +425,7 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
 
   return {
     qc, src, bin, changeBin, windowCode: windowSpec.code, windowWidth: windowSpec.width, changeWindow, kernel, setKernel, range, setRangeEdit, applySpan, capNote, lastDay, iStart, iEnd, tUrl, tToI,
-    tRef, t, setT, playing, play, pause, toggle, step, commitT, peek, onPeek, tView, table, frames, rangeChunks,
+    t, setT, playing, play, pause, toggle, step, commitT, peek, onPeek, tView, table, frames, rangeChunks,
     shown, shownFrames, shownWindows, frame, scale, scaleFrozen, preset, setPreset, sp, setSp, length, setLength, derived, touch, loop, setLoop, sz, setSz, totals,
   }
 }

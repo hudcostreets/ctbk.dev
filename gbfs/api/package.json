@@ -25,6 +25,6 @@
     "pyrmts-cfw": "https://github.com/runsascoded/pyrmts#7b1986960929696a9918e32a1691e28d51c616bd&path:/js/packages/pyrmts-cfw",
     "pyrmts-geo": "https://github.com/runsascoded/pyrmts#7b1986960929696a9918e32a1691e28d51c616bd&path:/js/packages/pyrmts-geo",
     "satori": "^0.26.0",
-    "tk-cfw": "github:hudcostreets/tk#9a03fd05bbbe854ea368dc5a9223fc6b3f965ca0&path:/js/packages/tk-cfw"
+    "tk-cfw": "github:hudcostreets/tk#5e70c8930c6f209eea284ae9e38137e66ab39078&path:/js/packages/tk-cfw"
   }
 }

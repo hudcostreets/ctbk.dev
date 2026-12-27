@@ -8,7 +8,7 @@
  * while each owns its own deck layers and chrome. Deliberately minimal:
  * layers, cursor and any overlays are the caller's; this only owns the map.
  */
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Map as MaplibreMap, useControl, useMap, type MapLayerMouseEvent } from 'react-map-gl/maplibre'
 import { MapboxOverlay } from '@deck.gl/mapbox'
 import type { Layer } from '@deck.gl/core'
@@ -42,7 +42,7 @@ export function rasterStyle(dark: boolean, tileBase?: string): StyleSpecificatio
 /** deck.gl layers as a MapLibre control, updated in place each render. */
 function DeckOverlay({ layers, onAfterRender, onOverlay }: {
   layers: Layer[]
-  onAfterRender?: () => void
+  onAfterRender?: (layers: Layer[]) => void
   onOverlay?: (o: MapboxOverlay, map: MaplibreMapInstance) => void
 }) {
   // Overlaid (not interleaved): deck renders in its own canvas ABOVE maplibre's
@@ -50,9 +50,15 @@ function DeckOverlay({ layers, onAfterRender, onOverlay }: {
   // left the basemap unpainted here — tiles fetched 200 but never composited.
   // Overlaid is exactly the stacking we want (marks over basemap) anyway.
   const overlay = useControl(() => new MapboxOverlay({ interleaved: false, layers }))
+  // The layers last given to deck, which its next draw shows: set where deck gets them.
+  const given = useRef(layers)
+  given.current = layers
+  const afterRef = useRef(onAfterRender)
+  afterRef.current = onAfterRender
+  const afterRender = useCallback(() => afterRef.current?.(given.current), [])
   // deck calls `props.onAfterRender` unconditionally: an explicit
   // `undefined` would replace its no-op default and throw on every draw.
-  overlay.setProps(onAfterRender ? { layers, onAfterRender } : { layers })
+  overlay.setProps(onAfterRender ? { layers, onAfterRender: afterRender } : { layers })
   const onOverlayRef = useRef(onOverlay)
   onOverlayRef.current = onOverlay
   const { current: mapRef } = useMap()
@@ -82,8 +88,8 @@ export interface GLMapProps {
   preserveDrawingBuffer?: boolean
   /** Pan/zoom/rotate enabled (default). Movie mode fixes the camera. */
   interactive?: boolean
-  /** After every deck redraw (movie mode's "frame rendered" signal). */
-  onAfterRender?: () => void
+  /** After every deck redraw, with the layers it drew (movie mode's "frame rendered" signal). */
+  onAfterRender?: (layers: Layer[]) => void
   /** Local raster tile cache root (`{tileBase}/{z}/{x}/{y}.png`), as in
    *  `StationMap` (`specs/done/deterministic-screenshots.md`). */
   tileBase?: string
