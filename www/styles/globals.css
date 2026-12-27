@@ -57,6 +57,22 @@
   --tk-tip-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
+/* `tk-multi-select`: its list is in a portal too. ctbk's theme variables resolve per theme on <html>. The button's
+   border stays plain while the selection is filtered (tk's default turns it `currentColor`). */
+:root {
+  --tk-ms-fg: var(--text-primary);
+  --tk-ms-bg: var(--bg-primary);
+  --tk-ms-border: var(--border-secondary);
+  --tk-ms-filtered: var(--border-secondary);
+  --tk-ms-divider: var(--border-secondary);
+  --tk-ms-hover: rgba(128, 128, 128, 0.12);
+  --tk-ms-active: rgba(128, 128, 128, 0.08);
+  --tk-ms-only-bg: rgba(128, 128, 128, 0.18);
+  --tk-ms-radius: 6px;
+  --tk-ms-font-size: 0.85rem;
+  --tk-ms-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
 /* No variables for these */
 .tk-tip {
   font-family: system-ui, -apple-system, sans-serif;

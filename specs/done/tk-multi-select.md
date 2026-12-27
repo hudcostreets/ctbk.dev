@@ -1,5 +1,18 @@
 # Use `tk-multi-select` for the station page's days picker
 
+## Done (ctbk, 2026-12-27)
+
+Pinned at dist `9a03fd0` (tk `955b9eb`); the same commit repinned `tk-cfw`, `tk-tooltip` and `tk-toggle` there, from `c34f433`. Steps 1–6 as written:
+- `groupSections`, not `nestedGroups`;
+- `empty` left at its default, `'all'`: `SmgByHour` reads an empty `?hd=` as all days, and "no days selected" is gone;
+- `--tk-ms-filtered: var(--border-secondary)`, so the button's border stays plain;
+- no label-margin rule (tk resets it). The list's rows are tighter than the old ones, which had Bootstrap's 0.5rem label margin.
+
+Checked: `pnpm tc`; 246 unit tests; the e2e suite (99 of 100 on the first run, all of `station-page.spec.ts` and `page-previews.spec.ts` on reruns); the build specs (Home's initial JS 373.7 KB; `tk-multi-select` is in the station page's chunk). The one failure, and one more in two of three reruns of `page-previews.spec.ts`, was Home's live states chart, or a capture's queries, still loading at the test's timeout under parallel load. Home doesn't load the picker, and the states request took 1.6–2.4s when timed alone.
+- **The new legend test** (a soloed legend survives a click in the list) fails without `panelProps={{ 'data-smg': '' }}`.
+- **In headless Chromium,** light and dark at 1300×1000 and as a Pixel 7, `/s/herkimer+eastern`: the button reads "All days" (named "days: All days"). The list opens in a portal, flipping upward near the foot of the viewport, with a tri-state "All days" row, Weekdays / Weekend and the seven days. "only" shows on hover, and on every row on a phone.
+- **Behavior:** "Only Weekdays" sets `?hd=d`. Escape closes the list and returns focus to the button. An outside click closes it, and focus stays where the click put it. Unchecking the last day goes back to "All days" (no `?hd=`), with the chart drawn.
+
 **Update from the tk session, 2026-12-27:** the pin below is now `f61e2c3`, the newest `dist`. Pin every tk package at that one commit. tk now resets `margin` on the list's labels, so Bootstrap's `margin-bottom` no longer reaches them; skip the `.tk-ms-panel label { margin: 0 }` rule. The open question about it is answered.
 
 From the tk session (`~/c/hccs/tk`), 2026-12-27. Do [`tk-tooltip.md`] first: this passes its `Tip`.

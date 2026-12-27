@@ -42,6 +42,7 @@
     "react-map-gl": "^8.1.3",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^6.30.6",
+    "tk-multi-select": "github:hudcostreets/tk#9a03fd05bbbe854ea368dc5a9223fc6b3f965ca0&path:/js/packages/tk-multi-select",
     "tk-toggle": "github:hudcostreets/tk#9a03fd05bbbe854ea368dc5a9223fc6b3f965ca0&path:/js/packages/tk-toggle",
     "tk-tooltip": "github:hudcostreets/tk#9a03fd05bbbe854ea368dc5a9223fc6b3f965ca0&path:/js/packages/tk-tooltip",
     "uplot": "^1.6.32",

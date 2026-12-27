@@ -6,8 +6,8 @@
  * usable minutes (states 5–9) per state. Single-station pages only.
  *
  * URL state: `hd` days (`lib/hourDays`: codes m t w r f s u, d = weekdays,
- * e = weekend; omitted = all); `sff` (forward-fill) is shared with the states
- * panel.
+ * e = weekend; omitted = all, and so is none: the picker can't leave none, and an old
+ * empty `?hd=` link means all); `sff` (forward-fill) is shared with the states panel.
  */
 import { useMemo } from 'react'
 import { Plot } from '../chart/Plot'
@@ -16,9 +16,10 @@ import { useTheme } from '../contexts/ThemeContext'
 import { DAY_LABEL, DAYS, daysParam, WEEKDAYS, WEEKEND, type Day } from '../lib/hourDays'
 import { SMG_STATES, useSmgHist, type SmgSelection } from '../query/smg'
 import { smgByEtHour, type Dow } from '../query/smgStats'
-import MultiSelect from './MultiSelect'
+import { MultiSelect } from 'tk-multi-select'
 import { brushedState, etHoursOf, isShown, useBrush } from './smgBrush'
 import { barMarker } from './smgStyle'
+import { Tip } from './Tip'
 import css from './SmgPanel.module.css'
 import type { Layout } from 'pltly/svg'
 
@@ -42,7 +43,7 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
   // Whole ET-aligned hours (every US offset is whole hours).
   const q = useSmgHist(sel, Math.floor(fromS / HOUR_S) * HOUR_S, Math.ceil(toS / HOUR_S) * HOUR_S, 0, HOUR_S)
 
-  const dows = useMemo(() => new Set(days.map((d) => DAYS.indexOf(d) as Dow)), [days])
+  const dows = useMemo(() => new Set((days.length ? days : DAYS).map((d) => DAYS.indexOf(d) as Dow)), [days])
   const rows = useMemo(() => (q.data ? smgByEtHour(q.data.bins, ff, dows) : null), [q.data, ff, dows])
 
   const tick = dark ? '#e0e0e0' : '#333'
@@ -101,13 +102,16 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
   return (
     <div className={css.panel} data-smg data-testid="smg-by-hour">
       <div className={css.toolbar}>
+        {/* `data-smg` on the list (in a portal): `SmgLegend` resets a soloed legend on a click outside `[data-smg]` */}
         <MultiSelect
+          label="days"
           items={DAYS.map((d) => ({ value: d, label: DAY_LABEL[d] }))}
+          groupSections={[{ groups: [{ label: 'Weekdays', values: WEEKDAYS }, { label: 'Weekend', values: WEEKEND }] }]}
           selected={days}
           onChange={setDays}
-          groups={[{ label: 'Weekdays', values: WEEKDAYS }, { label: 'Weekend', values: WEEKEND }]}
-          noun={{ one: 'day', many: 'days' }}
           summary={(s) => (same(s, WEEKDAYS) ? 'Weekdays' : same(s, WEEKEND) ? 'Weekend' : undefined)}
+          panelProps={{ 'data-smg': '' }}
+          Tip={Tip}
         />
         <span className={css.status}>Eastern time · share of usable minutes</span>
         {q.isFetching && <span className={css.status}>loading…</span>}
@@ -122,7 +126,7 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
             onUnhover={() => clearBrush('hod')}
             externalActiveTrace={extState}
           />
-        : !q.isFetching && <span className={css.status}>{days.length ? 'no station-state data for these days' : 'no days selected'}</span>}
+        : !q.isFetching && <span className={css.status}>no station-state data for these days</span>}
     </div>
   )
 }

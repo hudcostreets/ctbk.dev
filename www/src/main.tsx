@@ -2,6 +2,7 @@ import 'bootstrap/dist/css/bootstrap.css'
 import 'use-kbd/styles.css'
 import 'tk-tooltip/style.css'
 import 'tk-toggle/style.css'
+import 'tk-multi-select/style.css'
 import '../styles/globals.css'
 import { HotkeysProvider, ShortcutsModal, Omnibar, LookupModal, SequenceModal, useHotkeysContext } from 'use-kbd'
 import { ThemeProvider as MuiThemeProvider, createTheme } from "@mui/material"

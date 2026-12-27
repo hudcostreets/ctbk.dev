@@ -85,12 +85,35 @@ test.describe('Station page', () => {
     await expect(page.getByTestId('smg-grid').locator('canvas').last()).toBeVisible({ timeout: 30_000 })
 
     const byHour = page.getByTestId('smg-by-hour')
-    await expect(byHour.locator('summary')).toHaveText('All days')
+    const days = byHour.getByRole('button', { name: /^days: / })
+    await expect(days).toHaveAccessibleName('days: All days')
     await expect(byHour.locator('.pltly-svg-plot')).toBeVisible({ timeout: 30_000 })
-    await byHour.locator('summary').click()
-    await byHour.getByText('Weekdays', { exact: true }).locator('xpath=..').getByText('only').click()
-    await expect(byHour.locator('summary')).toHaveText('Weekdays')
+    await days.click()
+    // The list is in a portal, outside `byHour`
+    const list = page.getByRole('dialog', { name: 'days' })
+    await list.getByText('Weekdays', { exact: true }).hover()
+    await list.getByRole('button', { name: 'Only Weekdays' }).click()
+    await expect(days).toHaveAccessibleName('days: Weekdays')
     expect(new URL(page.url()).searchParams.get('hd')).toBe('d')
+  })
+
+  test('a soloed states legend survives clicks in the days list', async ({ page }) => {
+    await page.goto('/s/herkimer+eastern')
+    const summary = page.getByTestId('smg-summary')
+    await expect(summary).toBeVisible({ timeout: 30_000 })  // live smg-v1; cold worker
+    const legendState = () => summary.locator('[class*=legendItem]').evaluateAll((els) => els.map((e) => ({
+      label: e.textContent!.replace(/\s*<?[\d.]+%\s*$/, '').trim(),
+      off: /legendOff/.test(e.className),
+    })))
+    await summary.locator('[class*=legendItem]', { hasText: /^OK/ }).click()
+    const soloed = (await legendState()).map(({ label }) => ({ label, off: label !== 'OK' }))
+    await expect.poll(legendState).toEqual(soloed)
+
+    const byHour = page.getByTestId('smg-by-hour')
+    await byHour.getByRole('button', { name: /^days: / }).click()
+    await page.getByRole('dialog', { name: 'days' }).getByRole('checkbox', { name: 'Mon', exact: true }).click()
+    await expect(page).toHaveURL(/[?&]hd=twrfe\b/)
+    await expect.poll(legendState).toEqual(soloed)
   })
 
   test.describe('availability window steps', () => {
