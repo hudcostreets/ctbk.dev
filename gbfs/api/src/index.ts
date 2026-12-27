@@ -532,6 +532,7 @@ import { backfillManifestKey, compactManifestKeys, manifestStatus, pruneManifest
 import { dropPyramidRows } from './registry_drop';
 import { serveTl } from './tl';
 import { perfDataPoint, requestColo, type PerfCache } from './perf';
+import { DEFAULT_ROWS_BUDGET, meterCronRowsRead, meterRowsRead } from 'tk-cfw';
 import { httpStorage } from './http_storage';
 
 /**
@@ -1304,7 +1305,7 @@ function autoBin(from: string, to: string): Bin {
 	return days <= 2 ? 'minute' : days <= 90 ? 'hour' : 'day';
 }
 
-export default {
+const handlers = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		configureServe(env);
 		const url = new URL(request.url);
@@ -2094,4 +2095,24 @@ export default {
 				.catch((err) => console.error('alerts cron error:', err?.message ?? err)),
 		);
 	},
+};
+
+/** D1 rows a minute's tick may read, about 3× what it reads. Other minutes read ~2.9k (`stations`' `MAX(updated_at)`
+ *  over its ~2.8k rows, plus the reconcile's tip lookups; `cron_ops.test.ts` pins 2,830). Minute 0 adds the hourly
+ *  inventory and the full reconcile, which scan `pyramid_shards`: ~95k rows with production's ~91k registered shards
+ *  (the test's seed has 21k, so it pins 26.6k). */
+export const TICK_BUDGET = { hourly: 300_000, minutely: 10_000 };
+
+/** D1 rows a request may read. `/api/registry` ops (registration, row-group index fills, manifest compaction,
+ *  prunes, drops) scan by design. */
+export function requestBudget(url: URL): number {
+	return url.pathname === '/api/registry' ? Infinity : DEFAULT_ROWS_BUDGET;
+}
+
+export default {
+	fetch: meterRowsRead(handlers.fetch, { bindings: ['DB'], budget: requestBudget }),
+	scheduled: meterCronRowsRead(handlers.scheduled, {
+		bindings: ['DB'],
+		budget: ({ scheduledTime }) => (shouldRefreshHealthInventory(scheduledTime) ? TICK_BUDGET.hourly : TICK_BUDGET.minutely),
+	}),
 } satisfies ExportedHandler<Env>;

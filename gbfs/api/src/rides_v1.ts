@@ -50,8 +50,9 @@ import {
 	type Row,
 	type Tier,
 } from 'pyrmts';
-import { parquetBackend, CachedShardIndex, type ShardIndex } from 'pyrmts';
-import { r2Storage, D1ShardIndex } from 'pyrmts-cfw';
+import { parquetBackend } from 'pyrmts';
+import { r2Storage } from 'pyrmts-cfw';
+import { shardIndex } from './shard_index';
 import { retryingStorage } from './r2_retry';
 import { acquireFooterSlot, busyResponse, FetchBusyError } from './fetch_guard';
 import { fetchSegmentIndexed, rgIndex } from './rg_index';
@@ -306,12 +307,6 @@ function parseBin(raw: string | null): Duration | null | undefined {
 	}
 }
 
-const V5_SHARD_TTL_MS = 60_000;
-const _v5ShardIndex: Record<string, ShardIndex> = {};
-function v5ShardIndex(db: D1Database, name: string): ShardIndex {
-	return _v5ShardIndex[name] ??= new CachedShardIndex(new D1ShardIndex(db), { ttlMs: V5_SHARD_TTL_MS });
-}
-
 /** Which stored rides pyramid a route serves: `rides` (`/api/rides`,
  *  `specs/rides-rekey.md`) stores raw-id leaves + materialized `c:` rollups,
  *  selected per request by `canon.ts` (canonical default, `?raw=1` audit). */
@@ -440,7 +435,7 @@ export async function serveRides(
 
 	const pyramid = ridesV5Pyramid(bucket, variant, anchor, cellsRoute);
 	const pyramidName = `${variant.registry?.() ?? variant.prefix}-${anchor}`;
-	const registered = await v5ShardIndex(db, pyramidName).listShards(pyramidName, { range: { from, to } });
+	const registered = await shardIndex(db).listShards(pyramidName, { range: { from, to } });
 	// One planner for both modes: pyrmts-geo forwards `targetBin` as of
 	// `69de58b`, so explicit-width queries no longer need the time-only
 	// planner detour (which cost `outputRes` and per-segment cells).

@@ -11,11 +11,12 @@ import { readFileSync } from 'node:fs';
 import { Miniflare } from 'miniflare';
 import { listExpectedShards, type Pyramid } from 'pyrmts';
 import { D1ShardIndex } from 'pyrmts-cfw';
+import { RowsRead, type QueryRows } from 'tk-cfw';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TIERS, AVAIL_GENESIS } from './avail_geo';
 import { V5_TIERS, RIDES_GENESIS } from './rides_v1';
 import { getHealthSnapshot, HEALTH_SNAPSHOT_KEY, type HealthSnapshot } from './health';
-import worker from './index';
+import worker, { TICK_BUDGET } from './index';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -126,52 +127,12 @@ function totals(ops: CountingR2['ops']): Record<Op, number> {
 	return out;
 }
 
-interface D1Call { sql: string; rowsRead: number }
-
-/** Wrap a D1 binding to record each statement's `meta.rows_read`. `first()`
- *  runs as `all()`, which reads the same rows and also reports them. */
-function countingD1(db: D1Database): { db: D1Database; calls: D1Call[] } {
-	const calls: D1Call[] = [];
-	const norm = (sql: string) => sql.replace(/\s+/g, ' ').trim();
-	const wrap = (sql: string, stmt: D1PreparedStatement): D1PreparedStatement => ({
-		bind: (...args: unknown[]) => wrap(sql, stmt.bind(...args)),
-		async all() {
-			const r = await stmt.all();
-			calls.push({ sql: norm(sql), rowsRead: r.meta.rows_read });
-			return r;
-		},
-		async first(col?: string) {
-			const r = await stmt.all<Record<string, unknown>>();
-			calls.push({ sql: norm(sql), rowsRead: r.meta.rows_read });
-			const row = r.results[0];
-			return (row === undefined ? null : col === undefined ? row : row[col]) as never;
-		},
-		async run() {
-			const r = await stmt.run();
-			calls.push({ sql: norm(sql), rowsRead: r.meta.rows_read });
-			return r;
-		},
-		raw: (...a: never[]) => (stmt.raw as (...x: never[]) => never)(...a),
-		__inner: stmt,
-	} as unknown as D1PreparedStatement);
-	const counted = {
-		prepare: (sql: string) => wrap(sql, db.prepare(sql)),
-		async batch(stmts: D1PreparedStatement[]) {
-			const rs = await db.batch(stmts.map((s) => (s as unknown as { __inner: D1PreparedStatement }).__inner));
-			for (const r of rs) calls.push({ sql: '<batch>', rowsRead: r.meta.rows_read });
-			return rs;
-		},
-		exec: (sql: string) => db.exec(sql),
-		dump: () => db.dump(),
-		withSession: () => { throw new Error('unused'); },
-	} as unknown as D1Database;
-	return { db: counted, calls };
-}
+const norm = (sql: string) => sql.replace(/\s+/g, ' ').trim();
 
 /** Rows read per statement shape, summed. */
-function rowsBySql(calls: D1Call[]): Record<string, number> {
+function rowsBySql(queries: QueryRows[]): Record<string, number> {
 	const out: Record<string, number> = {};
-	for (const { sql, rowsRead } of calls) out[sql] = (out[sql] ?? 0) + rowsRead;
+	for (const { sql, rows_read } of queries) out[norm(sql)] = (out[norm(sql)] ?? 0) + rows_read;
 	return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
 }
 
@@ -311,7 +272,7 @@ async function measure(at: number, { afterSeed, beforeTick }: MeasureOpts = {}) 
 	const r2 = new CountingR2();
 	seedR2(r2, at);
 	afterSeed?.(r2);
-	const { db, calls } = countingD1(raw);
+	const db = new RowsRead().wrap(raw);
 
 	// The previous hourly inventory, then the minutes before `at`: alerts
 	// read the snapshot the previous tick wrote, so they settle (the first
@@ -321,15 +282,15 @@ async function measure(at: number, { afterSeed, beforeTick }: MeasureOpts = {}) 
 	seedFeedMinute(r2, at - MIN);
 	await beforeTick?.(r2, raw);
 	r2.ops.length = 0;
-	calls.length = 0;
 	slack.length = 0;
-	await tickAt(r2, db, at);
-	return { r2: r2.ops, d1: calls, slack, errors, db: raw, bucket: r2 };
+	const rows = new RowsRead();
+	await tickAt(r2, rows.wrap(raw), at);
+	return { r2: r2.ops, d1: rows.queries, rowsRead: rows.total, slack, errors, db: raw, bucket: r2 };
 }
 
 describe('scheduled tick: R2 operations and D1 rows read', () => {
 	it('at a minute other than 0', async () => {
-		const { r2, d1, slack, errors } = await measure(Date.parse('2026-12-24T16:23:00Z'));
+		const { r2, d1, rowsRead, slack, errors } = await measure(Date.parse('2026-12-24T16:23:00Z'));
 		expect(errors).toEqual([]);
 		expect(slack).toEqual([]);
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
@@ -368,10 +329,13 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 26,
 			}
 		`);
+		// Under the minute's budget, so the meter doesn't log it.
+		expect(rowsRead).toBe(2830);
+		expect(rowsRead).toBeLessThan(TICK_BUDGET.minutely);
 	}, 120_000);
 
 	it('at minute 0 (with the hourly inventory)', async () => {
-		const { r2, d1, slack, errors } = await measure(Date.parse('2026-12-24T16:00:00Z'));
+		const { r2, d1, rowsRead, slack, errors } = await measure(Date.parse('2026-12-24T16:00:00Z'));
 		expect(errors).toEqual([]);
 		expect(slack).toEqual([]);
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
@@ -451,6 +415,9 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT tier, shard_dur AS sd, period_start FROM pyramid_shards WHERE pyramid = ?": 21237,
 			}
 		`);
+		// Under minute 0's budget (production reads ~95k here: its `pyramid_shards` has ~4× the seed's rows).
+		expect(rowsRead).toBe(26561);
+		expect(rowsRead).toBeLessThan(TICK_BUDGET.hourly);
 	}, 120_000);
 });
 

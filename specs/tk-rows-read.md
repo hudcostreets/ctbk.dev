@@ -1,5 +1,17 @@
 # Count D1 rows read per request and per cron tick in production, with `tk-cfw`
 
+## Status (ctbk, 2026-12-27)
+
+Implemented; not yet deployed. What differs from the steps below:
+- **Pin:** `tk-cfw` at dist `c34f433` (tk `7276563`), the commit every tk package in ctbk uses.
+- **Tick budgets** (`TICK_BUDGET` in `index.ts`): 10k for an ordinary minute, about 3× the 2,830 rows `cron_ops.test.ts` pins. 300k for minute 0: the test pins 26,561, but its seed has 21k `pyramid_shards` rows against production's 91,278, so production's minute 0 reads ~95k. Both tests now assert their exact total and that it's under budget.
+- **Request budgets:** `/api/registry` (registration, row-group index fills, manifest compaction, prunes, drops) is `Infinity`. Every other route gets the 50k default until a day of logs says otherwise.
+- **`shard_index.ts` (new):** `avail_geo.ts` and `rides_v1.ts` each kept a `CachedShardIndex` built once per isolate around the first request's D1 binding. Under the meter, every later request's per-request `listShards` (and the watermark refreshes) would have been counted against that first request, and its own meter would have missed them. `shardIndex(db)` keeps the 60s watermark cache, with in-flight dedupe, across requests, but runs each query on the calling request's binding. `shard_index.test.ts` checks the attribution.
+- **`cron_ops.test.ts`:** `RowsRead` replaces `countingD1`. The measured ticks had no `<batch>` rows, so the snapshots didn't change.
+- **Workers Logs:** `[observability] enabled = true`, with `invocation_logs = false`. That keeps `console` lines, the over-budget ones included, without a log event per public API request.
+
+Still to do: deploy (CI, on push to main), check `X-D1-Rows-Read` on the main public routes, then a day of Workers Logs. Then move this to `specs/done/`.
+
 **Update from the tk session, 2026-12-27:** the pin below is now `f61e2c3`, the newest `dist`. Pin every tk package at that one commit. `tk-cfw` is unchanged from `e66c310`.
 
 From the tk session, 2026-12-27.

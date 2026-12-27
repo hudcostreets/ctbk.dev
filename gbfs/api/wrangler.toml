@@ -9,6 +9,16 @@ compatibility_flags = ["nodejs_compat"]
 [placement]
 mode = "smart"
 
+# Workers Logs: keeps `console` lines, above all `tk-cfw`'s "d1 rows read
+# over budget" (one JSON line per request or tick over its `index.ts`
+# budget, with each query's SQL). Not a log event per invocation: this
+# Worker serves the public API, and those would mostly fill the quota.
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false
+
 [vars]
 CORS_ORIGIN = "*"
 # R2 bucket name (S3-compat presigned URL path-style addressing).

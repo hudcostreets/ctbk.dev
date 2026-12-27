@@ -37,8 +37,9 @@ import {
 	type Row,
 	type Tier,
 } from 'pyrmts';
-import { parquetBackend, CachedShardIndex, type ShardIndex } from 'pyrmts';
-import { r2Storage, D1ShardIndex } from 'pyrmts-cfw';
+import { parquetBackend } from 'pyrmts';
+import { r2Storage } from 'pyrmts-cfw';
+import { shardIndex, WATERMARK_TTL_MS } from './shard_index';
 import { retryingStorage } from './r2_retry';
 import { busyResponse, FetchBusyError } from './fetch_guard';
 import { fetchSegmentIndexed, rgIndex } from './rg_index';
@@ -309,26 +310,14 @@ function parseInstant(s: string | null): Date | null {
 // come from `pyramid-cascade` (canonical shards) and the /5m sub-shard
 // CFW (partials, ctbk task #130) via `D1ShardIndex.recordShard`.
 //
-// `CachedShardIndex` wraps the D1 read with a 60s TTL + in-flight dedupe
-// so concurrent requests share one D1 round-trip. See pyrmts
+// `shardIndex` caches the D1 read per isolate with a 60s TTL + in-flight
+// dedupe, so concurrent requests share one D1 round-trip, and runs each
+// query on the calling request's binding (`shard_index.ts`). See pyrmts
 // `specs/done/partial-shards.md` §Watermark index.
-//
-// Per-isolate singleton — Workers reuse isolates across requests, so the
-// CachedShardIndex's in-memory TTL applies across them.
-
-const WATERMARK_CACHE_TTL_MS = 60_000;
-
-let _shardIndex: ShardIndex | null = null;
-function getShardIndex(db: D1Database): ShardIndex {
-	if (_shardIndex === null) {
-		_shardIndex = new CachedShardIndex(new D1ShardIndex(db), { ttlMs: WATERMARK_CACHE_TTL_MS });
-	}
-	return _shardIndex;
-}
 
 async function loadWatermarks(db: D1Database, pyramidName: string): Promise<Record<string, Date>> {
 	try {
-		const map = await getShardIndex(db).getWatermarks(pyramidName);
+		const map = await shardIndex(db).getWatermarks(pyramidName);
 		return Object.fromEntries(map);
 	} catch {
 		// On any D1 fetch failure, return empty (no watermark gating).
@@ -355,7 +344,7 @@ const _earliestCaches = new Map<string, EarliestCache>();
 async function loadEarliestPerShard(db: D1Database, pyramidName: string): Promise<Record<string, Date>> {
 	const now = Date.now();
 	const cached = _earliestCaches.get(pyramidName);
-	if (cached && (now - cached.ts) < WATERMARK_CACHE_TTL_MS) {
+	if (cached && (now - cached.ts) < WATERMARK_TTL_MS) {
 		return cached.map;
 	}
 	try {
@@ -613,7 +602,7 @@ async function serveGeoReduced(
 	// The windowed listShards is a per-request D1 query (pushdown WHERE on
 	// the (pyramid, tier, period_start) index); D1 errors propagate as
 	// 500s — an empty inventory would silently serve empty charts.
-	const registeredShards = await getShardIndex(db).listShards(pyramidName, { range: { from, to } });
+	const registeredShards = await shardIndex(db).listShards(pyramidName, { range: { from, to } });
 
 	// `outputCells: {res, cells}` path bypasses `pickResolution`. See
 	// `pyrmts/specs/done/plan-geo-query-precomputed-cover.md`.
