@@ -7,6 +7,8 @@ Imported (created imperatively 2026-09-11 … 09-25, adopted here):
   log group) + the three ECR repos.
 
 New:
+- `pyrmts-engine-od`: an on-demand Fargate CE + queue beside the Spot pair,
+  for fills that shouldn't be lost to a reclaim (`ctbk gbfs engine submit -O`).
 - GitHub OIDC provider + `ctbk-gha` role: CI's HCCS AWS identity (Batch
   submit for the smg-v1 / rides fills, read-only checks for `infra-drift`),
   no long-lived keys.
@@ -151,6 +153,22 @@ def provision() -> None:
         'pyrmts-engine', name='pyrmts-engine', state='ENABLED', priority=1,
         compute_environment_orders=[{'order': 1, 'compute_environment': ce.arn}],
         opts=_imp(f'arn:aws:batch:{REGION}:{ACCOUNT}:job-queue/pyrmts-engine'),
+    )
+    # On-demand twin, named per pyrmts `resource_names` (`batch submit -O`
+    # targets `<prefix>-od`): no Spot reclaims, for long fills. Fargate
+    # on-demand costs ~3.3× Spot per vCPU-hour; idle costs nothing. Created
+    # here rather than via `pyrmts-engine batch bootstrap -o`, which would
+    # also re-register the job definition without its secrets block.
+    od_ce = aws.batch.ComputeEnvironment(
+        'pyrmts-engine-od', name='pyrmts-engine-od', type='MANAGED', state='ENABLED',
+        compute_resources={
+            'type': 'FARGATE', 'max_vcpus': 16,
+            'subnets': BATCH_SUBNETS, 'security_group_ids': [BATCH_SG],
+        },
+    )
+    aws.batch.JobQueue(
+        'pyrmts-engine-od', name='pyrmts-engine-od', state='ENABLED', priority=1,
+        compute_environment_orders=[{'order': 1, 'compute_environment': od_ce.arn}],
     )
 
     # R2 creds for engine jobs (values set out-of-band).

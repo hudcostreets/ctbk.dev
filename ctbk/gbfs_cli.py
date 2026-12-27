@@ -2259,6 +2259,7 @@ def _engine_submit_cmd(
 	window: str = '12h',
 	source_spec: str | None = None,
 	ignore_invalidations: bool = False,
+	on_demand: bool = False,
 ) -> list[str]:
 	"""The `pyrmts-engine batch submit` command for one build."""
 	prefix = scratch_prefix or f'{config_name}-engine-check'
@@ -2315,6 +2316,8 @@ def _engine_submit_cmd(
 		cmd += ['-V', str(vcpus)]
 	for e in envs:
 		cmd += ['-e', e]
+	if on_demand:
+		cmd += ['-O']
 	if watch:
 		cmd += ['-W']
 	cmd += [f's3://{bucket}/{prefix}/config.yaml']
@@ -2364,6 +2367,7 @@ def _engine_submit_job(cmd: list[str]) -> str:
 @option('-M', '--memory', type=int, default=None, help='Override job memory MiB (e.g. 122880 needs -V 16).')
 @option('-m', '--manifest', 'manifest_name', default='manifest.jsonl', show_default=True, help='Manifest object name under the scratch prefix.')
 @option('-n', '--dry-run', is_flag=True, help='Print the submit command without running it.')
+@option('-O', '--on-demand', is_flag=True, help='Submit to the on-demand queue `pyrmts-engine-od` (Fargate, ~3.3× Spot\'s price): no Spot reclaims, for long fills.')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
 @option('-R', '--real', is_flag=True, help='Build at the config\'s own prefix (not a scratch prefix; refused for `avail`); rides configs default `-x` to their `ctbk_engine_src:rides_<anchor>` factory. The job def supplies R2 creds (Secrets Manager refs, `engine jobdef -s`).')
 @option('-r', '--range', 'range_', default=None, help='Half-open build range `[FROM]/TO` (UTC ISO; FROM defaults to genesis).')
@@ -2389,6 +2393,7 @@ def gbfs_engine_submit(
 	memory: int | None,
 	manifest_name: str,
 	dry_run: bool,
+	on_demand: bool,
 	scratch_prefix: str | None,
 	real: bool,
 	range_: str | None,
@@ -2419,7 +2424,7 @@ def gbfs_engine_submit(
 		aligned=aligned, mem_budget=mem_budget, close_chunk=close_chunk, envs=envs,
 		fill=fill, rg_size=rg_size, workers=workers, max_inflight=max_inflight,
 		close_workers=close_workers, memory=memory, manifest_name=manifest_name,
-		dry_run=dry_run, scratch_prefix=scratch_prefix, range_=range_,
+		dry_run=dry_run, on_demand=on_demand, scratch_prefix=scratch_prefix, range_=range_,
 		source_rung=source_rung, max_missing=max_missing, resume=resume, vcpus=vcpus,
 		watch=watch, window=window, source_spec=source_spec,
 		ignore_invalidations=ignore_invalidations,
