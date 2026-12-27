@@ -51,6 +51,40 @@ if config.get_bool('manage_r2_cors'):
         opts=pulumi.ResourceOptions(protect=True, retain_on_delete=True),
     )
 
+# ── Edge cache for `data.ctbk.dev/.dvc/files/md5/…` ───────────────────
+# Cloudflare caches by file extension by default, and these content-addressed
+# keys have none, so every read went to R2 (`cf-cache-status: DYNAMIC`). Their
+# bytes never change, so they're always safe to cache; TTLs follow the
+# objects' own `Cache-Control` (the `/stations` manifest's JSONs carry
+# `immutable`, via `ctbk gbfs r2 set-headers`), else Cloudflare's defaults.
+# CORS stays correct when cached: R2 sends `Access-Control-Allow-Origin: *`
+# whether or not a request has an `Origin`. This is the zone's single
+# `http_request_cache_settings` entry-point ruleset: a cache rule added in the
+# dashboard belongs here too.
+CTBK_DEV_ZONE_ID = '4ac745cd1c73fcd3b44121798bac13ff'
+if config.get_bool('manage_data_cache_rule'):
+    cf.Ruleset(
+        'ctbk-dev-cache-rules',
+        zone_id=CTBK_DEV_ZONE_ID,
+        kind='zone',
+        phase='http_request_cache_settings',
+        name='ctbk.dev cache rules',
+        rules=[
+            cf.RulesetRuleArgs(
+                ref='data_dvc_cache',
+                description='data.ctbk.dev content-addressed DVX blobs: eligible for cache',
+                expression='(http.host eq "data.ctbk.dev" and starts_with(http.request.uri.path, "/.dvc/files/md5/"))',
+                action='set_cache_settings',
+                action_parameters=cf.RulesetRuleActionParametersArgs(
+                    cache=True,
+                    edge_ttl=cf.RulesetRuleActionParametersEdgeTtlArgs(mode='respect_origin'),
+                    browser_ttl=cf.RulesetRuleActionParametersBrowserTtlArgs(mode='respect_origin'),
+                ),
+                enabled=True,
+            ),
+        ],
+    )
+
 # ── D1 database for current-day GBFS availability ─────────────────────
 gbfs_db = cf.D1Database(
     'ctbk-gbfs',

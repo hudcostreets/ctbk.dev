@@ -12,3 +12,4 @@ config:
   ctbk-infra:lambda_cloudflare_api_token:
     secure: v1:40ERYa4OjKP/Vrqb:l9t7g7vyzrVpA44CK5v32HSNy4J2YmydPZixxWI2MFT/Ubi/oiMhedO+PtEcp37UX+GPTPSWABSqTjbsxNDpB8WsBCqj
   ctbk-infra:reproc_image: 688066488567.dkr.ecr.us-east-1.amazonaws.com/ctbk-reproc:main
+  ctbk-infra:manage_data_cache_rule: "true"
