@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SmgBin } from '../query/smg'
+import { N_STATES, type SmgBin } from '../query/smg'
 import { etHoursOf, hodIntervals, stateSpans } from './smgBrush'
 
 const H = 3600
@@ -30,7 +30,7 @@ describe('etHoursOf', () => {
 
 describe('stateSpans', () => {
   const bin = (dtS: number, counts: Record<number, number>): SmgBin => {
-    const state = Array.from({ length: 10 }, (_, i) => counts[i] ?? 0)
+    const state = Array.from({ length: N_STATES }, (_, i) => counts[i] ?? 0)
     return { dtS, state, ff: state }
   }
   it('merges adjacent bins where the state occurs, pooling its share', () => {

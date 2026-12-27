@@ -7,8 +7,9 @@
  * Hovering an item brushes that state across every plot (`smgBrush`); click
  * solos it, shift-click toggles, double-click resets, and a click anywhere
  * outside the state panels resets too. Item tooltips carry the spec's
- * rider-facing folds (e.g. "no e-bikes" = empty + full-no-e-bikes +
- * classic-only, over usable minutes), which the per-state shares don't.
+ * rider-facing folds (e.g. "no e-bikes" = empty + empty & full +
+ * full-no-e-bikes + classic-only, over usable minutes), which the per-state
+ * shares don't.
  */
 import { useEffect, type MouseEvent } from 'react'
 import { useTheme } from '../contexts/ThemeContext'
@@ -27,13 +28,16 @@ const span = (fromS: number, toS: number) => `${day.format(fromS * 1000)} – ${
 const pct = (x: number) => (x > 0 && x < 0.001 ? '<0.1%' : `${(100 * x).toFixed(x < 0.1 ? 1 : 0)}%`)
 
 /** What each state means, plus the rider-facing fold it belongs to. */
+const noBikes = (s: SmgSummary) => `No bikes (empty, or empty & full) ${pct(s.empty)} of usable minutes.`
+const noDocks = (s: SmgSummary) => `No open docks (full, or empty & full) ${pct(s.full)} of usable minutes.`
 const DESC: Record<number, { what: string; fold?: (s: SmgSummary) => string }> = {
-  5: { what: 'No bikes of any kind.', fold: (s) => `Empty ${pct(s.empty)} of usable minutes.` },
-  6: { what: 'No open docks.', fold: (s) => `Full (with or without e-bikes) ${pct(s.full)} of usable minutes.` },
-  7: { what: 'No open docks, and no e-bike either.', fold: (s) => `Full (with or without e-bikes) ${pct(s.full)} of usable minutes.` },
-  8: { what: 'Classic bikes only: no e-bike available (but not empty or full).', fold: (s) => `No e-bike available (empty, full without e-bikes, or classic-only) ${pct(s.noEbikes)} of usable minutes.` },
-  3: { what: 'Reported not renting or not returning.', fold: (s) => `Offline ${pct(s.offline)} of measured minutes.` },
-  4: { what: 'Feed reported 0 available bikes and 0 available docks.' },
+  5: { what: 'No bikes of any kind.', fold: noBikes },
+  10: { what: 'No bikes and no open docks: broken bikes or closed docks fill the station.', fold: (s) => `${noBikes(s)} ${noDocks(s)}` },
+  6: { what: 'No open docks.', fold: noDocks },
+  7: { what: 'No open docks, and no e-bike either.', fold: noDocks },
+  8: { what: 'Classic bikes only: no e-bike available (but not empty or full).', fold: (s) => `No e-bike available (empty, empty & full, full without e-bikes, or classic-only) ${pct(s.noEbikes)} of usable minutes.` },
+  3: { what: 'Reported not installed or not renting.', fold: (s) => `Offline ${pct(s.offline)} of measured minutes.` },
+  4: { what: 'Feed reported 0 available bikes and 0 available docks, and nothing disabled to account for the docks.' },
   9: { what: 'Bikes, e-bikes, and open docks all available.' },
   2: { what: 'Not in the feed\'s station list.', fold: (s) => `Unmeasured (no poll, stale feed, or absent) ${pct(s.unmeasured)} of all minutes.` },
   1: { what: 'The feed\'s timestamp hadn\'t advanced.', fold: (s) => `Unmeasured (no poll, stale feed, or absent) ${pct(s.unmeasured)} of all minutes.` },

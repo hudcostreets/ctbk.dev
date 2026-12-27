@@ -4,7 +4,8 @@
  * profile filtered by day of week.
  *
  * State ids: 0 no_poll, 1 stale_feed, 2 absent (gap); 3 offline, 4 bogus
- * (dead); 5 empty, 6 full, 7 full_no_ebikes, 8 classic_only, 9 ok (live).
+ * (dead); 5 empty, 6 full, 7 full_no_ebikes, 8 classic_only, 9 ok,
+ * 10 empty_full (live).
  */
 import { N_STATES, type SmgBin } from './smg'
 
@@ -20,15 +21,17 @@ export function smgTotals(bins: readonly SmgBin[], ff: boolean, fromS: number, t
 }
 
 export interface SmgSummary {
-  /** Fractions of *live* minutes (ids 5–9: the station was usable). */
+  /** Fractions of *live* minutes (ids 5–10: the station was usable). No
+   *  bikes: empty, empty & full (5, 10). */
   empty: number
-  /** Full, with or without e-bikes (6, 7). */
+  /** No open docks: full with or without e-bikes, empty & full (6, 7, 10). */
   full: number
-  /** No e-bike available: empty, full-no-ebikes, classic-only (5, 7, 8). */
+  /** No e-bike available: empty, empty & full, full-no-ebikes, classic-only
+   *  (5, 10, 7, 8). */
   noEbikes: number
-  /** Offline share of measured minutes (3 / Σ3–9). */
+  /** Offline share of measured minutes (3 / Σ3–10). */
   offline: number
-  /** Share of all minutes with no measurement (Σ0–2 / Σ0–9). */
+  /** Share of all minutes with no measurement (Σ0–2 / Σ0–10). */
   unmeasured: number
   liveMin: number
   totalMin: number
@@ -45,14 +48,14 @@ export function smgShares(totals: readonly number[]): number[] {
 
 /** The spec's folds; null when there are no live minutes to divide by. */
 export function smgSummary(c: readonly number[]): SmgSummary | null {
-  const live = sum(c, [5, 6, 7, 8, 9])
+  const live = sum(c, [5, 6, 7, 8, 9, 10])
   if (live === 0) return null
-  const measured = sum(c, [3, 4, 5, 6, 7, 8, 9])
+  const measured = sum(c, [3, 4, 5, 6, 7, 8, 9, 10])
   const total = measured + sum(c, [0, 1, 2])
   return {
-    empty: c[5] / live,
-    full: (c[6] + c[7]) / live,
-    noEbikes: (c[5] + c[7] + c[8]) / live,
+    empty: (c[5] + c[10]) / live,
+    full: (c[6] + c[7] + c[10]) / live,
+    noEbikes: (c[5] + c[7] + c[8] + c[10]) / live,
     offline: c[3] / measured,
     unmeasured: sum(c, [0, 1, 2]) / total,
     liveMin: live,

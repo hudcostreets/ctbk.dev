@@ -5,7 +5,7 @@
 # the key prefix and the metrics: two categorical histograms whose bins
 # are SMG state ids (see `SMG_STATES` in `ctbk/gbfs_empty.py`):
 #   0 no_poll  1 stale_feed  2 absent  3 offline  4 bogus
-#   5 empty  6 full  7 full_no_ebikes  8 classic_only  9 ok
+#   5 empty  6 full  7 full_no_ebikes  8 classic_only  9 ok  10 empty_full
 # `state` is the raw partition; `state_ff` forward-fills the nullish ids
 # (0–2) from each station's last measured state. Built by the engine from
 # the per-day `gbfs/smg/<day>.parquet` source (`ctbk gbfs smg build`) via

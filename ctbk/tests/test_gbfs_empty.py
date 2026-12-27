@@ -13,10 +13,11 @@ T0 = int(datetime(2026, 8, 25, tzinfo=timezone.utc).timestamp())
 A, B, C, D = 'aaaa', 'bbbb', 'cccc', 'dddd'
 
 
-def row(station, minute, bikes=5, ebikes=2, docks=10, installed=1, renting=1, sec=0):
+def row(station, minute, bikes=5, ebikes=2, docks=10, installed=1, renting=1, sec=0, bikes_disabled=0, docks_disabled=0):
     return dict(
         station_id=station, num_bikes_available=bikes, num_ebikes_available=ebikes,
-        num_docks_available=docks, is_installed=installed, is_renting=renting, ts=T0 + minute * 60 + sec,
+        num_docks_available=docks, num_bikes_disabled=bikes_disabled, num_docks_disabled=docks_disabled,
+        is_installed=installed, is_renting=renting, ts=T0 + minute * 60 + sec,
     )
 
 
@@ -58,6 +59,24 @@ def test_build_planes():
     assert coords(dp.planes['full']) == sorted([(t, a) for t in range(3, MINUTES_PER_DAY)] + [(t, c) for t in range(481, MINUTES_PER_DAY)])
     assert dp.carry.shape == (3, S_MAX)
     assert [(int(i), int(j)) for i, j in zip(*np.nonzero(dp.carry[:, :3]))] == [(1, b), (2, a), (2, c)]
+
+
+def test_build_planes_disabled_fill_is_observed_empty_and_full():
+    """0 bikes + 0 docks is a reading when disabled bikes or docks fill the station (no_bikes and
+    full both set), and unreadable (unobserved) only when nothing is disabled."""
+    rows = [
+        row(A, 0, bikes=0, ebikes=0, docks=0, bikes_disabled=12),
+        row(A, 1, bikes=0, ebikes=0, docks=0, docks_disabled=12),
+        row(A, 2, bikes=0, ebikes=0, docks=0),
+        row(A, 3),
+    ]
+    dp = build_planes(pd.DataFrame(rows), DAY, Vocab([A]))
+    assert coords(dp.planes['observed']) == [(0, 0), (1, 0), (3, 0)]
+    assert coords(dp.strict('no_bikes')) == [(0, 0), (1, 0)]
+    assert coords(dp.strict('no_ebikes')) == [(0, 0), (1, 0)]
+    assert coords(dp.strict('full')) == [(0, 0), (1, 0)]
+    # minute 2 is unobserved, so it carries minute 1's empty-and-full forward
+    assert coords(dp.planes['full']) == [(0, 0), (1, 0), (2, 0)]
 
 
 def test_build_planes_seeded():

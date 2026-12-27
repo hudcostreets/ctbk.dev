@@ -24,7 +24,7 @@ Joint distributions *across stations at an instant* — "how many of my 5 statio
 
 ## States
 
-Every `(station, UTC wall-minute)` is in exactly **one** state; the partition sums to `#live-stations × 1440` per day. Precedence = first match, top to bottom. Measured 2026-08-15 (`tmp/smg_day_stats.py`, 2509 live stations, 1427 LU snapshots, 1440 heartbeats):
+Every `(station, UTC wall-minute)` is in exactly **one** state; the partition sums to `#live-stations × 1440` per day. Precedence = first match, top to bottom (id 10 was appended later, see the `empty_full` amendment below; ids are stored, so they never renumber). Measured 2026-08-15 (`tmp/smg_day_stats.py`, 2509 live stations, 1427 LU snapshots, 1440 heartbeats), with the counts as classified at stand-up:
 
 | id | state | rule | 2026-08-15 |
 |---|---|---|---|
@@ -32,7 +32,8 @@ Every `(station, UTC wall-minute)` is in exactly **one** state; the partition su
 | 1 | `stale_feed` | heartbeat present, but no fresh `last_updated` snapshot landed in the minute — the feed's gap | 32,617 = 13 min × 2509 (0.90%) |
 | 2 | `absent` | a fresh snapshot exists but this (live-that-day) station isn't in it | 0 (poller v2: every snapshot carries all 2509) |
 | 3 | `offline` | present, but `is_installed==0` or `is_renting==0` (explicit GBFS; `is_renting ≡ is_returning`; these rows also carry `last_reported==0`) | 161,446 (4.47%) |
-| 4 | `bogus` | installed & renting, but `bikes==0 ∧ docks==0` (unflagged dead station) | 877 (0.02%) |
+| 4 | `bogus` | installed & renting, `bikes==0 ∧ docks==0`, and nothing disabled (`num_bikes_disabled + num_docks_disabled == 0`): counts that can't describe the station's docks | 877 (0.02%) at stand-up, when this rule lacked the disabled clause; 0 under it |
+| 10 | `empty_full` | `bikes==0 ∧ docks==0` with disabled bikes or docks: every dock holds a broken bike or is closed, so there's nothing to rent and nowhere to return | (all 877 of the above) |
 | 5 | `empty` | `bikes==0` (docks>0) | 106,867 (2.96%) |
 | 6 | `full` | `docks==0 ∧ ebikes>0` | 333,359 (9.23%) |
 | 7 | `full_no_ebikes` | `docks==0 ∧ ebikes==0` (bikes>0) — return-side full *and* rent-side classic-only | 7,755 (0.21%) |
@@ -43,7 +44,9 @@ Every `(station, UTC wall-minute)` is in exactly **one** state; the partition su
 
 **Heartbeat era**: `gbfs/heartbeat/` begins 2026-05-03 ~12:20 UTC. Before that, a minute with no LU snapshot has no heartbeat either, so it classifies as `no_poll` — there, id 0 means "unpolled *or* stale", and `stale_feed` is identically 0. Cross-era comparisons should fold 0+1 (`Σ nullish` is era-independent; the split is only meaningful from 2026-05-03). The backfill log confirms: `polled=0/1440` through 2026-05-02, `701/1440` on 05-03, `1440/1440` after.
 
-0–2 are **nullish** (no measurement), 3–4 are **measured-but-unusable**, 5–9 are the **usable measurements**. The usable five are the full rent-side × return-side grid — rent ∈ {empty, classic-only, ok} × return ∈ {full, not-full}, minus the impossible `empty ∧ full` (that's `bogus`) — so no bitmap condition is lost: `no_ebikes = empty + full_no_ebikes + classic_only`, `full = full + full_no_ebikes`. (A first cut folded `full_no_ebikes` into `full`; the bitmap identity check caught the 7,755 station-minutes it dropped.) Consumers fold as needed: "% empty" = `empty / Σ(5..9)`; "% no e-bikes" = `(empty + full_no_ebikes + classic_only) / Σ(5..9)`; "% of the time we couldn't tell" = `Σ(0..2) / total`; "% of listed stations offline" = `offline / Σ(3..9)`. 0 and 1 are system-wide (identical for every station in the minute) — stored per station anyway so the partition is complete and sums are trivial.
+0–2 are **nullish** (no measurement), 3–4 are **measured-but-unusable**, 5–10 are the **usable measurements**. The usable six are the full rent-side × return-side grid — rent ∈ {empty, classic-only, ok} × return ∈ {full, not-full}, with `empty ∧ full` = `empty_full` — so no bitmap condition is lost: `no_bikes = empty + empty_full`, `no_ebikes = empty + empty_full + full_no_ebikes + classic_only`, `full = full + full_no_ebikes + empty_full`. (A first cut folded `full_no_ebikes` into `full`; the bitmap identity check caught the 7,755 station-minutes it dropped.) Consumers fold as needed: "% empty" (no bikes) = `(empty + empty_full) / Σ(5..10)`; "% full" (no docks) = `(full + full_no_ebikes + empty_full) / Σ(5..10)`; "% no e-bikes" = `(empty + empty_full + full_no_ebikes + classic_only) / Σ(5..10)`; "% of the time we couldn't tell" = `Σ(0..2) / total`; "% of listed stations offline" = `offline / Σ(3..10)`. 0 and 1 are system-wide (identical for every station in the minute) — stored per station anyway so the partition is complete and sums are trivial.
+
+**`empty_full` amendment (2026-12-27).** Stand-up treated `bikes==0 ∧ docks==0` as an impossible reading (`bogus`) and left it out of the bitmaps' `observed`. In the data it's always a real one: GBFS `num_bikes_available` / `num_docks_available` exclude disabled bikes and docks, and on 2026-08-15 and 2026-12-20 every such minute (877, and 5,512 across 16 stations) had disabled bikes or docks covering 81–100% of the station's largest total that day. So those minutes are now `empty_full` (id 10, live, counted in both "% empty" and "% full"), and `bogus` keeps only 0/0 with nothing disabled. The bitmaps' `observed` includes them, with `no_bikes`, `no_ebikes` and `full` set. History since 2026-04-07 was rebuilt: `ctbk gbfs empty backfill -F` (day parquets, planes, coverage), then `ctbk gbfs invalidate -C smg-v1` over the range and the Batch `-f` fill, which rebuilds the invalidated shards in place.
 
 Not a state: `stale_station` (`last_reported` lagging the feed). Excluding offline rows, lag > 10 min is ≈0.03% of rows — not worth baking a threshold in. Revisit if it grows.
 
@@ -116,8 +119,8 @@ Mark the 2026-08-04 poller-v2 boundary (pre-v2 `stale_feed` is inflated by the C
 
 Exact cross-checks against the bitmaps, same day, same station(s), via `/api/empty?reduce=series` (bin=day):
 
-- bitmaps `observed` = `is_installed ∧ is_renting ∧ ¬(bikes==0 ∧ docks==0)` ⇒ **= SMG `Σ state∈{5..9}`**
-- bitmaps `no_bikes` (strict) **= `empty`**; `full` **= `full + full_no_ebikes`**; `no_ebikes` **= `empty + full_no_ebikes + classic_only`**
+- bitmaps `observed` = `is_installed ∧ is_renting ∧ ¬(bikes==0 ∧ docks==0 ∧ disabled==0)` ⇒ **= SMG `Σ state∈{5..10}`**
+- bitmaps `no_bikes` (strict) **= `empty + empty_full`**; `full` **= `full + full_no_ebikes + empty_full`**; `no_ebikes` **= `empty + empty_full + full_no_ebikes + classic_only`**
 - these run on every build (`smg_check`, raising on mismatch) — `ctbk gbfs smg build -k` / `empty build` — so the source parquet can't silently drift from the planes
 - `state_ff` totals vs. the bitmaps' stored (forward-filled) planes: `no_bikes_ff = empty_ff`, etc.
 - partition: `Σ all states = live × 1440` per day; `no_poll + stale_feed` minutes = `1440 − |LU minutes|`, split by heartbeat count.

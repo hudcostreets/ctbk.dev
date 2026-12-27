@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { SmgBin } from './smg'
+import { N_STATES, type SmgBin } from './smg'
 import { etDayMinute, etDayStartS, smgGrid } from './smgGrid'
 
 const bin = (dtS: number, counts: Record<number, number>): SmgBin => {
-  const state = Array.from({ length: 10 }, (_, i) => counts[i] ?? 0)
+  const state = Array.from({ length: N_STATES }, (_, i) => counts[i] ?? 0)
   return { dtS, state, ff: state }
 }
 
@@ -32,15 +32,15 @@ describe('smgGrid', () => {
     const rows = smgGrid([
       bin(MON, { 9: 60 }),
       bin(MON + 2 * H, { 5: 60 }),
-      bin(MON + 24 * H + H, { 9: 30, 5: 30 }),
+      bin(MON + 24 * H + H, { 9: 30, 5: 20, 10: 10 }),
     ], H, false)
     expect(rows.map((r) => r.day)).toEqual(['2026-09-22', '2026-09-21'])
     expect(rows[1].cells.slice(0, 3)).toEqual([
-      [0, 0, 0, 0, 0, 0, 0, 0, 0, 60],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 0],
       null,
-      [0, 0, 0, 0, 0, 60, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0],
     ])
-    expect(rows[0].cells[1]).toEqual([0, 0, 0, 0, 0, 30, 0, 0, 0, 30])
+    expect(rows[0].cells[1]).toEqual([0, 0, 0, 0, 0, 20, 0, 0, 0, 30, 10])
     expect(rows[0].cells.length).toBe(24)
   })
 })

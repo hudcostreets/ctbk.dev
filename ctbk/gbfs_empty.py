@@ -2,10 +2,14 @@
 
 See `specs/avail-empty-bitmaps.md`. Four planes, one bit per `(minute, station)`:
 
-    observed   an observation exists, station is installed + renting, and not `0 bikes & 0 docks`
+    observed   an observation exists, station is installed + renting, and its counts are readable
+               (not `0 bikes & 0 docks` with nothing disabled: see `unreadable`)
     no_bikes   observed && num_bikes_available == 0   (GBFS total: classic + e-bike)
     no_ebikes  observed && num_ebikes_available == 0
     full       observed && num_docks_available == 0
+
+A station whose every dock holds a disabled bike or is itself disabled reports 0 bikes and 0
+docks; it's observed, with both `no_bikes` and `full` set (SMG `empty_full`).
 
 Bits are packed along the station axis (`np.packbits`, big-endian bit order: station `j` →
 byte `j // 8`, bit `7 - j % 8`). Layout `empty-v1p/planes`: one uint8 array of shape
@@ -65,7 +69,7 @@ PLANES = ('observed', 'no_bikes', 'no_ebikes', 'full')
 N_PLANES = len(PLANES)
 STATUS_COLS = [
     'station_id', 'num_bikes_available', 'num_ebikes_available', 'num_docks_available',
-    'is_installed', 'is_renting', 'ts',
+    'num_bikes_disabled', 'num_docks_disabled', 'is_installed', 'is_renting', 'ts',
 ]
 DEFAULT_CACHE = Path('tmp/status')
 ISO_DAY = '%Y-%m-%d'
@@ -215,6 +219,18 @@ def ffill_planes(planes: dict[str, np.ndarray], seed: np.ndarray | None = None) 
     return out
 
 
+def unreadable(bikes: np.ndarray, docks: np.ndarray, disabled: np.ndarray) -> np.ndarray:
+    """0 available bikes, 0 available docks, and nothing disabled: the counts can't describe the
+    station's docks (SMG `bogus`). With disabled bikes or docks it's a real reading: every dock is
+    broken, closed, or holds a broken bike (SMG `empty_full`)."""
+    return (bikes == 0) & (docks == 0) & (disabled == 0)
+
+
+def disabled_counts(df: pd.DataFrame) -> np.ndarray:
+    """Disabled bikes + disabled docks per row (a null count reads as 0, like the other counts)."""
+    return (df['num_bikes_disabled'].fillna(0) + df['num_docks_disabled'].fillna(0)).to_numpy()
+
+
 def build_planes(df: pd.DataFrame, d: date, vocab: Vocab, seed: np.ndarray | None = None) -> DayPlanes:
     """Pivot a day's status rows into the four bit planes (condition planes forward-filled, seeded
     from the previous day's carry). Extends `vocab` in place with any station ids it hasn't seen
@@ -236,7 +252,7 @@ def build_planes(df: pd.DataFrame, d: date, vocab: Vocab, seed: np.ndarray | Non
     observed = (
         (df['is_installed'].to_numpy() == 1)
         & (df['is_renting'].to_numpy() == 1)
-        & ~((bikes == 0) & (docks == 0))
+        & ~unreadable(bikes, docks, disabled_counts(df))
     )
     conds = {
         'observed': observed,
@@ -457,8 +473,9 @@ def write_coverage(cli, dp: DayPlanes) -> dict:
 
 SMG_PREFIX = 'gbfs/smg'
 HEARTBEAT_PREFIX = 'gbfs/heartbeat'
-SMG_STATES = ('no_poll', 'stale_feed', 'absent', 'offline', 'bogus', 'empty', 'full', 'full_no_ebikes', 'classic_only', 'ok')
-SMG_NO_POLL, SMG_STALE_FEED, SMG_ABSENT, SMG_OFFLINE, SMG_BOGUS, SMG_EMPTY, SMG_FULL, SMG_FULL_NO_EBIKES, SMG_CLASSIC_ONLY, SMG_OK = range(10)
+# Ids are stored (day parquets, `smg-v1` histograms): new states append, never renumber.
+SMG_STATES = ('no_poll', 'stale_feed', 'absent', 'offline', 'bogus', 'empty', 'full', 'full_no_ebikes', 'classic_only', 'ok', 'empty_full')
+SMG_NO_POLL, SMG_STALE_FEED, SMG_ABSENT, SMG_OFFLINE, SMG_BOGUS, SMG_EMPTY, SMG_FULL, SMG_FULL_NO_EBIKES, SMG_CLASSIC_ONLY, SMG_OK, SMG_EMPTY_FULL = range(11)
 SMG_FIRST_MEASURED = SMG_OFFLINE  # ids ≥ this are measured; below are nullish and forward-filled in `state_ff`
 
 
@@ -502,8 +519,10 @@ def classify_day(df: pd.DataFrame, d: date, polled: np.ndarray, seed: dict[str, 
     """Assign each (live station, minute) its SMG state. Precedence, first match: a minute with no
     heartbeat is `no_poll`; with a heartbeat but no fresh snapshot, `stale_feed`; a snapshot that
     omits the station, `absent`; then per-row `offline` (not installed / not renting), `bogus`
-    (0 bikes ∧ 0 docks), `empty`, `full`, `classic_only`, `ok`. `state_ff` replaces the nullish
-    ids with the station's last measured state (seeded by `seed`, the previous day's carry)."""
+    (0 bikes ∧ 0 docks ∧ nothing disabled), `empty_full` (0 bikes ∧ 0 docks, disabled bikes or
+    docks filling the station), `empty`, `full_no_ebikes`, `full`, `classic_only`, `ok`.
+    `state_ff` replaces the nullish ids with the station's last measured state (seeded by `seed`,
+    the previous day's carry)."""
     day_start_min = int(datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc).timestamp() // 60)
     minute = (df['ts'] // 60).to_numpy()
     tidx = minute - day_start_min
@@ -524,9 +543,10 @@ def classify_day(df: pd.DataFrame, d: date, polled: np.ndarray, seed: dict[str, 
     ebikes = df['num_ebikes_available'].fillna(0).to_numpy()
     docks = df['num_docks_available'].fillna(0).to_numpy()
     offline = (df['is_installed'].fillna(0).to_numpy() != 1) | (df['is_renting'].fillna(0).to_numpy() != 1)
+    bogus = unreadable(bikes, docks, disabled_counts(df))
     row_state = np.select(
-        [offline, (bikes == 0) & (docks == 0), bikes == 0, (docks == 0) & (ebikes == 0), docks == 0, ebikes == 0],
-        [SMG_OFFLINE, SMG_BOGUS, SMG_EMPTY, SMG_FULL_NO_EBIKES, SMG_FULL, SMG_CLASSIC_ONLY],
+        [offline, bogus, (bikes == 0) & (docks == 0), bikes == 0, (docks == 0) & (ebikes == 0), docks == 0, ebikes == 0],
+        [SMG_OFFLINE, SMG_BOGUS, SMG_EMPTY_FULL, SMG_EMPTY, SMG_FULL_NO_EBIKES, SMG_FULL, SMG_CLASSIC_ONLY],
         default=SMG_OK,
     ).astype(np.int8)
     state[t, sidx] = row_state
@@ -590,16 +610,20 @@ def build_smg(cli, df: pd.DataFrame, d: date, seed: dict[str, int] | None) -> Sm
 
 def smg_check(smg: SmgDay, dp: DayPlanes) -> dict[str, tuple[int, int]]:
     """Exact identities between SMG and the bitmaps for the same day (spec § Verification):
-    `Σ measured-usable = observed`, `empty = no_bikes`, `full + full_no_ebikes = full`,
-    `empty + full_no_ebikes + classic_only = no_ebikes` (strict planes), and the partition total.
-    Returns {name: (smg, bitmaps)}."""
+    `Σ measured-usable = observed`, `empty + empty_full = no_bikes`,
+    `full + full_no_ebikes + empty_full = full`,
+    `empty + empty_full + full_no_ebikes + classic_only = no_ebikes` (strict planes), and the
+    partition total. Returns {name: (smg, bitmaps)}."""
     h = smg.hist()
-    usable = h['empty'] + h['full'] + h['full_no_ebikes'] + h['classic_only'] + h['ok']
+    usable = h['empty'] + h['empty_full'] + h['full'] + h['full_no_ebikes'] + h['classic_only'] + h['ok']
     return {
         'usable=observed': (usable, int(dp.planes['observed'].sum())),
-        'empty=no_bikes': (h['empty'], int(dp.strict('no_bikes').sum())),
-        'full+full_no_ebikes=full': (h['full'] + h['full_no_ebikes'], int(dp.strict('full').sum())),
-        'empty+full_no_ebikes+classic_only=no_ebikes': (h['empty'] + h['full_no_ebikes'] + h['classic_only'], int(dp.strict('no_ebikes').sum())),
+        'empty+empty_full=no_bikes': (h['empty'] + h['empty_full'], int(dp.strict('no_bikes').sum())),
+        'full+full_no_ebikes+empty_full=full': (h['full'] + h['full_no_ebikes'] + h['empty_full'], int(dp.strict('full').sum())),
+        'empty+empty_full+full_no_ebikes+classic_only=no_ebikes': (
+            h['empty'] + h['empty_full'] + h['full_no_ebikes'] + h['classic_only'],
+            int(dp.strict('no_ebikes').sum()),
+        ),
         'partition=live×1440': (sum(h.values()), len(smg.stations) * MINUTES_PER_DAY),
     }
 
@@ -634,7 +658,7 @@ class Layout:
             'planes': list(PLANES),
             'bits': 'np.packbits along the station axis (station j → byte j//8, bit 7-j%8)',
             'vocab': VOCAB_KEY,
-            'observed': 'is_installed==1 & is_renting==1 & !(bikes==0 & docks==0)',
+            'observed': 'is_installed==1 & is_renting==1 & !(bikes==0 & docks==0 & bikes_disabled+docks_disabled==0)',
         }
 
 
@@ -687,8 +711,9 @@ def open_store(url: str):
 def open_group(layout: Layout, store):
     import zarr
     g = zarr.open_group(store, mode='a')
-    if not g.attrs.get('empty_bitmaps'):
-        g.attrs.update(layout.attrs())
+    attrs = layout.attrs()
+    if {k: g.attrs.get(k) for k in attrs} != attrs:  # first build, or a changed definition
+        g.attrs.update(attrs)
     layout.ensure(g)
     return g
 

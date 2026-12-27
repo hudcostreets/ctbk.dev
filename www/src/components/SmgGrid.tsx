@@ -179,7 +179,7 @@ export default function SmgGrid({ sel, fromS, toS }: { sel: SmgSelection | null;
       const sum = tot.reduce((a, v) => a + v, 0)
       if (sum) {
         // Segments first, then each one's % where the text fits inside it
-        // (hatched fills get a halo in the opposite ink).
+        // (striped fills get a halo in the opposite ink).
         const segs: [number, number, typeof SMG_STATES[number]][] = []
         let x = HIST_X
         for (const st of SMG_STATES) {
@@ -197,7 +197,7 @@ export default function SmgGrid({ sel, fromS, toS }: { sel: SmgSelection | null;
           if (bg.measureText(label).width + 6 > w) continue
           const ink = inkOn(st, dark)
           bg.globalAlpha = fade(st) ? 0.3 : 1
-          if (st.hatch) {
+          if (st.hatch || st.stripe) {
             bg.strokeStyle = ink === '#000' ? '#fff' : '#000'
             bg.lineWidth = 2.5
             bg.lineJoin = 'round'

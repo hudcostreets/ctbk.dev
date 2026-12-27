@@ -122,7 +122,8 @@ interface ServedPyramid {
 }
 /** SMG state ids (`specs/avail-smg-pyramid.md`; `SMG_STATES` in `ctbk/gbfs_empty.py`):
  *  0 no_poll 1 stale_feed 2 absent 3 offline 4 bogus 5 empty 6 full 7 full_no_ebikes
- *  8 classic_only 9 ok. `state` is raw; `state_ff` forward-fills the nullish ids. */
+ *  8 classic_only 9 ok 10 empty_full. `state` is raw; `state_ff` forward-fills the
+ *  nullish ids. Histograms are keyed by id, so a new state is just a new key. */
 export const SMG_METRICS = ['state', 'state_ff'] as const;
 const PYRAMIDS: Record<string, ServedPyramid> = {
 	// LU-attributed (engine raw-ingest regen, `specs/lu-attribution.md`),

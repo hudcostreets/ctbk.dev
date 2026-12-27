@@ -1,11 +1,18 @@
 /** Fills for `smg-v1` states across the three renderers (uPlot canvas, CSS
- *  swatches, `SmgByHour`'s bars): the base color, plus a diagonal hatch for the
- *  no-e-bike states (`SmgState.hatch`). */
+ *  swatches, `SmgByHour`'s bars): the base color, plus diagonal stripes: a
+ *  light/dark hatch for the no-e-bike states (`SmgState.hatch`), or a second
+ *  state's color (`SmgState.stripe`). */
 import type { CSSProperties } from 'react'
 import type { SmgState } from '../query/smg'
 
 export const colorOf = (s: SmgState, dark: boolean) => (dark ? s.dark : s.light)
 const hatchInk = (dark: boolean) => (dark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.7)')
+
+/** The stripe color drawn over the base, or null for a solid fill. */
+export function stripeInk(s: SmgState, dark: boolean): string | null {
+  if (s.stripe) return dark ? s.stripe.dark : s.stripe.light
+  return s.hatch ? hatchInk(dark) : null
+}
 
 /** Black or white, whichever contrasts with the state's fill (for text
  *  drawn on it). */
@@ -18,27 +25,30 @@ export function inkOn(s: SmgState, dark: boolean): string {
 /** CSS background for a legend / summary swatch. */
 export function swatchStyle(s: SmgState, dark: boolean): CSSProperties {
   const c = colorOf(s, dark)
-  return s.hatch
-    ? { background: `repeating-linear-gradient(135deg, ${c} 0 2.5px, ${hatchInk(dark)} 2.5px 4px)` }
+  const ink = stripeInk(s, dark)
+  return ink
+    ? { background: `repeating-linear-gradient(135deg, ${c} 0 2.5px, ${ink} 2.5px 4px)` }
     : { background: c }
 }
 
-/** Bar marker (base color + `/` pattern for hatched states). */
+/** Bar marker (base color + `/` pattern for striped states). */
 export function barMarker(s: SmgState, dark: boolean) {
   const color = colorOf(s, dark)
-  return s.hatch
-    ? { color, pattern: { shape: '/' as const, fgcolor: hatchInk(dark), bgcolor: color, size: 6, solidity: 0.35 } }
+  const ink = stripeInk(s, dark)
+  return ink
+    ? { color, pattern: { shape: '/' as const, fgcolor: ink, bgcolor: color, size: 6, solidity: 0.35 } }
     : { color }
 }
 
 const patterns = new Map<string, CanvasPattern>()
 
-/** uPlot fill: a canvas pattern for hatched states (cached per color). `alpha`
+/** uPlot fill: a canvas pattern for striped states (cached per color). `alpha`
  *  is the 2-hex-digit suffix the chart uses to dim non-hovered bands. */
 export function canvasFill(s: SmgState, dark: boolean, alpha = ''): string | CanvasPattern {
   const c = colorOf(s, dark) + alpha
-  if (!s.hatch) return c
-  const key = `${c}|${dark}`
+  const ink = stripeInk(s, dark)
+  if (!ink) return c
+  const key = `${c}|${ink}`
   let p = patterns.get(key)
   if (!p) {
     const dpr = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1
@@ -48,7 +58,7 @@ export function canvasFill(s: SmgState, dark: boolean, alpha = ''): string | Can
     const g = cv.getContext('2d')!
     g.fillStyle = c
     g.fillRect(0, 0, n, n)
-    g.strokeStyle = hatchInk(dark)
+    g.strokeStyle = s.stripe ? ink + alpha : ink
     g.lineWidth = 1.5 * dpr
     g.beginPath()
     // Diagonal stripes, drawn across the tile's corners so they seam.

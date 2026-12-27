@@ -4,7 +4,7 @@
  * selections — the system (`bbox`), one station (`cells=s:<short_name>`),
  * or a `?sel=` set (several `s:` keys): `/api/avail-v3?pyramid=smg-v1&reducer=hist`
  * sums the per-state minute counts across the covering cells, so every
- * record is one time bin with a 10-bucket partition of station-minutes.
+ * record is one time bin with an 11-bucket partition of station-minutes.
  *
  * Both `state` (raw) and `state_ff` (forward-filled: the nullish ids 0–2
  * redistributed into each station's last measured state) come back in the
@@ -44,7 +44,7 @@ export interface SmgState {
   id: number
   key: string
   label: string
-  /** Which band the state stacks into: `live` (5–9, the denominator that
+  /** Which band the state stacks into: `live` (5–10, the denominator that
    *  matters to riders), `dead` (3–4, the station wasn't usable), `gap`
    *  (0–2, we have no measurement). */
   group: SmgGroup
@@ -53,17 +53,26 @@ export interface SmgState {
   /** "No e-bike available": drawn with a hatch over the base color, so the
    *  e-bike dimension reads independently of the hue. */
   hatch?: true
+  /** Stripes of a second state's color over the base: "Empty & full" is
+   *  Empty striped with Full. */
+  stripe?: { light: string; dark: string }
 }
 
-/** The 10-state partition, in stack order (bottom → top): problem states
+const EMPTY = { light: '#8b1e2d', dark: '#9e273b' }
+const FULL = { light: '#d32f2f', dark: '#ef5350' }
+
+/** The 11-state partition, in stack order (bottom → top): problem states
  *  first, so the y-axis reads off how much of the time the station was a
  *  problem for riders (then + offline/bogus); `ok` next; the unmeasured gap
  *  band on top. "Full, no e-bikes" is "full" plus the no-e-bike hatch it shares
- *  with "no e-bikes": the hatch alone carries the e-bike dimension. */
+ *  with "no e-bikes": the hatch alone carries the e-bike dimension. "Empty &
+ *  full" (no bikes to rent, no dock to return to: broken bikes or closed docks
+ *  fill the station) sits between the two it combines. */
 export const SMG_STATES: readonly SmgState[] = [
-  { id: 5, key: 'empty',          label: 'Empty',               group: 'live', light: '#8b1e2d', dark: '#9e273b' },
-  { id: 6, key: 'full',           label: 'Full',                group: 'live', light: '#d32f2f', dark: '#ef5350' },
-  { id: 7, key: 'full_no_ebikes', label: 'Full, no e-bikes',    group: 'live', light: '#d32f2f', dark: '#ef5350', hatch: true },
+  { id: 5, key: 'empty',          label: 'Empty',               group: 'live', ...EMPTY },
+  { id: 10, key: 'empty_full',    label: 'Empty & full',        group: 'live', ...EMPTY, stripe: FULL },
+  { id: 6, key: 'full',           label: 'Full',                group: 'live', ...FULL },
+  { id: 7, key: 'full_no_ebikes', label: 'Full, no e-bikes',    group: 'live', ...FULL, hatch: true },
   { id: 8, key: 'classic_only',   label: 'No e-bikes',          group: 'live', light: '#f9a825', dark: '#fdd835', hatch: true },
   { id: 3, key: 'offline',        label: 'Offline',             group: 'dead', light: '#616161', dark: '#9e9e9e' },
   { id: 4, key: 'bogus',          label: 'Zero counts',         group: 'dead', light: '#8d6e63', dark: '#a1887f' },
@@ -73,7 +82,7 @@ export const SMG_STATES: readonly SmgState[] = [
   { id: 0, key: 'no_poll',        label: 'No poll',             group: 'gap',  light: '#e0e0e0', dark: '#424242' },
 ]
 
-export const N_STATES = 10
+export const N_STATES = 11
 
 export interface SmgBin {
   dtS: number
