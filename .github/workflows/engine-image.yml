@@ -1,5 +1,6 @@
-# Build the derived rides-engine image (`gbfs/engine/Dockerfile`, FROM the
-# pyrmts base in HCCS ECR) on a native arm64 runner and push
+# Build the derived rides-engine image (`gbfs/engine/Dockerfile`, FROM a
+# pyrmts base built here from pyrmts at the Dockerfile's `PYRMTS` pin) on a
+# native arm64 runner and push
 # `ctbk-engine:<sha8>` via OIDC (`ctbk-gha`, `infra/aws_hccs.py`). The image
 # bakes `rides_source.py` + `station-{id-map,vocab,geo}.json`, so id-map /
 # geo changes need a fresh build. Register a job-def revision on it with
@@ -25,7 +26,16 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
       - name: Resolve image
         id: ref
-        run: echo "image=688066488567.dkr.ecr.us-east-1.amazonaws.com/ctbk-engine:$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "image=688066488567.dkr.ecr.us-east-1.amazonaws.com/ctbk-engine:$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "pyrmts=$(sed -n 's/^ARG PYRMTS=//p' gbfs/engine/Dockerfile)" >> "$GITHUB_OUTPUT"
+      # The Dockerfile's `FROM pyrmts-engine:${PYRMTS}` resolves to this local
+      # build; the base is never pushed.
+      - name: Build the pyrmts base
+        run: |
+          git clone -q --filter=blob:none https://github.com/runsascoded/pyrmts.git "$RUNNER_TEMP/pyrmts"
+          git -C "$RUNNER_TEMP/pyrmts" checkout -q "${{ steps.ref.outputs.pyrmts }}"
+          docker build --platform linux/arm64 -f "$RUNNER_TEMP/pyrmts/python/pyrmts_engine/Dockerfile" -t "pyrmts-engine:${{ steps.ref.outputs.pyrmts }}" "$RUNNER_TEMP/pyrmts"
       - name: Build + push
         run: |
           .github/scripts/hccs-aws.sh bash -c '
@@ -35,7 +45,7 @@ jobs:
           '
       - name: Summary
         run: |
-          echo "Pushed \`${{ steps.ref.outputs.image }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`${{ steps.ref.outputs.image }}\` (pyrmts \`${{ steps.ref.outputs.pyrmts }}\`)" >> "$GITHUB_STEP_SUMMARY"
           echo "Register: \`ctbk gbfs engine jobdef -s ${{ steps.ref.outputs.image }}\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Notify Slack — outcome
         if: always()
