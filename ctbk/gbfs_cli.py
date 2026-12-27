@@ -1605,14 +1605,16 @@ def gbfs_rides_totals_diff(
 # ─── shard invalidation (specs/shard-invalidation-adoption.md) ─────────
 
 
-@gbfs.command('invalidate', help='Append a repair interval `[FROM, TO)` (UTC ISO) to the pyramid\'s R2 invalidation journal; the next extension-fill tick rebuilds every overlapping built shard in place (fine→coarse, re-registered). With -l, just print the journal.')
+@gbfs.command('invalidate', help='Append a repair interval `[FROM, TO)` (UTC ISO) to the pyramid\'s R2 invalidation journal; the next extension-fill tick rebuilds every overlapping built shard in place (fine→coarse, re-registered). With -l, just print the journal; with -P, drop spent entries.')
 @option('-C', '--config', 'config_name', default='avail-v5', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-l', '--list', 'list_only', is_flag=True, help='Print current journal entries; no append.')
+@option('-P', '--prune', is_flag=True, help='Drop entries whose overlapping shards (the genesis→now min-cover a fill enumerates) were all rebuilt after the entry; no append. A fill prunes only entries inside its own range, so an entry reaching before genesis outlives its repair.')
 @argument('from_', metavar='FROM', required=False)
 @argument('to', metavar='TO', required=False)
 def gbfs_invalidate(
 	config_name: str,
 	list_only: bool,
+	prune: bool,
 	from_: str | None,
 	to: str | None,
 ) -> None:
@@ -1620,9 +1622,19 @@ def gbfs_invalidate(
 	from ctbk.pyramid_cascade.engine_check import load_pyramid
 	_use_r2_rw_env()  # the journal lives under the pyramid prefix, not readable with the RO pair
 	pyramid = load_pyramid(config_name)
+	if (list_only or prune) and (from_ is not None or to is not None):
+		raise click.UsageError('-l/--list and -P/--prune take no FROM/TO arguments')
+	if prune:
+		from pyrmts import list_expected_shards
+		from pyrmts_engine.invalidation import prune_spent, slot_write_times
+		from ctbk.pyramid_cascade.engine_check import _rides_anchor
+		from ctbk.pyramid_cascade.lite import AVAIL_GENESIS, RIDES_GENESIS
+		genesis = RIDES_GENESIS if _rides_anchor(config_name) else AVAIL_GENESIS
+		expected = list_expected_shards(pyramid, (genesis, datetime.now(timezone.utc)))
+		n_pruned, n_left = prune_spent(pyramid, expected, mtimes=slot_write_times(pyramid))
+		err(f'{journal_key(pyramid)}: pruned {n_pruned} spent entries ({n_left} remain)')
+		return
 	if list_only:
-		if from_ is not None or to is not None:
-			raise click.UsageError('-l/--list takes no FROM/TO arguments')
 		entries, _ = load_invalidations(pyramid)
 		for e in entries:
 			print(f'[{e.start.isoformat()}, {e.end.isoformat()}) requested_at={e.requested_at.isoformat()}')
