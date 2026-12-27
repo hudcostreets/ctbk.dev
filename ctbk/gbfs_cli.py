@@ -831,6 +831,94 @@ def gbfs_r2_put(content_type: str, src: str, key: str) -> None:
 	err(f'{src} → r2://{bucket}/{key} ({len(body):,} B)')
 
 
+DATA_URL = 'https://data.ctbk.dev/'
+CA_PREFIX = '.dvc/files/md5/'
+IMMUTABLE = 'public, max-age=31536000, immutable'
+
+
+def data_keys(obj: object) -> list[str]:
+	"""R2 keys of every `https://data.ctbk.dev/…` URL in a parsed JSON value, in order of appearance, deduped."""
+	keys: dict[str, None] = {}
+	def walk(v: object) -> None:
+		if isinstance(v, str):
+			if v.startswith(DATA_URL):
+				keys[v[len(DATA_URL):]] = None
+		elif isinstance(v, dict):
+			for x in v.values():
+				walk(x)
+		elif isinstance(v, list):
+			for x in v:
+				walk(x)
+	walk(obj)
+	return list(keys)
+
+
+def set_headers(client: object, bucket: str, key: str, content_type: str, cache_control: str) -> bool:
+	"""Give R2 object `key` this `Content-Type` and `Cache-Control`, by copying it onto itself with replaced
+	metadata (same bytes, same ETag). Its other headers and custom metadata carry over. Returns False if it
+	already had both. The copy is conditional on the ETag just read, and the result is checked."""
+	head = client.head_object(Bucket=bucket, Key=key)  # type: ignore[attr-defined]
+	if head.get('ContentType') == content_type and head.get('CacheControl') == cache_control:
+		return False
+	keep = {k: head[k] for k in ('ContentDisposition', 'ContentEncoding', 'ContentLanguage') if head.get(k)}
+	client.copy_object(  # type: ignore[attr-defined]
+		Bucket=bucket,
+		Key=key,
+		CopySource={'Bucket': bucket, 'Key': key},
+		CopySourceIfMatch=head['ETag'],
+		MetadataDirective='REPLACE',
+		ContentType=content_type,
+		CacheControl=cache_control,
+		Metadata=head.get('Metadata') or {},
+		**keep,
+	)
+	after = client.head_object(Bucket=bucket, Key=key)  # type: ignore[attr-defined]
+	if (after['ETag'], after['ContentLength']) != (head['ETag'], head['ContentLength']):
+		raise click.ClickException(
+			f'{key}: ETag/size changed by the copy: {head["ETag"]} {head["ContentLength"]} → {after["ETag"]} {after["ContentLength"]}'
+		)
+	return True
+
+
+@gbfs_r2.command('set-headers', help=(
+	'Set `Content-Type` and `Cache-Control` on R2 objects in place (same bytes), so `data.ctbk.dev` serves them '
+	'compressed and cacheable. Keys come from KEYS (keys or `data.ctbk.dev` URLs) and/or -m manifests. Idempotent: '
+	'objects that already have both headers are only read. The default `immutable` Cache-Control is allowed only on '
+	f'content-addressed keys (`{CA_PREFIX}…`).'
+))
+@option('-c', '--cache-control', default=IMMUTABLE, show_default=True, help='`Cache-Control` value.')
+@option('-j', '--jobs', type=int, default=16, show_default=True, help='Concurrent objects.')
+@option('-m', '--manifest', 'manifests', multiple=True, type=click.Path(exists=True, dir_okay=False), help='JSON file whose `data.ctbk.dev` URLs name keys to fix, e.g. `www/public/assets/station-urls.json`. Repeatable.')
+@option('-n', '--dry-run', is_flag=True, help='Print the keys that would be read, then exit.')
+@option('-t', '--content-type', default='application/json', show_default=True, help='`Content-Type` value.')
+@argument('keys', nargs=-1, metavar='[KEY|URL]...')
+def gbfs_r2_set_headers(
+	cache_control: str,
+	jobs: int,
+	manifests: tuple[str, ...],
+	dry_run: bool,
+	content_type: str,
+	keys: tuple[str, ...],
+) -> None:
+	todo = data_keys([*keys, *(json.loads(Path(m).read_text()) for m in manifests)])
+	todo += [k for k in dict.fromkeys(keys) if not k.startswith(DATA_URL) and k not in todo]
+	if not todo:
+		raise click.ClickException('no keys: pass KEYs / URLs or -m a manifest')
+	if 'immutable' in cache_control and (bad := [k for k in todo if not k.startswith(CA_PREFIX)]):
+		raise click.ClickException(f'{len(bad)} key(s) outside {CA_PREFIX} would be marked immutable, e.g. {bad[0]}')
+	if dry_run:
+		print('\n'.join(todo))
+		err(f'{len(todo)} keys')
+		return
+	from concurrent.futures import ThreadPoolExecutor
+	client, bucket = _r2_client(rw=True)
+	with ThreadPoolExecutor(max_workers=jobs) as pool:
+		changed = [k for k, c in zip(todo, pool.map(lambda k: set_headers(client, bucket, k, content_type, cache_control), todo)) if c]
+	for k in changed:
+		err(f'set: {k}')
+	err(f'{len(changed)} of {len(todo)} objects updated ({len(todo) - len(changed)} already had `{content_type}` + `{cache_control}`)')
+
+
 @gbfs_r2.command('get', help='Download an R2 object: to stdout, or to a file with -o.')
 @option('-o', '--out', 'out', default=None, help='Write here instead of stdout.')
 @argument('key', metavar='KEY')

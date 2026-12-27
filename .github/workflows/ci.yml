@@ -244,6 +244,13 @@ jobs:
         if: steps.args.outputs.args
         run: dvx push -r r2
 
+      # DVX uploads carry no `Content-Type`, so `data.ctbk.dev` would serve
+      # the new month's `/stations` JSONs (pairs: ~5.5 MB) uncompressed and
+      # uncacheable. Idempotent: objects already set are only read.
+      - name: Set headers on the station manifest's R2 objects
+        if: steps.args.outputs.args
+        run: ctbk gbfs r2 set-headers -m www/public/assets/station-urls.json
+
       # ─── `rides` monthly cadence (specs/rides-rekey.md) ─────────────
       # Prod's charts read `rides`, so the month isn't "done" until it has
       # it. Idempotent on re-runs; runs before the deploy, so a fill failure
