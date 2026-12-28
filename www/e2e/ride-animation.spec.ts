@@ -65,3 +65,43 @@ test('June animation shows actual concurrency, steps, and supports deterministic
   await expect(page.getByTestId('ride-active')).toHaveText('3,870 rides in progress')
   expect(errors).toEqual([])
 })
+
+test('`__movie` has the settled plan as soon as it appears, and `draw` paints the frame where the page shows it', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  // `len=60` changes the speed once the last published day loads: an exporter reading `frames` early would get 5,400
+  await page.goto('/timelapse?anim=1&mv=1&b=1m&d=250610-250610&len=60&cfps=30')
+  await page.waitForFunction(() => window.__movie, null, { timeout: 120000 })
+  expect(await page.evaluate(() => ({ frames: window.__movie!.frames, fps: window.__movie!.fps }))).toEqual({ frames: 1800, fps: 30 })
+  await page.evaluate(() => window.__movie!.seek(1350))
+  await expect(page.getByTestId('ride-active')).toHaveText('3,870 rides in progress')
+  const shot = (await page.screenshot()).toString('base64')
+  // Pixels where the drawing and the screenshot differ by more than 32 levels in a channel, over the header (title,
+  // clock, ride count, bike key) and the timeline strip (sparkline, playhead, ticks, map credit)
+  const differ = await page.evaluate(async (png) => {
+    const [w, h] = [innerWidth, innerHeight]
+    const drawn = new OffscreenCanvas(w, h).getContext('2d')!
+    window.__movie!.draw!(drawn)
+    const shown = new OffscreenCanvas(w, h).getContext('2d')!
+    shown.drawImage(await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' })), 0, 0)
+    const [a, b] = [drawn.getImageData(0, 0, w, h).data, shown.getImageData(0, 0, w, h).data]
+    const count = (testId: string) => {
+      const r = document.querySelector(`[data-testid="${testId}"]`)!.getBoundingClientRect()
+      let n = 0
+      for (let y = Math.floor(r.top); y < Math.ceil(r.bottom); y++) {
+        for (let x = Math.floor(r.left); x < Math.ceil(r.right); x++) {
+          const k = 4 * (y * w + x)
+          if (Math.max(Math.abs(a[k] - b[k]), Math.abs(a[k + 1] - b[k + 1]), Math.abs(a[k + 2] - b[k + 2])) > 32) n++
+        }
+      }
+      return { n, of: Math.round(r.width) * Math.round(r.height) }
+    }
+    return { header: count('tl-header'), strip: count('movie-strip') }
+  }, shot)
+  // Text and lines anti-alias differently on a canvas, so some pixels always differ: measured 165 of the header's 52,500
+  // and 993 of the strip's 150,720 (macOS, SwiftShader). Without the SVGs (the clock, the sparkline and the playhead)
+  // it was 873 and 6,900
+  expect(differ.header.n / differ.header.of).toBeLessThan(0.008)
+  expect(differ.strip.n / differ.strip.of).toBeLessThan(0.023)
+  expect(errors).toEqual([])
+})

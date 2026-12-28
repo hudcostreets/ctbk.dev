@@ -259,6 +259,13 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
     if (Math.abs(values.f - sp) > 1e-9) setSpUrl(values.f)
     if (parseLength(lengthRaw) !== null && Math.abs(values.L - parseLength(lengthRaw)!) > 1e-9) setLengthRaw(String(values.L))
   }, [linked, bin, range, lastDay, sp, lengthRaw, publishedLastDay, setBin, setRange, setSpUrl, setLengthRaw])
+  // The effect above applies `len` once the last published day is known. Until it has nothing left to change, the bin,
+  // range and speed (and so a movie's frame count) may still move
+  const planSettled = lengthRaw === undefined || (publishedLastDay !== null && (() => {
+    const values = linked.model.values()
+    const nb = linked.binFor(values.b)
+    return nb === bin && Math.abs(frameCount(nb, range) - values.R / values.b) <= 1e-6 && Math.abs(values.f - sp) <= 1e-9
+  })())
   const setSp = useCallback((value: number) => editLinked('f', value), [editLinked])
   const setLength = useCallback((value: number) => editLinked('L', value), [editLinked])
   const touch = useCallback((field: LinkedField) => {
@@ -426,7 +433,7 @@ export function useTimelapse({ tKey = 't', defaultBin = '1d', mv = false, keysEn
   return {
     qc, src, bin, changeBin, windowCode: windowSpec.code, windowWidth: windowSpec.width, changeWindow, kernel, setKernel, range, setRangeEdit, applySpan, capNote, lastDay, iStart, iEnd, tUrl, tToI,
     t, setT, playing, play, pause, toggle, step, commitT, peek, onPeek, tView, table, frames, rangeChunks,
-    shown, shownFrames, shownWindows, frame, scale, scaleFrozen, preset, setPreset, sp, setSp, length, setLength, derived, touch, loop, setLoop, sz, setSz, totals,
+    shown, shownFrames, shownWindows, frame, scale, scaleFrozen, preset, setPreset, sp, setSp, planSettled, length, setLength, derived, touch, loop, setLoop, sz, setSz, totals,
   }
 }
 

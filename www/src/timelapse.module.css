@@ -52,6 +52,11 @@
     }
 }
 
+/* A movie frame recorded in the browser (`paintPage`) can't blur what's behind, so neither do screenshots */
+.movieHeader {
+    backdrop-filter: none;
+}
+
 .headRow {
     display: flex;
     align-items: center;
@@ -212,9 +217,23 @@
     margin: 4px 0;
 }
 
+/* Text alpha as a color, not `opacity`, which a recording's `paintPage` would also have to apply */
+.movieStripHead {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+}
+
 .movieStripLabel {
     font-size: 12px;
-    opacity: 0.8;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.movieStripCredit {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.6);
+    white-space: nowrap;
 }
 
 .movieStripAxis {
@@ -235,7 +254,7 @@
 }
 
 .movieStripDay {
-    opacity: 0.7;
+    color: rgba(255, 255, 255, 0.7);
 }
 
 .badges {

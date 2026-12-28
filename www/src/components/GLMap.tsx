@@ -40,8 +40,9 @@ export function rasterStyle(dark: boolean, tileBase?: string): StyleSpecificatio
 }
 
 /** deck.gl layers as a MapLibre control, updated in place each render. */
-function DeckOverlay({ layers, onAfterRender, onOverlay }: {
+function DeckOverlay({ layers, pixelRatio, onAfterRender, onOverlay }: {
   layers: Layer[]
+  pixelRatio?: number
   onAfterRender?: (layers: Layer[]) => void
   onOverlay?: (o: MapboxOverlay, map: MaplibreMapInstance) => void
 }) {
@@ -49,7 +50,8 @@ function DeckOverlay({ layers, onAfterRender, onOverlay }: {
   // basemap canvas. Interleaved mode (deck drawing into maplibre's GL context)
   // left the basemap unpainted here — tiles fetched 200 but never composited.
   // Overlaid is exactly the stacking we want (marks over basemap) anyway.
-  const overlay = useControl(() => new MapboxOverlay({ interleaved: false, layers }))
+  const useDevicePixels = pixelRatio ?? true
+  const overlay = useControl(() => new MapboxOverlay({ interleaved: false, layers, useDevicePixels }))
   // The layers last given to deck, which its next draw shows: set where deck gets them.
   const given = useRef(layers)
   given.current = layers
@@ -58,7 +60,7 @@ function DeckOverlay({ layers, onAfterRender, onOverlay }: {
   const afterRender = useCallback(() => afterRef.current?.(given.current), [])
   // deck calls `props.onAfterRender` unconditionally: an explicit
   // `undefined` would replace its no-op default and throw on every draw.
-  overlay.setProps(onAfterRender ? { layers, onAfterRender: afterRender } : { layers })
+  overlay.setProps(onAfterRender ? { layers, useDevicePixels, onAfterRender: afterRender } : { layers, useDevicePixels })
   const onOverlayRef = useRef(onOverlay)
   onOverlayRef.current = onOverlay
   const { current: mapRef } = useMap()
@@ -86,6 +88,9 @@ export interface GLMapProps {
    *  so a screenshot right after render isn't black. Off by default (a
    *  buffer copy per frame). */
   preserveDrawingBuffer?: boolean
+  /** Canvas pixels per CSS pixel, for the basemap and deck's overlay: movie mode's `px`, so that a recording gets
+   *  canvases at exactly the video's size on any screen. The device's by default; read once, at load. */
+  pixelRatio?: number
   /** Pan/zoom/rotate enabled (default). Movie mode fixes the camera. */
   interactive?: boolean
   /** After every deck redraw, with the layers it drew (movie mode's "frame rendered" signal). */
@@ -115,6 +120,7 @@ export default function GLMap({
   onReady,
   cursor = 'grab',
   preserveDrawingBuffer = false,
+  pixelRatio,
   interactive = true,
   onAfterRender,
   tileBase,
@@ -140,6 +146,7 @@ export default function GLMap({
         cursor={cursor}
         interactive={interactive}
         canvasContextAttributes={{ preserveDrawingBuffer }}
+        pixelRatio={pixelRatio}
         dragRotate={!preciseCamera}
         touchPitch={!preciseCamera}
         onMove={(e) => onMove?.(...(preciseCamera
@@ -159,7 +166,7 @@ export default function GLMap({
         }}
         style={{ width: '100%', height: '100%' }}
       >
-        <DeckOverlay layers={layers} onAfterRender={onAfterRender} onOverlay={onOverlay} />
+        <DeckOverlay layers={layers} pixelRatio={pixelRatio} onAfterRender={onAfterRender} onOverlay={onOverlay} />
       </MaplibreMap>
       {children}
     </div>

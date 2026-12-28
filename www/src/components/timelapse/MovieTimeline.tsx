@@ -21,7 +21,11 @@ export function MovieTimeline({ series, start, end, frame, unit }: { series: Flo
   const ticks = useMemo(() => movieTimeTicks(start, end, width), [start, end, width])
   return <div className={css.movieStrip} data-testid="movie-strip">
     <div ref={root}>
-      <div className={css.movieStripLabel}>Ride starts per {unit}</div>
+      <div className={css.movieStripHead}>
+        <span className={css.movieStripLabel}>Ride starts per {unit}</span>
+        {/* The basemap's tiles (`GLMap`) need their credit in every frame */}
+        <span className={css.movieStripCredit} data-testid="movie-credit">© Stadia Maps © OpenMapTiles © OpenStreetMap</span>
+      </div>
       <svg viewBox="0 0 1000 48" preserveAspectRatio="none" aria-label="Ride starts timeline">
         {ticks.map((tick) => <line key={tick.ms} x1={tick.position * 1000} x2={tick.position * 1000} y1={0} y2={48} stroke="#fff" strokeOpacity={tick.midnight ? .28 : .12} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
         <path data-testid="movie-sparkline" d={sparkPath(series, 1000, 48, 'edge')} fill="none" stroke="#7fb3ff" strokeWidth={2} vectorEffect="non-scaling-stroke" />

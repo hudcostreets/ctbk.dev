@@ -273,6 +273,8 @@
 !src/lib/pagePreview.ts
 !src/lib/pagePreviewWorker.test.ts
 !src/lib/pageSections.ts
+!src/lib/paintPage.test.ts
+!src/lib/paintPage.ts
 !src/lib/s2geo.ts
 !src/lib/stationChanges.test.ts
 !src/lib/stationChanges.ts

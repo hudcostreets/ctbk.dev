@@ -18,8 +18,9 @@
  * scrubber, with a ⚙ panel for range, bin, speed, style, loop and circle
  * size `sz=`; always expanded on wide screens). The scrubber's totals
  * sparkline previews a frame on hover (click commits `t`).
- * Movie mode (`mv=1`): chrome and interaction off, `window.__tl.seek(i)` for
- * frame-by-frame capture (`scrns.timelapse.json`).
+ * Movie mode (`mv=1`): chrome and interaction off, and `window.__movie` (tk-movie's contract: `seek(i)` by frame, and
+ * `draw(ctx)` for recording in the browser; `specs/tk-movie.md`). `px` sets the canvases' pixel ratio. `window.__tl`
+ * stays for the Batch image's `render-timelapse.mjs` until the shared movie service replaces it.
  *
  * Chunks come from `query/timelapse.ts` (`/api/tl` first, interim sources
  * where it has no coverage yet); station positions/names from the static
@@ -28,8 +29,9 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { useMoviePage } from 'tk-movie/react'
 import { useAction } from 'use-kbd'
-import { boolParam, intParam, llzParam, stringParam, useUrlState, type LLZ } from 'use-prms'
+import { boolParam, intParam, llzParam, optFloatParam, stringParam, useUrlState, type LLZ } from 'use-prms'
 import GLMap from '../components/GLMap'
 import {
   Chevron, HoverCard, Legend, LegendBar, PIN_RGB, rgbCss, scaleNote, sparkPath, Stats, TlSettings, TlTransport, WIDE, WindowNote,
@@ -37,6 +39,7 @@ import {
 import { pinIndices, timelapseLayers } from '../components/timelapse/layers'
 import { useTimelapse } from '../components/timelapse/useTimelapse'
 import { selParam, stationsInRect, useSelection, useSelectionGestures, type Pt, type Rect } from '../lib/mapSelection'
+import { paintPage } from '../lib/paintPage'
 import { useCanHover, useMediaQuery } from '../lib/useMediaQuery'
 import { ensureChunk, useTlStationSeries, type SourceMode } from '../query/timelapse'
 import { clockLabel, shortLabel, binUnit } from '../query/timelapseControls'
@@ -53,6 +56,7 @@ import css from '../timelapse.module.css'
 import type { Layer, PickingInfo } from '@deck.gl/core'
 import type { MapboxOverlay } from '@deck.gl/mapbox'
 import type { Map as MaplibreMapInstance } from 'maplibre-gl'
+import type { MovieContext } from 'tk-movie'
 
 const { floor, max, round } = Math
 
@@ -69,6 +73,8 @@ const viewParam = llzParam({ default: SYSTEM_LLZ, latLngDecimals: 6, zoomDecimal
 export default function Timelapse() {
   const [mv] = useUrlState('mv', boolParam)
   const [pv] = useUrlState('pv', boolParam)
+  const [pxRaw] = useUrlState('px', optFloatParam({ encoding: 'string' }))
+  const px = mv && pxRaw !== null && pxRaw > 0 ? pxRaw : undefined
   const location = useLocation()
   const [anim] = useUrlState('anim', boolParam)
   const [flow, setFlow] = useUrlState('flow', stringParam())
@@ -81,7 +87,7 @@ export default function Timelapse() {
   const tl = useTimelapse({ mv, defaultBin: anim ? '1m' : '1d', clockReady: anim ? animationReady : undefined })
   const {
     qc, src, bin, range, iStart, iEnd, tUrl, tToI, setT, playing, peek, table, frames, shown: countShown, shownFrames, frame,
-    scale, scaleFrozen, preset, sz, sp, shownWindows, windowWidth,
+    scale, scaleFrozen, preset, sz, sp, shownWindows, windowWidth, planSettled,
   } = tl
   const shown = anim ? tl.tView : countShown
   const frameMs = frameStartMs(bin, floor(shown))
@@ -151,7 +157,7 @@ export default function Timelapse() {
     : []), [table, frame, preset, pinIdx, mv, canHover, rf])
   const layers = anim ? moving.layers : circleLayers
 
-  // ---- Movie mode: `window.__tl.seek(i)` -----------------------------------
+  // ---- Movie mode: `window.__movie` (and `__tl`) ---------------------------
   // Each seek: fetch what the frame needs (the range's totals; outside `anim`, the station chunks under it), then
   // tk-replay's staged seek: a committed render showing exactly that `t` with its data ready, a deck draw of those
   // layers, then MapLibre idle; then set `data-tl-frame`.
@@ -183,8 +189,10 @@ export default function Timelapse() {
   }, [movie])
   // Seeks run one at a time: frame i + 1's fetches don't start before frame i is drawn.
   const seekChain = useRef<Promise<void>>(Promise.resolve())
+  const seekRef = useRef<((i: number) => Promise<void>) | null>(null)
   useEffect(() => {
-    if (!mv) return
+    // Exporters read the frame count once: none until `len` has settled it
+    if (!mv || !planSettled) return
     const totalsReady = Promise.all(chunksCovering(bin, captureStart, captureAfter - 1).map((k) => ensureChunk(qc, src, 'start', bin, k)))
     const doSeek = async (i: number) => {
       const tt = captureStart + grid.offset(i)
@@ -205,12 +213,28 @@ export default function Timelapse() {
       seekChain.current = p.catch(() => {})
       return p
     }
+    seekRef.current = seek
     window.__tl = { frames: grid.frames, fps: grid.fps, seconds: grid.seconds, start: formatT(frameStartMs(bin, captureStart)), end: formatT(frameStartMs(bin, captureAfter)), seek }
     // Land on the URL's `t` so `[data-tl-frame]` appears without a caller.
-    seek(Math.max(0, Math.min(grid.frames - 1, round((tToI(tUrl) - captureStart) / grid.step)))).catch((e) => console.error('__tl.seek', e))
-    return () => { delete window.__tl }
+    seek(Math.max(0, Math.min(grid.frames - 1, round((tToI(tUrl) - captureStart) / grid.step)))).catch((e) => console.error('Movie seek', e))
+    return () => {
+      seekRef.current = null
+      delete window.__tl
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mv, bin, captureStart, captureAfter, grid, src, anim, movie])
+  }, [mv, planSettled, bin, captureStart, captureAfter, grid, src, anim, movie])
+
+  // The frame shown, painted where the page lays it out: the map's and deck's canvases, then the header and timeline
+  const draw = useCallback((ctx: MovieContext) => {
+    if (!pageRef.current) throw new Error('The movie page isn\'t mounted')
+    paintPage(ctx, pageRef.current)
+  }, [])
+  useMoviePage(mv && planSettled ? {
+    frames: grid.frames,
+    fps: grid.fps,
+    seek: (i) => seekRef.current ? seekRef.current(i) : Promise.reject(new Error('Movie mode isn\'t ready')),
+    draw,
+  } : null)
 
   // ---- Selection gestures (`lib/mapSelection`) -----------------------------
   // Taps pick with deck's `pickObject` (a wider radius for fingers);
@@ -279,11 +303,12 @@ export default function Timelapse() {
         interactive={!mv || pv}
         preciseCamera={pv}
         preserveDrawingBuffer={mv}
+        pixelRatio={px}
         tileBase={tileBase}
         cursor={hover !== null ? 'pointer' : 'grab'}
         className={css.map}
       >
-        <div className={`${css.header}${anim ? ` ${css.withClock}` : ''}`} data-testid="tl-header">
+        <div className={`${css.header}${anim ? ` ${css.withClock}` : ''}${mv ? ` ${css.movieHeader}` : ''}`} data-testid="tl-header">
           {anim && <DayClock ms={shownMs} />}
           <div className={css.headerCopy}>
             <div className={css.headRow}>

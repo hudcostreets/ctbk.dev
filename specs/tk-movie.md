@@ -38,6 +38,26 @@ The same commit as ctbk's other tk pins: dist `5e70c8930c6f209eea284ae9e38137e66
   - **Timing:** draw after a seek. Deck's canvas is 300×150 until its first draw.
 - **`px`:** in `mv`, set MapLibre's `pixelRatio` and the overlay's `useDevicePixels` from a `px` URL param (default 1, as now), so an iframe recording gets canvases at exactly the export size on any screen.
 
+### Done (ctbk, 2026-12-27)
+
+- **`__movie`** comes from `useMoviePage` beside `__tl`, with `grid`'s frames and fps.
+- **It appears once the plan has settled.** `len` sets the speed only once the last published day loads, so `__movie` read 5,400 frames for a 1,800-frame movie right after it appeared, and `tk-movie-render` reads `frames` once. `useTimelapse`'s `planSettled` (the `len` effect has nothing left to change) now gates both `__movie` and the seek effect behind `__tl`. An e2e test reads `frames` the moment `__movie` appears; it fails with 5,400 without the gate.
+- **`draw` is ctbk's `paintPage`** (`www/src/lib/paintPage.ts`), not `paintDom`: the movies use things `paintDom` gets wrong or skips.
+  - **SVG:** `paintDom` walks into it and paints `<text>` in CSS `color` rather than `fill`, and skips the shapes. That covers the day clock, the sparkline and playhead, and the split preset's glyphs. `paintPage` paints SVG shapes and text through each element's `getScreenCTM()`, with fill, stroke, their opacities, dashes, the miter limit (SVG's default is 4, canvas's 10, which made the sparkline spiky) and `non-scaling-stroke`.
+  - **`opacity`:** `paintPage` multiplies it down the tree; `paintDom` ignores it.
+  - **Linear gradients:** the station-count legend bar uses one.
+  - **The rest is `paintDom`'s:** backgrounds with their radius, canvases, and text word by word. Offered to tk to fold into `paintDom`.
+- **Same frames from both exporters:**
+  - Movie mode drops the header's `backdrop-filter` blur, which a canvas can't do.
+  - The timeline strip's faded text uses color alpha instead of `opacity`.
+- **Attribution:** `GLMap` has `attributionControl={false}`, so no GL map shows the tile credit. The movie's timeline strip now carries "© Stadia Maps © OpenMapTiles © OpenStreetMap". The interactive GL maps (`/stations`, `/timelapse`) still have none; that's a separate fix.
+- **`px`** is a plain decimal (use-prms floats default to base64). Without it, the canvases keep the device's ratio, not 1, so `tk-movie-render -s 2` stays sharp; that's 1 for every render so far. Checked: `px=2` at 540×675 gives 1080×1350 MapLibre and deck canvases; `px=1` at device scale 2 gives 540×675.
+- **Checked:**
+  - **`tk-movie-render` against the `__tl` screenshot path:** 60-frame clip (`clip=250610T1700-250610T1800&sp=30`, 1080×1350, SwiftShader), and all 60 PNGs are byte-identical.
+  - **MP4s against `render-timelapse.mjs`:** both are H.264, 1080×1350, 30 fps, 60 frames, 2.000 s. Against the source PNG, `tk-movie-render`'s scores PSNR 35.0 dB and `render-timelapse.mjs`'s (scrns) 33.1 dB. Its mean color is within 0.2 levels of the source; scrns's runs 1.6 levels dark. `tk-movie-render`'s is full-range `yuvj420p`, flagged, and decodes right.
+  - **`draw` against a screenshot:** ride animation and station counts (flow, act, split). Every part of the header is there. The differing pixels are anti-aliasing on text and the sparkline: in the e2e test, 165 of the header's 52,500 and 993 of the strip's 150,720 (873 and 6,900 without the SVGs).
+  - These checks ran in Playwright's headless Chromium, not in Ryan's Chrome.
+
 ## Part 2: export in this browser (MovieStudio)
 
 MovieStudio already previews an iframe of `/timelapse?mv…`, at the export size, scaled to fit. That's the setup `recordPage` needs. Add **Export in this browser** beside **Export MP4**, where `canRecord(width, height)` is true:
