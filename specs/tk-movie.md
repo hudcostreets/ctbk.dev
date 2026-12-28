@@ -123,9 +123,9 @@ pnpm exec tk-movie-render -w 1080 -h 1350 -s 1 -f FRAMES 'http://localhost:PORT/
 
 Rewritten 2026-12-27. Ryan dropped the shared service in ops: each project runs its own movie stack, from a Pulumi component in tk (tk's [`specs/movie-infra.md`]). This waits for tk's phase 1: the component, its gateway, the runner image on GHCR, and `tk-movie/worker` passing a download's file name through. tk will tell ctbk when it's ready.
 
-- **Commit `infra/movie-state` now, before anything else.** Commit it the way `infra/state` is committed: the canonical `.pulumi/stacks/ctbk-movies/hccs.json` (and its `.attrs`) and `meta.yaml`, with backups, history, locks and `*.bak` ignored in `infra/.gitignore`.
-  - Its only secret values (the gateway key and the session secret) are encrypted under `PULUMI_CONFIG_PASSPHRASE`, and the Lambda gets the secret's ARN, not its value. tk checked that field by field.
-  - `pulumi.sh` points every worktree at the main checkout's `infra/movie-state`. So commit it from there, and commit it again after every apply. Don't let a worktree's copy drift.
+- **`infra/movie-state` is committed (ctbk, 2026-12-28),** the way `infra/state` is: the canonical `.pulumi/stacks/ctbk-movies/hccs.json` (and its `.attrs`) and `meta.yaml`, with backups, history, locks and `*.bak` ignored in `infra/.gitignore`.
+  - Its only secret values (the gateway key and the session secret) are encrypted under `PULUMI_CONFIG_PASSPHRASE`, and the Lambda gets the secret's ARN, not its value. tk checked that field by field; ctbk's audit found the same (11 secrets, all ciphertext).
+  - `pulumi.sh` now uses the checkout's own `infra/movie-state`, as `infra/state` works, not the main checkout's copy: the main checkout sits on a stale local `main`, so committing there would fork it. Apply from the worktree on `chart-card`, and commit the state after every apply.
 - **The stack:** add `MovieService('ctbk-mv', site='ctbk', origin='https://ctbk.dev', paths=['/timelapse'], image=…, secret=…, subnets=BATCH_SUBNETS, security_groups=[BATCH_SG])` to `infra/movies.py`, beside the live resources.
   - Use a new key, as encrypted stack config. It goes into SSM Parameter Store, not Secrets Manager.
   - Pin the image by digest, from tk's `movie-runner.yml`.

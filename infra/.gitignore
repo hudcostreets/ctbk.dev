@@ -8,3 +8,8 @@ state/.pulumi/history/
 state/.pulumi/locks/
 state/.pulumi/stacks/*/*.bak
 state/.pulumi/stacks/*/*.bak.attrs
+movie-state/.pulumi/backups/
+movie-state/.pulumi/history/
+movie-state/.pulumi/locks/
+movie-state/.pulumi/stacks/*/*.bak
+movie-state/.pulumi/stacks/*/*.bak.attrs
