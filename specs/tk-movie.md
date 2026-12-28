@@ -1,6 +1,6 @@
 # Movies on `tk-movie`
 
-From tk's session, 2026-12-27. Ryan approved factoring ctbk's hosted movie export into tk and a shared HCCS service, IaC included. ctbk's design is the model: the plan in the page's URL, a movie-mode `seek(i)` by frame, and the Worker, gateway and Batch renderer.
+From tk's session, 2026-12-27. Ryan approved factoring ctbk's hosted movie export into tk, IaC included. ctbk's design is the model: the plan in the page's URL, a movie-mode `seek(i)` by frame, and the Worker, gateway and Batch renderer.
 
 ## Context
 
@@ -8,7 +8,7 @@ From tk's session, 2026-12-27. Ryan approved factoring ctbk's hosted movie expor
   - `tk-movie/record`: in the visitor's browser, with WebCodecs. This moved from `tk-replay/record`, which `specs/tk-replay.md` Part 2 described.
   - `tk-movie-render`: Playwright and ffmpeg, SwiftShader by default. It's a generic `render-timelapse.mjs`.
   - `tk-movie/worker`: ctbk's `movie-jobs.ts`, `movie-store.ts` and `batch-renderer.ts`, made generic.
-- **ops** (`hudcostreets/ops`, `specs/movie-service.md`) will run one Batch renderer and gateway for every site: ctbk's `infra/movies.py`, `gateway.py`, `run.py` and Dockerfile, made per-site. ctbk's own movie stack retires once ctbk is on it.
+- **tk's `MovieService`** (a Pulumi component, tk's [`specs/movie-infra.md`]) is ctbk's `infra/movies.py`, `gateway.py`, `run.py` and Dockerfile, made reusable. Each project runs it in its own stack. A shared service in ops was planned first, then dropped (Part 4).
 - **njt** takes the same contract for its replay's download.
 
 ## The contract
@@ -119,28 +119,38 @@ pnpm exec tk-movie-render -w 1080 -h 1350 -s 1 -f FRAMES 'http://localhost:PORT/
 - **`scrns.timelapse.json`** seeks with `window.__movie.seek(i)`, so it outlives `__tl`.
 - **The Batch image** keeps `render-timelapse.mjs` (and `__tl`) until Part 4.
 
-## Part 4: hosted export on `tk-movie/worker` and the shared service
+## Part 4: hosted export on `tk-movie/worker`, from tk's `MovieService` in ctbk's own stack
 
-This waits for ops's phase 2 (the shared stack applied and smoke-tested). tk will tell ctbk when it's up.
+Rewritten 2026-12-27. Ryan dropped the shared service in ops: each project runs its own movie stack, from a Pulumi component in tk (tk's [`specs/movie-infra.md`]). This waits for tk's phase 1: the component, its gateway, the runner image on GHCR, and `tk-movie/worker` passing a download's file name through. tk will tell ctbk when it's ready.
 
+- **Commit `infra/movie-state` now, before anything else.** Commit it the way `infra/state` is committed: the canonical `.pulumi/stacks/ctbk-movies/hccs.json` (and its `.attrs`) and `meta.yaml`, with backups, history, locks and `*.bak` ignored in `infra/.gitignore`.
+  - Its only secret values (the gateway key and the session secret) are encrypted under `PULUMI_CONFIG_PASSPHRASE`, and the Lambda gets the secret's ARN, not its value. tk checked that field by field.
+  - `pulumi.sh` points every worktree at the main checkout's `infra/movie-state`. So commit it from there, and commit it again after every apply. Don't let a worktree's copy drift.
+- **The stack:** add `MovieService('ctbk-mv', site='ctbk', origin='https://ctbk.dev', paths=['/timelapse'], image=…, secret=…, subnets=BATCH_SUBNETS, security_groups=[BATCH_SG])` to `infra/movies.py`, beside the live resources.
+  - Use a new key, as encrypted stack config. It goes into SSM Parameter Store, not Secrets Manager.
+  - Pin the image by digest, from tk's `movie-runner.yml`.
+  - `pulumi preview` should show only the new resources. Apply with Ryan's OK.
 - **The Worker:**
   - `movieJobs` from `tk-movie/worker` replaces `movie-jobs.ts`;
   - `d1MovieStore(env.DB)` replaces `movie-store.ts` (`MOVIE_SCHEMA` is `movie-schema.sql`, unchanged, so existing rows stay);
-  - `gatewayRenderer({ endpoint, site: 'ctbk', secret })` replaces `batch-renderer.ts`.
-  - Keep ctbk's sign-in (`identify`), audit sink (`audit`), and `filename: job => 'ctbk-' + job.id + '.mp4'`.
+  - `gatewayRenderer({ endpoint, site: 'ctbk', secret })` replaces `batch-renderer.ts`, with `MOVIE_GATEWAY_URL` from the new stack's `gateway_url` and `MOVIE_GATEWAY_SECRET` the new key, piped to `wrangler secret put`.
+  - Keep ctbk's sign-in (`identify`) and audit sink (`audit`).
+  - Keep the File name field: `filename(job, request)` reads `?name=` and falls back to `defaultMovieName(job.query)`. tk-movie cleans it and passes it to the gateway, which names the presigned download.
 - **`validate`** is `movieRequest` (`www/src/query/movieExport.ts`). It returns `{ path: '/timelapse', query, width, height, fps, seconds, scale? }`, and `frames` defaults to `round(seconds × fps)`.
-- **`MOVIE_GATEWAY_URL` and `MOVIE_GATEWAY_SECRET`** come from ops's stack (the ctbk site's key, piped to `wrangler secret put`).
-- **Switch over** when no jobs are active. Jobs from the old gateway can't be polled or downloaded through the new one: its keys are `ctbk/jobs/<id>` in a new bucket.
+- **Switch over** when no jobs are active. The new gateway can't poll or download jobs from the old one, since they're in the old bucket. Verify on `ctbk-movies-preview`.
 - **MovieStudio's client** can become `movieClient()` and `useMovieJob` from tk-movie, or stay as is: the routes and JSON are the same.
-- **Delete** `www/server/movie-jobs.ts`, `movie-store.ts`, `batch-renderer.ts` and their tests, `batch/movies/` and `.github/workflows/movie-image.yml` (ops builds the image now), `render-timelapse.mjs`, and `__tl` (Part 1).
-- **Retire `infra/movies.py`'s stack** with Ryan's OK, following ops's spec. The D1 `ctbk-movies` holds the auth and job records, so take it out of that stack's state first, so it isn't destroyed.
-- **Back up `infra/movie-state` now.** It's untracked and not ignored, so the stack's only state is on this laptop.
+- **Then retire the old resources,** with Ryan's OK:
+  - Remove from `infra/movies.py` all the old resources but the D1 `ctbk-movies`, which holds the auth and job records. It stays where it is.
+  - Empty the old bucket first, or wait for its 30-day expiry.
+  - Delete `www/server/movie-jobs.ts`, `movie-store.ts`, `batch-renderer.ts` and their tests, `batch/movies/`, `.github/workflows/movie-image.yml` (tk builds the image now), `render-timelapse.mjs`, and `__tl` (Part 1).
+- **Later:** the GitHub OIDC provider in `infra/aws_hccs.py` is the account's only one for GitHub, so other projects' CI roles would depend on ctbk's stack. ops should own it. That's a separate item, and it doesn't block this.
 
 ## Acceptance
 
 - **Part 1:** `tk-movie-render` frames of `/timelapse?mv=1&…` match `render-timelapse.mjs`'s for the same URL and size. Check a few PNGs side by side, and say how any differ.
 - **Part 2:** in Chrome, Export in this browser makes a playable MP4 at the export size. Its frames show the header (title, clock, sparkline cursor, legend, attribution) where the page shows them. Cancel stops it.
 - **Part 3:** README and scripts point at `tk-movie-render`.
-- **Part 4:** on `ctbk-movies-preview`, a signed-in export renders on the shared service, downloads, and plays. Cancel works, and another user's job is a 404.
+- **Part 4:** `infra/movie-state` is committed. On `ctbk-movies-preview`, a signed-in export renders on the new stack, downloads under its chosen name, and plays. Cancel works, and another user's job is a 404.
 
 [README]: https://github.com/hudcostreets/tk/tree/main/js/packages/tk-movie
+[`specs/movie-infra.md`]: https://github.com/hudcostreets/tk/blob/main/specs/movie-infra.md
