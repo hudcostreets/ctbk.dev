@@ -1,5 +1,6 @@
+import { SlackApiError } from '@open-athena/thrds';
 import { describe, expect, it } from 'vitest';
-import { HealthSlackClient, dailyReportText, monthlyReportText, reportBlocks, sender, updateHealthReport } from './healthReport';
+import { HealthSlackClient, dailyReportText, edited, monthlyReportText, reportBlocks, sender, updateHealthReport } from './healthReport';
 import type { HealthReportState } from './healthReport';
 import type { FeedHealth } from './health';
 
@@ -36,8 +37,8 @@ describe('health report content', () => {
 		} };
 		const calls: string[] = [];
 		const slack = {
-			editReport: async (id: string) => { calls.push(`editReport ${id}`); throw new Error('Slack API error: cant_update_message'); },
-			edit: async (id: string) => { calls.push(`edit ${id}`); throw new Error('Slack API error: cant_update_message'); },
+			editReport: async (id: string) => { calls.push(`editReport ${id}`); throw new SlackApiError('chat.update', 'cant_update_message', 200); },
+			edit: async (id: string) => { calls.push(`edit ${id}`); throw new SlackApiError('chat.update', 'cant_update_message', 200); },
 			postReport: async () => { calls.push('postReport'); return { id: 'new-month' }; },
 			post: async (_text: string, parent?: string) => { calls.push(`post ${parent}`); return { id: 'new-day' }; },
 			postUrgent: async () => ({ id: 'urgent' }), editUrgent: async () => {},
@@ -55,11 +56,11 @@ describe('health report content', () => {
 	it('a Slack error other than an edit refusal still fails the update', async () => {
 		const previous: HealthReportState = { month: '2026-06', threadTs: 'op', days: {} };
 		const slack = {
-			editReport: async () => { throw new Error('Slack API error: ratelimited'); },
+			editReport: async () => { throw new SlackApiError('chat.update', 'ratelimited', 429); },
 			edit: async () => {}, postReport: async () => ({ id: 'new' }), post: async () => ({ id: 'day' }), postUrgent: async () => ({ id: 'urgent' }), editUrgent: async () => {},
 		};
 		const snapshot = { generatedAt: 0, feed: { latestPoll: null, drift: null, todayCount: 0, todayExpected: 0, last7Days: [], coverageHistory: [] } satisfies FeedHealth };
-		await expect(updateHealthReport(slack, previous, {}, [], snapshot, '2026-06-01T00:01:00Z', async () => {})).rejects.toThrow('Slack API error: ratelimited');
+		await expect(updateHealthReport(slack, previous, {}, [], snapshot, '2026-06-01T00:01:00Z', async () => {})).rejects.toMatchObject({ method: 'chat.update', code: 'ratelimited', message: 'chat.update: ratelimited' });
 	});
 
 	it('shows recovery, episode count, UTC week rollups and measured coverage literally', () => {
@@ -110,6 +111,23 @@ describe('Slack health image transport', () => {
 			{ type: 'section', text: { type: 'mrkdwn', text: 'Updated' } },
 			{ type: 'image', image_url: 'https://ctbk.dev/card.png?v=2', alt_text: 'Recent GBFS minute coverage: primary, backup, combined. Gaps and backup recovery are separate.' },
 		]);
+	});
+});
+
+describe('edited', () => {
+	/** A real client whose every call Slack refuses with `error`. */
+	const refusing = (error: string) => new HealthSlackClient({ token: 'test', channel: 'channel', fetch: async () =>
+		new Response(JSON.stringify({ ok: false, error })) });
+	const editReport = (slack: HealthSlackClient) => () => slack.editReport('old-month', 'Updated', 'https://ctbk.dev/card.png?v=2');
+
+	it("is false when Slack refuses to edit another app's message", async () => {
+		expect(await edited(editReport(refusing('cant_update_message')))).toBe(false);
+	});
+
+	it('rethrows any other refusal', async () => {
+		const failure = edited(editReport(refusing('message_not_found')));
+		await expect(failure).rejects.toBeInstanceOf(SlackApiError);
+		await expect(failure).rejects.toMatchObject({ method: 'chat.update', code: 'message_not_found', message: 'chat.update: message_not_found' });
 	});
 });
 

@@ -1,3 +1,4 @@
+import { SlackApiError } from '@open-athena/thrds';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { ALERTS_HEARTBEAT_KEY, classifyCoverage, type AlertsHeartbeat, type HealthSnapshot } from './health';
 import { d1SizeGB, DEFAULT_RULES, diffRules, feedLagP90Seconds, feedStaleMinutes, hourlyCompactionStaleMinutes, pyramidTipAgeHours, snapshotAgeMinutes, stationsStaleHours, type AlertState, type FiringEntry, type Rule, isUsPop, runAlerts } from './alerts';
@@ -338,7 +339,7 @@ class FakeSlack {
 	failDaily = false;
 	/** Messages another Slack app posted: editing them fails the way Slack does. */
 	foreign = new Set<string>();
-	refuse(ts: string) { if (this.foreign.has(ts)) throw new Error('Slack API error: cant_update_message'); }
+	refuse(ts: string) { if (this.foreign.has(ts)) throw new SlackApiError('chat.update', 'cant_update_message', 200); }
 	async postReport(text: string) { this.calls.push({ kind: 'op', text }); return { id: 'month' }; }
 	async editReport(ts: string, text: string) { this.calls.push({ kind: 'edit-op', ts, text }); this.refuse(ts); }
 	async post(text: string, parent?: string) {

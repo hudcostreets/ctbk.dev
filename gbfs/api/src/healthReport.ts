@@ -1,6 +1,6 @@
 /** One editable monthly OP, weekly rollups, and one editable reply per UTC day.
  * Routine flaps stay in the daily reply; critical incidents alone broadcast. */
-import { SlackClient } from '@rdub/thrds';
+import { SlackApiError, SlackClient } from '@open-athena/thrds';
 import type { FeedCoverageDay, HealthSnapshot } from './health';
 import type { FiringEntry, Transition } from './alerts';
 
@@ -76,23 +76,23 @@ export function reportBlocks(text: string, imageUrl: string) {
 }
 
 /** The TS thrds transport has plain post/edit; Python thrds lifts Markdown
- * image lines into these same editable image blocks. Reuse its request/retry path. */
+ * image lines into these same editable image blocks. Reuse its `api` call/retry path. */
 export class HealthSlackClient extends SlackClient implements HealthSlack {
 	async postReport(text: string, imageUrl: string): Promise<{ id: string }> {
-		const result = await this.request('chat.postMessage', {
+		const result = await this.api('chat.postMessage', {
 			channel: this.channel, text, blocks: reportBlocks(text, imageUrl),
 			unfurl_links: false, unfurl_media: false,
 		});
 		return { id: result.ts as string };
 	}
 	async editReport(ts: string, text: string, imageUrl: string): Promise<void> {
-		await this.request('chat.update', {
+		await this.api('chat.update', {
 			channel: this.channel, ts, text, blocks: reportBlocks(text, imageUrl),
 			unfurl_links: false, unfurl_media: false,
 		});
 	}
 	async postUrgent(text: string, threadTs: string): Promise<{ id: string }> {
-		const result = await this.request('chat.postMessage', {
+		const result = await this.api('chat.postMessage', {
 			channel: this.channel, text, ...sender(text), thread_ts: threadTs, reply_broadcast: true,
 			unfurl_links: false, unfurl_media: false,
 		});
@@ -101,7 +101,7 @@ export class HealthSlackClient extends SlackClient implements HealthSlack {
 	/** `chat.update` keeps a message's blocks when an update omits them, so an incident's edit resends its own. */
 	async editUrgent(ts: string, text: string): Promise<void> {
 		const { blocks } = sender(text);
-		await this.request('chat.update', {
+		await this.api('chat.update', {
 			channel: this.channel, ts, text, ...(blocks ? { blocks } : {}),
 			unfurl_links: false, unfurl_media: false,
 		});
@@ -115,7 +115,7 @@ export async function edited(edit: () => Promise<unknown>): Promise<boolean> {
 		await edit();
 		return true;
 	} catch (e) {
-		if (e instanceof Error && e.message === 'Slack API error: cant_update_message') return false;
+		if (e instanceof SlackApiError && e.code === 'cant_update_message') return false;
 		throw e;
 	}
 }
