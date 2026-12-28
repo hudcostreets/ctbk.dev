@@ -11,16 +11,17 @@
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Map as MaplibreMap, useControl, useMap, type MapLayerMouseEvent } from 'react-map-gl/maplibre'
 import { MapboxOverlay } from '@deck.gl/mapbox'
+import { stadiaTiles } from './stadia'
+import { useTheme } from '../contexts/ThemeContext'
 import type { Layer } from '@deck.gl/core'
 import type { Map as MaplibreMapInstance, StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { useTheme } from '../contexts/ThemeContext'
 
 const { round } = Math
 
 /**
  * Raster basemap style (Stadia tiles — the same ones the react-leaflet map
- * uses, so they're already allowlisted for this origin). Deliberately raster,
+ * uses, so they're already allowlisted for this origin; a dev server on the tailnet adds a key, see `./stadia`). Deliberately raster,
  * not a CARTO vector style: under Vite the maplibre vector-tile worker wasn't
  * running (style + TileJSON + sprite load 200, but zero .mvt tiles ever
  * requested → black map). Raster tiles decode on the main thread, so they
@@ -34,8 +35,8 @@ export function rasterStyle(dark: boolean, tileBase?: string, basemap = true): S
   const url = tileBase
     ? `${tileBase}/{z}/{x}/{y}.png`
     : dark
-      ? 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}.png'
-      : 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.png'
+      ? stadiaTiles('alidade_smooth_dark')
+      : stadiaTiles('alidade_smooth')
   return {
     version: 8,
     sources: { base: { type: 'raster', tiles: [url], tileSize: 256 } },

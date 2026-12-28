@@ -226,6 +226,8 @@
 !src/components/smgBrush.test.ts
 !src/components/smgBrush.tsx
 !src/components/smgStyle.ts
+!src/components/stadia.test.ts
+!src/components/stadia.ts
 !src/components/stationMapCommon.ts
 !src/components/timelapse/DayClock.tsx
 !src/components/timelapse/MovieTimeline.tsx
