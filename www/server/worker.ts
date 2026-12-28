@@ -2,9 +2,8 @@ import { anyEmailPolicy, authRoutes, createGate, emailCodeAuth } from '@open-ath
 import { d1AuditQuery, d1AuditSink, d1GrantStore, d1PendingAuthStore } from '@open-athena/auth/d1'
 import { oidcCallback, oidcStart } from '@open-athena/auth/oidc'
 import { resendEmail } from '@open-athena/auth/resend'
-import { batchRenderer } from './batch-renderer'
-import { movieJobs } from './movie-jobs'
-import { movieStore, type MovieDatabase } from './movie-store'
+import { d1MovieStore, gatewayRenderer, movieJobs, type MovieDatabase, type ValidMovie } from 'tk-movie/worker'
+import { defaultMovieName, movieRequest } from '../src/query/movieExport'
 
 type Env = {
   ASSETS: { fetch(request: Request): Promise<Response> }
@@ -19,6 +18,16 @@ type Env = {
   MOVIE_GATEWAY_SECRET?: string
 }
 const unavailable = () => Response.json({ error: 'Hosted movie exports are being set up.' }, { status: 503, headers: { 'cache-control': 'no-store' } })
+
+/**
+ * A posted export, as the gateway renders it: `/timelapse` in movie mode (`mv=1`, which the studio's query leaves out),
+ * the video's size, and exactly the frames the page will have. tk's default, `round(seconds × fps)`, can be one short
+ * of the page's `movieGrid`, and `tk-movie-render -f` fails on any difference.
+ */
+export function timelapseMovie(input: unknown): ValidMovie {
+  const { query, settings: { width, height, fps }, frames } = movieRequest(input)
+  return { path: '/timelapse', query: `${query}&mv=1`, width, height, fps, seconds: frames / fps, frames }
+}
 
 /** Static maps stay public; only verified users can enqueue/access private movies. */
 export default {
@@ -63,7 +72,9 @@ export default {
         if (!auth || auth.kind !== 'sso') return null
         return { email: auth.email, admin: auth.admin }
       },
-      store: movieStore(env.DB), renderer: batchRenderer(env.MOVIE_GATEWAY_URL, env.MOVIE_GATEWAY_SECRET), signInUrl: '/signin',
+      validate: timelapseMovie, store: d1MovieStore(env.DB),
+      renderer: gatewayRenderer({ endpoint: env.MOVIE_GATEWAY_URL, site: 'ctbk', secret: env.MOVIE_GATEWAY_SECRET }),
+      signInUrl: '/signin', filename: (job) => defaultMovieName(job.query),
       audit: async (event) => {
         await d1AuditSink(env.DB!).log({ event: 'view', sessionSub: 'e:' + event.email.toLowerCase(), path: '/__movies/jobs/' + event.job + '/' + event.kind.slice('movie.'.length), reason: event.kind, status: 200, ts: Math.floor(Date.now() / 1000) })
       },

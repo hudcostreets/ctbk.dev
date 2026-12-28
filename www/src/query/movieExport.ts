@@ -1,4 +1,4 @@
-import { studioDefaults, studioQuery, type MovieSettings } from './movieStudio'
+import { studioDefaults, studioPlan, type MovieSettings } from './movieStudio'
 import { formatT, parseT } from './timelapseFrames'
 import { THEME_PARAMS } from '../contexts/theme'
 
@@ -57,7 +57,7 @@ export function movieDisposition(attachment: boolean, name: string): string {
 }
 
 /** The browser, local renderer and hosted queue share one immutable render plan. */
-export function movieRequest(input: unknown): { query: string; settings: MovieSettings } {
+export function movieRequest(input: unknown): { query: string; settings: MovieSettings; frames: number } {
   if (!input || typeof input !== 'object' || !('query' in input) || typeof input.query !== 'string') throw new Error('Export needs the preview query.')
   const params = new URLSearchParams(input.query)
   for (const key of params.keys()) {
@@ -71,5 +71,6 @@ export function movieRequest(input: unknown): { query: string; settings: MovieSe
     ...studioDefaults(params), start: clip[0]!, end: clip[1]!, seconds: Number(params.get('mlen')),
     fps: Number(params.get('cfps')), width: Number(params.get('mw')), height: Number(params.get('mh')),
   }
-  return { query: studioQuery(params, settings).toString(), settings }
+  const { query, frames } = studioPlan(params, settings)
+  return { query: query.toString(), settings, frames }
 }

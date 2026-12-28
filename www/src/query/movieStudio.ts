@@ -19,8 +19,11 @@ export function studioDefaults(p: URLSearchParams): MovieSettings {
   return { start, end, seconds: Math.max(1, Math.min(120, seconds)), fps: Number(p.get('cfps')) || 30, width: Number(p.get('mw')) || 1080, height: Number(p.get('mh')) || 1350 }
 }
 
-/** Keep visual params; replace linked day-range controls with an explicit clip/speed. */
-export function studioQuery(input: URLSearchParams, s: MovieSettings): URLSearchParams {
+/**
+ * Keep visual params; replace linked day-range controls with an explicit clip/speed. `frames` is what `/timelapse?mv`
+ * makes of that query (`movieGrid` of its clip, `sp` and `cfps`): a renderer must expect exactly that many.
+ */
+export function studioPlan(input: URLSearchParams, s: MovieSettings): { query: URLSearchParams; frames: number } {
   const p = new URLSearchParams(input)
   const bin = canonBin(p.get('b') ?? (p.get('anim') ? '1m' : '1d'))
   const first = frameIndex(bin, s.start), after = frameIndex(bin, s.end)
@@ -43,8 +46,10 @@ export function studioQuery(input: URLSearchParams, s: MovieSettings): URLSearch
   p.set('mw', String(s.width))
   p.set('mh', String(s.height))
   if (light) p.set('lm', '')
-  return p
+  return { query: p, frames: grid.frames }
 }
+
+export const studioQuery = (input: URLSearchParams, s: MovieSettings): URLSearchParams => studioPlan(input, s).query
 
 /**
  * Movie mode's `hide`: what to leave out of the frame, as letters: `h` the header (clock, ride count, bike key), `t` the
