@@ -55,3 +55,40 @@ test('movie preview steps, scrubs and exports the exact viewport and clip', asyn
   await expect(page.getByRole('link', { name: 'Download MP4', exact: true })).toHaveAttribute('href', '/__movies/jobs/test-job/file?download=1')
   expect(errors).toEqual([])
 })
+
+test('Export in this browser records the clip frame by frame, offers it to save, and Cancel stops it', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  // 10 frames: an hour at 60 bins/s, 10 fps
+  await page.goto('/movie?anim=1&b=1m&d=250610-250610&clip=250610T17-250610T18&mlen=1&cfps=10&mw=480&mh=600')
+  await expect(page.getByRole('button', { name: 'Play movie preview', exact: true })).toBeEnabled({ timeout: 120000 })
+  await expect(page.locator('iframe')).toHaveAttribute('src', '/timelapse?anim=1&b=1m&d=250610-250610&clip=250610T17-250610T18&mlen=1&cfps=10&mw=480&mh=600&sp=60&mv=1&pv=1&px=1')
+  const record = page.getByRole('button', { name: 'Export in this browser', exact: true })
+  await record.click()
+  await expect(page.getByTestId('movie-record-status')).toContainText(/^Recording \d+ \/ 10 frames/)
+  // While it records, nothing else moves the frame
+  await expect(page.getByRole('button', { name: 'Play movie preview', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Apply to preview', exact: true })).toBeDisabled()
+  await expect(page.locator('iframe')).toHaveCSS('pointer-events', 'none')
+  // H.264 in an MP4 where the browser encodes it (macOS's Chromium does), else VP9 in a WebM (Linux's Chromium)
+  const summary = page.getByTestId('movie-recorded').locator('span')
+  await expect(summary).toHaveText(/^480 × 600 · 10 frames · (MP4|WEBM)$/, { timeout: 120000 })
+  const ext = (await summary.textContent())!.split(' · ')[2].toLowerCase()
+  const save = page.getByRole('link', { name: `Save ${ext.toUpperCase()}`, exact: true })
+  await expect(save).toHaveAttribute('download', `ctbk-250610T17-250610T18.${ext}`)
+  const magic = await page.evaluate(async (href) => [...new Uint8Array(await (await fetch(href!)).arrayBuffer()).subarray(0, 8)], await save.getAttribute('href'))
+  if (ext === 'mp4') expect(String.fromCharCode(...magic.slice(4))).toBe('ftyp')
+  else expect(magic.slice(0, 4)).toEqual([0x1a, 0x45, 0xdf, 0xa3])
+  await expect(page.getByRole('button', { name: 'Play movie preview', exact: true })).toBeEnabled()
+  await expect(page.locator('iframe')).toHaveCSS('pointer-events', 'auto')
+
+  await record.click()
+  await expect(page.getByTestId('movie-record-status')).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel recording', exact: true }).click()
+  await expect(page.getByTestId('movie-record-status')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  // The last finished recording is still there to save
+  await expect(summary).toHaveText(`480 × 600 · 10 frames · ${ext.toUpperCase()}`)
+  await expect(page.getByRole('button', { name: 'Play movie preview', exact: true })).toBeEnabled()
+  expect(errors).toEqual([])
+})

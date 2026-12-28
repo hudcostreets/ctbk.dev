@@ -72,6 +72,21 @@ const video = await recordPage(iframe.current!.contentWindow!.__movie!, { width,
 - **Keep the iframe visible.** Scale it with a transform, but don't hide it: a hidden iframe's animation frames may be throttled.
 - **The UI:** progress and Cancel (an `AbortController`), then a `<video>` preview and Save (`saveMovie`, or `<a download>` on an object URL).
 
+### Done (ctbk, 2026-12-27)
+
+- **MovieStudio reads its plan from `__movie`** (length = `frames / fps`). `__tl` is now read only by `render-timelapse.mjs` (the Batch image) and e2e tests.
+- **The iframe loads with `px=1`**, since it's laid out at the export size.
+- **Export in this browser** shows where `canRecord(width, height)` says yes. The check loads `tk-movie/record` (and mediabunny) on `/movie` only.
+  - **Outside a secure context** (WebCodecs needs HTTPS or localhost, so not `http://m3:3466`), it says so instead.
+  - **While it records:** preview seeks stop (`seek` returns early, and queued ones are dropped), as do playback, the hotkeys, the iframe's own keys, and Apply. The iframe gets `pointer-events: none`, so the camera can't move. The iframe stays visible, scaled.
+  - **Progress and Cancel** (an `AbortController`), then a `<video>` preview, the size, frames and container, and a Save link (`<a download>` on an object URL, named `ctbk-<start>-<end>`). Cancel keeps the last finished recording. The preview frame is restored after either.
+- **Checked** (Playwright's headless Chromium on macOS, SwiftShader):
+  - **A 60-frame 480×600 clip** recorded in 42–50 s, as H.264 MP4, 30 fps, 2.000 s. Its frames show the header, clock, ride count, bike key, sparkline and playhead, and the credit, where `tk-movie-render`'s show them.
+  - **PSNR against `tk-movie-render`'s frames is 27 dB.** That's `draw`'s anti-aliasing (29.9 dB against the screenshot before encoding) plus Chromium's encoder. An x264 CRF 20 encode of the same PNGs gets 29.4 dB.
+  - **Cancel after 10 frames** leaves no video and no error, and the transport comes back.
+  - **An e2e test** records 10 frames and saves the file, whose magic bytes match the extension shown. Linux's Chromium has no H.264 encoder, so CI likely gets WebM. The test also checks the frame and camera are frozen while it records, and Cancel.
+  - **Not yet tried in Ryan's Chrome** (GPU, H.264 everywhere).
+
 ## Part 3: local export on `tk-movie-render`
 
 ```sh

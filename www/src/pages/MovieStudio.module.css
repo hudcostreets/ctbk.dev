@@ -29,6 +29,8 @@
 .page button.exportButton { background: #a8ccff; border-color: #a8ccff; color: #171717; font-weight: 650; }
 .job { display: flex; flex-direction: column; gap: 10px; font-size: 13px; margin-top: 16px; }
 .job progress { width: 100%; accent-color: #a8ccff; }
+.page p.or { margin-top: 18px; }
+.recorded { width: 100%; max-height: 260px; background: #131416; }
 .page p.error { color: #ffacac; margin-top: 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 760px) {
   .page { padding: 12px; }

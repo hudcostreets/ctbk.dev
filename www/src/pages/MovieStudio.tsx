@@ -3,12 +3,15 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useAction } from 'use-kbd'
 import { localDateTime, parseLocalDateTime, studioDefaults, studioQuery } from '../query/movieStudio'
+import { formatT } from '../query/timelapseFrames'
 import { formatLength, parseLength } from '../query/timelapseLinked'
 import { useTheme } from '../contexts/ThemeContext'
 import type { MovieCapabilities, MovieJob } from '../query/movieExport'
+import type { MoviePage } from 'tk-movie'
+import type { Movie } from 'tk-movie/record'
 import css from './MovieStudio.module.css'
 
-type Plan = NonNullable<Window['__tl']>
+type Plan = MoviePage
 type Job = MovieJob
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -48,6 +51,13 @@ export default function MovieStudio() {
   const seekChain = useRef(Promise.resolve())
   const currentFrame = useRef(0)
   const generation = useRef(0)
+  // Recording in this browser (`tk-movie/record`): each frame of the preview iframe's `__movie`, drawn and encoded here
+  const [recordable, setRecordable] = useState(false)
+  const [recording, setRecording] = useState<{ done: number; total: number } | null>(null)
+  const recordingRef = useRef(false)
+  const abortRecording = useRef<AbortController | null>(null)
+  const [recorded, setRecorded] = useState<{ movie: Movie; url: string; name: string } | null>(null)
+  const [recordError, setRecordError] = useState<string | null>(null)
   const { data: capabilities } = useQuery({ queryKey: ['movie-export-capabilities'], queryFn: () => json<MovieCapabilities>('/__movies/capabilities'), retry: false, staleTime: 60_000 })
   const job = useQuery({ queryKey: ['movie-export', jobId], queryFn: () => json<Job>(`/__movies/jobs/${jobId}`), enabled: !!jobId, refetchInterval: (q) => q.state.data && ['complete', 'failed', 'cancelled'].includes(q.state.data.state) ? false : 1500, retry: false })
   const exportMovie = useMutation({
@@ -56,6 +66,16 @@ export default function MovieStudio() {
   })
   const cancelExport = useMutation({ mutationFn: () => json<Job>(`/__movies/jobs/${jobId}`, { method: 'DELETE' }), onSuccess: () => { void job.refetch() } })
   const [width, height] = dimensions
+  useEffect(() => {
+    // WebCodecs exists only in secure contexts (HTTPS, localhost); mediabunny loads only on this page
+    if (!window.isSecureContext) return
+    let live = true
+    import('tk-movie/record')
+      .then(({ canRecord }) => canRecord(width, height))
+      .then((ok) => { if (live) setRecordable(ok) }, (e) => { console.error('canRecord', e); if (live) setRecordable(false) })
+    return () => { live = false }
+  }, [width, height])
+  useEffect(() => () => { if (recorded) URL.revokeObjectURL(recorded.url) }, [recorded])
   useLayoutEffect(() => {
     if (!stage.current) return
     const fit = () => {
@@ -84,7 +104,7 @@ export default function MovieStudio() {
     let disposed = false
     const timer = setInterval(() => {
       const win = iframe.current?.contentWindow
-      const api = win?.__tl
+      const api = win?.__movie
       if (!disposed && api && win.document.querySelector('[data-tl-frame]')) {
         setPlan(api)
         clearInterval(timer)
@@ -94,7 +114,7 @@ export default function MovieStudio() {
   }, [query])
 
   const seek = useCallback((value: number) => {
-    if (!plan) return Promise.resolve()
+    if (!plan || recordingRef.current) return Promise.resolve()
     const target = Math.max(0, Math.min(plan.frames - 1, value))
     const token = generation.current
     const run = seekChain.current.then(async () => {
@@ -135,7 +155,7 @@ export default function MovieStudio() {
   const step = useCallback((delta: number) => { setPlaying(false); void seek(currentFrame.current + delta) }, [seek])
   useEffect(() => {
     const receiveKey = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin || event.source !== iframe.current?.contentWindow || event.data?.type !== 'ctbk-movie-key') return
+      if (event.origin !== window.location.origin || event.source !== iframe.current?.contentWindow || event.data?.type !== 'ctbk-movie-key' || recordingRef.current) return
       if (event.data.action === 'play') toggle()
       else if (event.data.action === 'prev') step(-1)
       else if (event.data.action === 'next') step(1)
@@ -143,12 +163,13 @@ export default function MovieStudio() {
     window.addEventListener('message', receiveKey)
     return () => window.removeEventListener('message', receiveKey)
   }, [toggle, step])
-  useAction('movie:play', { label: 'Play / pause movie preview', group: 'Movie', defaultBindings: ['space'], handler: toggle, enabled: !!plan })
-  useAction('movie:prev', { label: 'Previous movie frame', group: 'Movie', defaultBindings: ['arrowleft'], handler: () => step(-1), enabled: !!plan })
-  useAction('movie:next', { label: 'Next movie frame', group: 'Movie', defaultBindings: ['arrowright'], handler: () => step(1), enabled: !!plan })
+  useAction('movie:play', { label: 'Play / pause movie preview', group: 'Movie', defaultBindings: ['space'], handler: toggle, enabled: !!plan && !recording })
+  useAction('movie:prev', { label: 'Previous movie frame', group: 'Movie', defaultBindings: ['arrowleft'], handler: () => step(-1), enabled: !!plan && !recording })
+  useAction('movie:next', { label: 'Next movie frame', group: 'Movie', defaultBindings: ['arrowright'], handler: () => step(1), enabled: !!plan && !recording })
 
   const apply = (event: React.FormEvent) => {
     event.preventDefault()
+    if (recordingRef.current) return
     try {
       const [w, h] = size.split('x').map(Number)
       const s = { start: parseLocalDateTime(start), end: parseLocalDateTime(end), seconds: parseLength(length) ?? NaN, fps: Number(fps), width: w, height: h }
@@ -162,9 +183,36 @@ export default function MovieStudio() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   const previewQuery = new URLSearchParams(query)
-  previewQuery.set('mv', '1'); previewQuery.set('pv', '1')
+  // `px`: the iframe is laid out at the export size, so its canvases are at exactly the video's, on any screen
+  previewQuery.set('mv', '1'); previewQuery.set('pv', '1'); previewQuery.set('px', '1')
   const activeJob = job.data && ['queued', 'rendering'].includes(job.data.state)
   const applied = studioDefaults(new URLSearchParams(query))
+  const record = async () => {
+    const page = iframe.current?.contentWindow?.__movie
+    if (!page || recordingRef.current) return
+    // Preview seeks stop (`seek` returns early, and those queued are dropped), and the iframe takes no pointer events,
+    // so that nothing moves the frame or the camera mid-recording
+    recordingRef.current = true
+    generation.current++
+    setPlaying(false)
+    const abort = new AbortController()
+    abortRecording.current = abort
+    setRecordError(null)
+    setRecording({ done: 0, total: page.frames })
+    const name = `ctbk-${formatT(applied.start)}-${formatT(applied.end)}`
+    try {
+      const { recordPage } = await import('tk-movie/record')
+      const movie = await recordPage(page, { width, height, signal: abort.signal, onProgress: (done, total) => setRecording({ done, total }) })
+      setRecorded({ movie, url: URL.createObjectURL(movie.blob), name })
+    } catch (e) {
+      if (!abort.signal.aborted) setRecordError(e instanceof Error ? e.message : String(e))
+    } finally {
+      recordingRef.current = false
+      abortRecording.current = null
+      setRecording(null)
+      void seek(currentFrame.current)
+    }
+  }
   const dirty = start !== localDateTime(applied.start) || end !== localDateTime(applied.end) || parseLength(length) !== applied.seconds || Number(fps) !== applied.fps || size !== `${applied.width}x${applied.height}`
   const mapQuery = new URLSearchParams(currentQuery.current)
   for (const key of ['mlen', 'mw', 'mh', 'cfps', 'clip']) mapQuery.delete(key)
@@ -180,15 +228,15 @@ export default function MovieStudio() {
       <div className={css.viewer}>
         <div className={css.stage} ref={stage}>
           <div className={css.frame} style={{ width: width * scale, height: height * scale }}>
-            <iframe ref={iframe} title="Movie frame" src={`/timelapse?${previewQuery}`} width={width} height={height} style={{ transform: `scale(${scale})` }} />
+            <iframe ref={iframe} title="Movie frame" src={`/timelapse?${previewQuery}`} width={width} height={height} style={{ transform: `scale(${scale})`, pointerEvents: recording ? 'none' : undefined }} />
           </div>
         </div>
         <div className={css.transport}>
-          <button type="button" disabled={!plan} onClick={() => step(-1)} aria-label="Previous movie frame">‹</button>
-          <button type="button" className={css.play} disabled={!plan} onClick={toggle} aria-label={playing ? 'Pause movie preview' : 'Play movie preview'}>{playing ? 'Ⅱ' : '▶'}</button>
-          <button type="button" disabled={!plan} onClick={() => step(1)} aria-label="Next movie frame">›</button>
-          <input type="range" aria-label="Movie playhead" min={0} max={(plan?.frames ?? 1) - 1} value={frame} disabled={!plan} onChange={(e) => { setPlaying(false); void seek(Number(e.target.value)) }} />
-          <span className={css.time}>{formatLength(Math.floor(frame / (plan?.fps ?? 30)))} / {formatLength(plan?.seconds ?? applied.seconds)}</span>
+          <button type="button" disabled={!plan || !!recording} onClick={() => step(-1)} aria-label="Previous movie frame">‹</button>
+          <button type="button" className={css.play} disabled={!plan || !!recording} onClick={toggle} aria-label={playing ? 'Pause movie preview' : 'Play movie preview'}>{playing ? 'Ⅱ' : '▶'}</button>
+          <button type="button" disabled={!plan || !!recording} onClick={() => step(1)} aria-label="Next movie frame">›</button>
+          <input type="range" aria-label="Movie playhead" min={0} max={(plan?.frames ?? 1) - 1} value={frame} disabled={!plan || !!recording} onChange={(e) => { setPlaying(false); void seek(Number(e.target.value)) }} />
+          <span className={css.time}>{formatLength(Math.floor(frame / (plan?.fps ?? 30)))} / {formatLength(plan ? plan.frames / plan.fps : applied.seconds)}</span>
           <label><input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> loop</label>
         </div>
         <div className={css.frameNote} aria-live="polite">{plan ? `${width} × ${height} · ${plan.fps} fps · frame ${frame + 1} of ${plan.frames}${busy ? ' · buffering' : ''}` : 'Loading movie frame…'}</div>
@@ -206,7 +254,7 @@ export default function MovieStudio() {
             <option value="1080x1350">Portrait · 1080 × 1350</option><option value="1080x1080">Square · 1080 × 1080</option><option value="1920x1080">Landscape · 1920 × 1080</option><option value="720x1280">Tall · 720 × 1280</option><option value="480x600">Small portrait · 480 × 600</option>
             {!['1080x1350', '1080x1080', '1920x1080', '720x1280', '480x600'].includes(size) && <option value={size}>{size.replace('x', ' × ')}</option>}
           </select></label>
-          <button type="submit">Apply to preview</button>
+          <button type="submit" disabled={!!recording}>Apply to preview</button>
           {error && <p role="alert" className={css.error}>{error}</p>}
         </form>
         <section className={css.export}>
@@ -223,6 +271,22 @@ export default function MovieStudio() {
             {job.data.state === 'complete' && <a href={`/__movies/jobs/${job.data.id}/file?download=1`} download>Download MP4</a>}
             {job.data.error && <p role="alert" className={css.error}>{job.data.error}</p>}
             {cancelExport.error && <p role="alert" className={css.error}>{cancelExport.error.message}</p>}
+          </div>}
+          {recordable && <>
+            <p className={css.or}>Or record it in this browser, frame by frame. Keep this tab in front until it finishes.</p>
+            <button type="button" className={css.exportButton} disabled={!plan || dirty || !!recording} onClick={() => void record()}>Export in this browser</button>
+          </>}
+          {!window.isSecureContext && <p className={css.or}>Recording in this browser needs HTTPS or localhost.</p>}
+          {recording && <div className={css.job} data-testid="movie-record-status">
+            <span>Recording {recording.done} / {recording.total} frames</span>
+            <progress max={recording.total} value={recording.done} />
+            <button type="button" onClick={() => abortRecording.current?.abort()}>Cancel recording</button>
+          </div>}
+          {recordError && <p role="alert" className={css.error}>{recordError}</p>}
+          {recorded && !recording && <div className={css.job} data-testid="movie-recorded">
+            <video className={css.recorded} src={recorded.url} controls muted playsInline aria-label="Recorded movie" />
+            <span>{recorded.movie.width} × {recorded.movie.height} · {recorded.movie.frames} frames · {recorded.movie.extension.slice(1).toUpperCase()}</span>
+            <a href={recorded.url} download={recorded.name + recorded.movie.extension}>Save {recorded.movie.extension.slice(1).toUpperCase()}</a>
           </div>}
         </section>
       </aside>

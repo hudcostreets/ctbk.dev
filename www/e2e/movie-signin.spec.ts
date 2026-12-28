@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 test('hosted movie preview asks for sign-in and preserves the edited movie URL', async ({ page }) => {
-  await page.route('**/timelapse?**', (route) => route.fulfill({ contentType: 'text/html', body: '<div data-tl-frame></div><script>window.__tl={frames:900,fps:30,seconds:30,seek:async()=>{}}</script>' }))
+  await page.route('**/timelapse?**', (route) => route.fulfill({ contentType: 'text/html', body: '<div data-tl-frame></div><script>window.__movie={frames:900,fps:30,seek:async()=>{}}</script>' }))
   await page.route('**/__movies/capabilities', (route) => route.fulfill({ json: { available: false, mode: 'hosted', authenticationRequired: true, signInUrl: '/signin' } }))
   await page.route('**/api/auth/providers', (route) => route.fulfill({ json: { google: true, email: true } }))
   await page.goto('/movie?anim=1&b=1m&clip=260929T04-260930T04&mlen=30&cfps=30&mw=1080&mh=1350')
