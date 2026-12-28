@@ -145,6 +145,22 @@ Rewritten 2026-12-27. Ryan dropped the shared service in ops: each project runs 
   - Delete `www/server/movie-jobs.ts`, `movie-store.ts`, `batch-renderer.ts` and their tests, `batch/movies/`, `.github/workflows/movie-image.yml` (tk builds the image now), `render-timelapse.mjs`, and `__tl` (Part 1).
 - **Later:** the GitHub OIDC provider in `infra/aws_hccs.py` is the account's only one for GitHub, so other projects' CI roles would depend on ctbk's stack. ops should own it. That's a separate item, and it doesn't block this.
 
+### Progress (ctbk, 2026-12-28)
+
+tk's phase 1 landed at tk 22c2a63 (JS dist `58185180`, runner `ghcr.io/hudcostreets/tk-movie-runner@sha256:2dfdcd65…`).
+
+- **Worker (559095ba):** `server/worker.ts` uses `movieJobs`, `d1MovieStore` and `gatewayRenderer({ endpoint, site: 'ctbk', secret })`; `movie-jobs.ts`, `movie-store.ts`, `batch-renderer.ts`, their tests and `movie-schema.sql` (= `MOVIE_SCHEMA`) are gone. Two things the plan above missed:
+  - **`mv=1`:** the gateway renders `origin + path + '?' + query` as given, and the studio's query leaves `mv` out, so `validate` (`timelapseMovie`) adds it. Without it the page never exposes `__movie`.
+  - **Frames:** `validate` passes the page's own count. `studioPlan` returns `movieGrid`'s frames, the same computation `/timelapse?mv` makes from that query. tk's default, `round(seconds × fps)`, can differ: 60 one-minute bins at `mlen=7.01` make 211 frames, while round(7.01 × 30) is 210. `seconds` is `frames / fps`, the query's normalized `mlen`.
+  - `filename` is `job => defaultMovieName(job.query)`; tk reads `?name=` itself. MovieStudio's client is unchanged: the routes, JSON and `?download=1&name=` are the same.
+  - Checked: tsc clean, unit tests 38 files / 245 pass (`server/worker.test.ts` pins `timelapseMovie` exactly), the 9 movie e2e pass, and `wrangler deploy --dry-run -c wrangler.movies.jsonc` bundles (130 KiB).
+- **Stack:** `MovieService('ctbk-mv', …)` in `infra/movies.py`, with `BATCH_SUBNETS` / `BATCH_SG`, the runner pinned by digest as `MOVIE_RUNNER`, and a new key `movie_gateway_key` (generated into encrypted stack config, never printed). `tk-movie-infra` is pinned in `infra/requirements.txt`. `pulumi preview`: 20 to create (all `ctbk-mv-*`), 25 unchanged. Exports `mv_gateway_url`, `mv_bucket`, `mv_parameter_name`.
+- **Waiting on Ryan:**
+  - `pulumi up` of those 20 resources;
+  - the preview Worker's `MOVIE_GATEWAY_URL` (to `mv_gateway_url`) and `MOVIE_GATEWAY_SECRET` (to `movie_gateway_key`, piped), then a `wrangler deploy -c wrangler.movies.jsonc`;
+  - making the GHCR package public, so Batch can pull the runner. Until then a job fails to start.
+- **Then:** an export on `ctbk-movies-preview` (render, download under its name, play, cancel, another user's 404), the GHCR-vs-ECR start-time comparison (`startedAt - createdAt`, one render on each queue), and retiring the old resources.
+
 ## Acceptance
 
 - **Part 1:** `tk-movie-render` frames of `/timelapse?mv=1&…` match `render-timelapse.mjs`'s for the same URL and size. Check a few PNGs side by side, and say how any differ.

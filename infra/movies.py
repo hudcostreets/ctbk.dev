@@ -5,8 +5,12 @@ from pathlib import Path
 import pulumi
 import pulumi_aws as aws
 import pulumi_cloudflare as cf
+from tk_movie_infra import MovieService
 
 from aws_hccs import ACCOUNT, REGION, BATCH_SG, BATCH_SUBNETS, _assume
+
+# tk's runner image (tk 22c2a63d, `movie-runner.yml`), by digest
+MOVIE_RUNNER = 'ghcr.io/hudcostreets/tk-movie-runner@sha256:2dfdcd6544f0eca0bea7476a1c5d8a58811f1c54a00d25c14cbf2fd61649ad62'
 
 
 def provision(account_id) -> None:
@@ -59,6 +63,12 @@ def provision(account_id) -> None:
         aws.lambda_.Permission('ctbk-movies-url-invoke', action='lambda:InvokeFunctionUrl', function=function.name, principal='*', function_url_auth_type='NONE')
         aws.lambda_.Permission('ctbk-movies-url-function', action='lambda:InvokeFunction', function=function.name, principal='*', invoked_via_function_url=True)
         pulumi.export('movie_gateway_url', url.function_url)
+    # tk's `MovieService`: hosted export's new gateway, bucket and queue, which `tk-movie/worker`'s `gatewayRenderer` calls
+    mv = MovieService('ctbk-mv', site='ctbk', origin='https://ctbk.dev', paths=['/timelapse'], image=MOVIE_RUNNER,
+                      secret=config.require_secret('movie_gateway_key'), subnets=BATCH_SUBNETS, security_groups=[BATCH_SG])
+    pulumi.export('mv_gateway_url', mv.gateway_url)
+    pulumi.export('mv_bucket', mv.bucket)
+    pulumi.export('mv_parameter_name', mv.parameter_name)
     pulumi.export('movie_database_id', db.id)
     pulumi.export('movie_image_repository', repo.repository_url)
     pulumi.export('movie_artifact_bucket', bucket.id)
