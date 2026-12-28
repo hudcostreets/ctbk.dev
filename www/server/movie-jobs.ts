@@ -1,4 +1,4 @@
-import { movieRequest, type MovieCapabilities, type MovieJob } from '../src/query/movieExport'
+import { defaultMovieName, movieDisposition, movieFileName, movieRequest, type MovieCapabilities, type MovieJob } from '../src/query/movieExport'
 
 export type MovieIdentity = { email: string; admin: boolean }
 export type StoredMovie = MovieJob & { owner: string; rendererId?: string }
@@ -130,7 +130,7 @@ export function movieJobs({ identify, store, renderer, audit, signInUrl, now = D
     const result = await renderer.file(job.rendererId, request)
     const headers = new Headers(result.headers)
     headers.set('cache-control', 'private, no-store')
-    headers.set('content-disposition', `${url.searchParams.has('download') ? 'attachment' : 'inline'}; filename="ctbk-${job.id}.mp4"`)
+    headers.set('content-disposition', movieDisposition(url.searchParams.has('download'), movieFileName(url.searchParams.get('name'), defaultMovieName(job.query))))
     return new Response(result.body, { status: result.status, headers })
   }
 }

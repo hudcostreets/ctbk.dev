@@ -68,7 +68,8 @@ describe('localhost movie export API', () => {
     child.emit('close', 0)
     await vi.waitFor(async () => expect((await fetch(origin + '/__movies/jobs/' + first.id).then((r) => r.json())).state).toBe('complete'))
     const download = await fetch(origin + `/__movies/jobs/${first.id}/file`, { headers: { range: 'bytes=2-5' } })
-    expect([download.status, download.headers.get('content-range'), await download.text()]).toEqual([206, 'bytes 2-5/10', '2345'])
+    // Named after the clip unless the request names it
+    expect([download.status, download.headers.get('content-range'), download.headers.get('content-disposition'), await download.text()]).toEqual([206, 'bytes 2-5/10', `inline; filename="ctbk-260929T04-260930T04.mp4"; filename*=UTF-8''ctbk-260929T04-260930T04.mp4`, '2345'])
     expect(launch.mock.calls.length).toBe(1)
   })
   it('fails before launching a renderer when disk space is low', async () => {

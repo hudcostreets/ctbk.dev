@@ -57,8 +57,8 @@ describe('hosted movie jobs', () => {
     expect(renderer.cancel).toHaveBeenCalledExactlyOnceWith('batch-123')
     saved = { ...job, rendererId: 'batch-123' }
     vi.mocked(renderer.status).mockResolvedValue({ state: 'complete', frame: 900 })
-    const response = (await api(request('/jobs/' + job.id + '/file?download=1', 'GET')))!
-    expect([response.status, response.headers.get('cache-control'), response.headers.get('content-disposition'), await response.text()]).toEqual([200, 'private, no-store', `attachment; filename="ctbk-${job.id}.mp4"`, 'movie bytes'])
+    const response = (await api(request('/jobs/' + job.id + '/file?download=1&name=Rush%20hour%2Fdraft.mp4', 'GET')))!
+    expect([response.status, response.headers.get('cache-control'), response.headers.get('content-disposition'), await response.text()]).toEqual([200, 'private, no-store', `attachment; filename="Rush hour-draft.mp4"; filename*=UTF-8''Rush%20hour-draft.mp4`, 'movie bytes'])
     expect(audit.mock.calls).toEqual([[{ kind: 'movie.cancelled', email: job.owner, job: job.id }], [{ kind: 'movie.download', email: job.owner, job: job.id }]])
   })
   it('records a failed submission without leaking backend error details', async () => {

@@ -16,7 +16,7 @@
 .time { font-variant-numeric: tabular-nums; white-space: nowrap; width: 86px; text-align: right; }
 .frameNote { color: #b7b9bf; font-size: 12px; margin-top: 8px; }
 .sidebar h2 { font-size: 16px; font-weight: 650; margin: 0 0 14px; }
-.sidebar form > label, .pair > label { display: flex; flex-direction: column; font-size: 12px; gap: 6px; margin-bottom: 14px; }
+.sidebar form > label, .pair > label, .export > label { display: flex; flex-direction: column; font-size: 12px; gap: 6px; margin-bottom: 14px; }
 .pair { display: flex; gap: 12px; }
 .pair > label { flex: 1; min-width: 0; }
 .page input:not([type=range]):not([type=checkbox]), .page select { width: 100%; background: #131416; border: 1px solid #62656b; border-radius: 4px; color: #eee; padding: 7px 8px; font-size: 13px; color-scheme: dark; }
@@ -41,3 +41,8 @@
   .heading p { max-width: 230px; }
   .transport { gap: 5px; }
 }
+.show { margin: 4px 0 14px; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px; }
+.show legend { padding: 0; margin-bottom: 6px; font-size: 13px; }
+.show label { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 13px; }
+.show p { margin: 2px 0 0; font-size: 12px; opacity: .75; }
+.page a.save { display: block; padding: 8px; border-radius: 6px; background: #a8ccff; color: #171717; font-weight: 650; text-align: center; text-decoration: none; }

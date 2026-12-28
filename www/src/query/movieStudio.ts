@@ -46,6 +46,15 @@ export function studioQuery(input: URLSearchParams, s: MovieSettings): URLSearch
   return p
 }
 
+/**
+ * Movie mode's `hide`: what to leave out of the frame, as letters: `h` the header (clock, ride count, bike key), `t` the
+ * timeline, `m` the map's tiles (and with them their credit, which shows wherever the tiles do). All three leave the
+ * rides alone on black, for compositing elsewhere.
+ */
+export type MovieHide = { header: boolean; timeline: boolean; map: boolean }
+export const parseHide = (text?: string | null): MovieHide => ({ header: !!text?.includes('h'), timeline: !!text?.includes('t'), map: !!text?.includes('m') })
+export const hideParam = (hide: MovieHide) => `${hide.header ? 'h' : ''}${hide.timeline ? 't' : ''}${hide.map ? 'm' : ''}`
+
 export const localDateTime = (ms: number) => new Date(ms).toISOString().slice(0, 16)
 export function parseLocalDateTime(text: string): number {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(text)) throw new Error('Choose a valid date and time.')

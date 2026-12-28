@@ -1,5 +1,5 @@
 import { studioDefaults, studioQuery, type MovieSettings } from './movieStudio'
-import { parseT } from './timelapseFrames'
+import { formatT, parseT } from './timelapseFrames'
 import { THEME_PARAMS } from '../contexts/theme'
 
 export type MovieJob = {
@@ -24,7 +24,37 @@ export type MovieCapabilities = {
   email?: string
 }
 
-const allowedParams = new Set(['anim', 'b', 'd', 'clip', 'sp', 'cfps', 'mlen', 'mw', 'mh', 'll', ...THEME_PARAMS, 'flow', 'clr', 'trail', 'w', 'wk', 'st', 'sz', 'src', 'cap'])
+const allowedParams = new Set(['anim', 'b', 'd', 'clip', 'sp', 'cfps', 'mlen', 'mw', 'mh', 'll', ...THEME_PARAMS, 'flow', 'clr', 'trail', 'w', 'wk', 'st', 'sz', 'src', 'cap', 'hide'])
+
+/** A movie's file name by default: its clip, `ctbk-260610T17-260610T18` */
+export const defaultMovieName = (query: string) => {
+  const { start, end } = studioDefaults(new URLSearchParams(query))
+  return `ctbk-${formatT(start)}-${formatT(end)}`
+}
+
+/**
+ * The basename a movie downloads as: `name` without path separators, reserved characters or controls (each run becomes
+ * `-`), leading dots, or a trailing `.mp4` / `.webm` (the format adds its own); `fallback` if nothing's left.
+ */
+export function movieFileName(name: string | null | undefined, fallback: string): string {
+  const clean = (name ?? '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.(mp4|webm)$/i, '')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 120)
+  return clean || fallback
+}
+
+/** `Content-Disposition` for `<name>.mp4`: an ASCII `filename` for old clients, and the exact name as `filename*` */
+export function movieDisposition(attachment: boolean, name: string): string {
+  const file = `${name}.mp4`
+  const ascii = file.replace(/[^\x20-\x7e]|["\\]/g, '_')
+  const exact = encodeURIComponent(file).replace(/['()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `${attachment ? 'attachment' : 'inline'}; filename="${ascii}"; filename*=UTF-8''${exact}`
+}
 
 /** The browser, local renderer and hosted queue share one immutable render plan. */
 export function movieRequest(input: unknown): { query: string; settings: MovieSettings } {

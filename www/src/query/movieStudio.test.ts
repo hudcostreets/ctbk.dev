@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { localDateTime, parseLocalDateTime, studioDefaults, studioQuery } from './movieStudio'
+import { hideParam, localDateTime, parseHide, parseLocalDateTime, studioDefaults, studioQuery } from './movieStudio'
 import { movieGrid } from './timelapseMovie'
 
 const start = Date.UTC(2026, 8, 29, 4), end = start + 86_400_000
@@ -29,5 +29,18 @@ describe('movie studio snapshot', () => {
     expect(() => studioQuery(new URLSearchParams('b=1m'), { ...settings, width: 1081 })).toThrow('Use even dimensions from 256 to 1920, up to 1920×1080 pixels.')
     expect(() => studioQuery(new URLSearchParams('b=1m'), { ...settings, fps: 61 })).toThrow('FPS must be between 1 and 60.')
     expect(() => studioQuery(new URLSearchParams('b=1m'), { ...settings, seconds: 0 })).toThrow('Length must be between 1 and 120 seconds.')
+  })
+})
+
+describe('movie hide', () => {
+  it('reads and writes the widgets to leave out, in one order', () => {
+    expect([null, '', 'm', 'mth', 'tx'].map(parseHide)).toEqual([
+      { header: false, timeline: false, map: false },
+      { header: false, timeline: false, map: false },
+      { header: false, timeline: false, map: true },
+      { header: true, timeline: true, map: true },
+      { header: false, timeline: true, map: false },
+    ])
+    expect([{ header: false, timeline: false, map: false }, { header: true, timeline: false, map: true }, { header: true, timeline: true, map: true }].map(hideParam)).toEqual(['', 'hm', 'htm'])
   })
 })

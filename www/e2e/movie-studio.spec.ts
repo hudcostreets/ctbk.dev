@@ -52,7 +52,13 @@ test('movie preview steps, scrubs and exports the exact viewport and clip', asyn
   const { query } = submitted as { query: string }
   expect(Object.fromEntries(new URLSearchParams(query))).toEqual({ anim: '1', b: '1m', d: '260929-260930', clip: '260929T04-260930T04', ll: '40.745000-73.985000 12.150', cfps: '30', sp: '48', mlen: '30', mw: '1080', mh: '1350' })
   await expect(page.getByTestId('movie-export-status')).toHaveText('MP4 readyDownload MP4')
-  await expect(page.getByRole('link', { name: 'Download MP4', exact: true })).toHaveAttribute('href', '/__movies/jobs/test-job/file?download=1')
+  const download = page.getByRole('link', { name: 'Download MP4', exact: true })
+  // Named after the clip, or what's typed in File name
+  await expect(page.getByRole('textbox', { name: 'Movie file name' })).toHaveAttribute('placeholder', 'ctbk-260929T04-260930T04')
+  await expect(download).toHaveAttribute('href', '/__movies/jobs/test-job/file?download=1&name=ctbk-260929T04-260930T04')
+  await page.getByRole('textbox', { name: 'Movie file name' }).fill('Rush hour.mp4')
+  await expect(download).toHaveAttribute('href', '/__movies/jobs/test-job/file?download=1&name=Rush%20hour')
+  await expect(download).toHaveAttribute('download', 'Rush hour.mp4')
   expect(errors).toEqual([])
 })
 
@@ -76,6 +82,10 @@ test('Export in this browser records the clip frame by frame, offers it to save,
   const ext = (await summary.textContent())!.split(' · ')[2].toLowerCase()
   const save = page.getByRole('link', { name: `Save ${ext.toUpperCase()}`, exact: true })
   await expect(save).toHaveAttribute('download', `ctbk-250610T17-250610T18.${ext}`)
+  await page.getByRole('textbox', { name: 'Movie file name' }).fill('Rush hour/draft')
+  await expect(save).toHaveAttribute('download', `Rush hour-draft.${ext}`)
+  // The video's own menu would save it under the object URL's UUID
+  await expect(page.locator('video[aria-label="Recorded movie"]')).toHaveAttribute('controlslist', 'nodownload')
   const magic = await page.evaluate(async (href) => [...new Uint8Array(await (await fetch(href!)).arrayBuffer()).subarray(0, 8)], await save.getAttribute('href'))
   if (ext === 'mp4') expect(String.fromCharCode(...magic.slice(4))).toBe('ftyp')
   else expect(magic.slice(0, 4)).toEqual([0x1a, 0x45, 0xdf, 0xa3])
@@ -90,5 +100,52 @@ test('Export in this browser records the clip frame by frame, offers it to save,
   // The last finished recording is still there to save
   await expect(summary).toHaveText(`480 × 600 · 10 frames · ${ext.toUpperCase()}`)
   await expect(page.getByRole('button', { name: 'Play movie preview', exact: true })).toBeEnabled()
+  expect(errors).toEqual([])
+})
+
+test('Show leaves the header, timeline and map out of the frame, keeping the credit wherever the map shows', async ({ page }) => {
+  // Three preview loads
+  test.setTimeout(240_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  let submitted: unknown = null
+  let tiles = 0
+  page.on('request', (request) => { if (new URL(request.url()).hostname === 'tiles.stadiamaps.com') tiles++ })
+  await page.route('**/__movies/capabilities', (route) => route.fulfill({ json: { available: true } }))
+  await page.route('**/__movies/jobs', async (route) => {
+    submitted = route.request().postDataJSON()
+    await route.fulfill({ status: 202, json: { id: 'test-job', state: 'queued', frame: 0, frames: 10 } })
+  })
+  await page.route('**/__movies/jobs/test-job', (route) => route.fulfill({ json: { id: 'test-job', state: 'queued', frame: 0, frames: 10 } }))
+  await page.goto('/movie?anim=1&b=1m&d=250610-250610&clip=250610T17-250610T18&mlen=1&cfps=10&mw=480&mh=600')
+  const play = page.getByRole('button', { name: 'Play movie preview', exact: true })
+  const frame = page.frameLocator('iframe')
+  const apply = async (header: boolean, timeline: boolean, map: boolean) => {
+    await page.getByRole('checkbox', { name: 'Clock, ride count and key' }).setChecked(header)
+    await page.getByRole('checkbox', { name: 'Timeline' }).setChecked(timeline)
+    await page.getByRole('checkbox', { name: 'Map, with its credit' }).setChecked(map)
+    await page.getByRole('button', { name: 'Apply to preview', exact: true }).click()
+    await expect(play).toBeEnabled({ timeout: 120000 })
+  }
+  await expect(play).toBeEnabled({ timeout: 120000 })
+  await expect(frame.getByTestId('movie-credit')).toHaveText('© Stadia Maps © OpenMapTiles © OpenStreetMap')
+  expect(tiles).toBeGreaterThan(0)
+
+  tiles = 0
+  await apply(false, false, false)
+  await expect(page.locator('iframe')).toHaveAttribute('src', '/timelapse?anim=1&b=1m&d=250610-250610&clip=250610T17-250610T18&mlen=1&cfps=10&mw=480&mh=600&sp=60&hide=htm&mv=1&pv=1&px=1')
+  expect(await Promise.all(['tl-header', 'movie-strip', 'movie-credit'].map((id) => frame.getByTestId(id).count()))).toEqual([0, 0, 0])
+  // No tiles fetched for a frame without the map
+  expect(tiles).toBe(0)
+
+  // The map without the timeline: its credit moves to the corner
+  await apply(false, false, true)
+  expect(await Promise.all(['tl-header', 'movie-strip'].map((id) => frame.getByTestId(id).count()))).toEqual([0, 0])
+  await expect(frame.getByTestId('movie-credit')).toHaveText('© Stadia Maps © OpenMapTiles © OpenStreetMap')
+
+  await page.getByRole('button', { name: 'Export MP4', exact: true }).click()
+  await expect.poll(() => submitted).not.toBeNull()
+  expect(Object.fromEntries(new URLSearchParams((submitted as { query: string }).query))).toEqual({ anim: '1', b: '1m', d: '250610-250610', clip: '250610T17-250610T18', cfps: '10', sp: '60', mlen: '1', mw: '480', mh: '600', hide: 'ht' })
+  await expect(page.getByRole('link', { name: 'Back to map' })).toHaveAttribute('href', '/timelapse?anim=1&b=1m&d=250610-250610&sp=60')
   expect(errors).toEqual([])
 })

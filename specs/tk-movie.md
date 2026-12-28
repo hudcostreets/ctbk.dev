@@ -87,6 +87,18 @@ const video = await recordPage(iframe.current!.contentWindow!.__movie!, { width,
   - **An e2e test** records 10 frames and saves the file, whose magic bytes match the extension shown. Linux's Chromium has no H.264 encoder, so CI likely gets WebM. The test also checks the frame and camera are frozen while it records, and Cancel.
   - **Not yet tried in Ryan's Chrome** (GPU, H.264 everywhere).
 
+### Follow-ups (ctbk, 2026-12-27, after Ryan tried it)
+
+- **tk dist `957a742`:** tk folded `paintPage` into `paintDom`, and added per-character painting for `tabular-nums`, centered in each cell. ctbk's `draw` now calls `paintDom`, and `www/src/lib/paintPage.ts` is gone. `ride-animation.spec.ts`'s thresholds still hold.
+- **File name:** Ryan's first recording saved as `<uuid>.mp4`. That came from the `<video>`'s own ⋮ → Download, which names the file after the object URL. That menu is now off (`controlsList="nodownload"`).
+  - **The Export section has a File name field** (placeholder `ctbk-<clip>`). Both Save (in the browser) and Download MP4 (local and hosted) use it. The servers take it as `?name=`, cleaned by `movieFileName`, and send `filename` plus `filename*`.
+  - **Without `?name=`, downloads are named after the clip,** not the job id.
+  - `tk-movie`'s `saveMovie(movie, name)` already took a name, so nothing changed in tk.
+- **Show (`hide`):** checkboxes for the header (clock, count, key), the timeline, and the map. Movie mode's `hide=` takes the letters `h`, `t`, `m`. It's export-safe (`allowedParams`).
+  - **No map** means no tile requests and black behind the rides, for compositing elsewhere.
+  - **The credit shows wherever the map does.** It's in the timeline's head, or in the bottom-right corner when the timeline is hidden. Hiding the credit while showing the tiles isn't offered.
+  - With all three hidden, `draw` matches the screenshot exactly.
+
 ## Part 3: local export on `tk-movie-render`
 
 ```sh

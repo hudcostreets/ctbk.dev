@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import { movieRequest, type MovieJob } from '../src/query/movieExport'
+import { defaultMovieName, movieDisposition, movieFileName, movieRequest, type MovieJob } from '../src/query/movieExport'
 
 type Job = MovieJob
 export type Launch = (command: string, args: string[], options: SpawnOptions) => ChildProcess
@@ -114,7 +114,7 @@ export function movieExportMiddleware({ root, launch = spawn, freeBytes }: Optio
         if ((req.headers.range && !range) || start >= size || end < start) {
           res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end()
         }
-        res.writeHead(range ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - start + 1, ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}), 'content-disposition': `${url.searchParams.has('download') ? 'attachment' : 'inline'}; filename="ctbk-${job.id}.mp4"`, 'cache-control': 'no-store' })
+        res.writeHead(range ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - start + 1, ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}), 'content-disposition': movieDisposition(url.searchParams.has('download'), movieFileName(url.searchParams.get('name'), defaultMovieName(job.query))), 'cache-control': 'no-store' })
         createReadStream(path, { start, end }).pipe(res)
         return
       }

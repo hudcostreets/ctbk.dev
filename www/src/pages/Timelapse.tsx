@@ -29,18 +29,19 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { paintDom, type MovieContext } from 'tk-movie'
 import { useMoviePage } from 'tk-movie/react'
 import { useAction } from 'use-kbd'
 import { boolParam, intParam, llzParam, optFloatParam, stringParam, useUrlState, type LLZ } from 'use-prms'
-import GLMap from '../components/GLMap'
+import GLMap, { MAP_CREDIT } from '../components/GLMap'
 import {
   Chevron, HoverCard, Legend, LegendBar, PIN_RGB, rgbCss, scaleNote, sparkPath, Stats, TlSettings, TlTransport, WIDE, WindowNote,
 } from '../components/timelapse/controls'
 import { pinIndices, timelapseLayers } from '../components/timelapse/layers'
 import { useTimelapse } from '../components/timelapse/useTimelapse'
 import { selParam, stationsInRect, useSelection, useSelectionGestures, type Pt, type Rect } from '../lib/mapSelection'
-import { paintPage } from '../lib/paintPage'
 import { useCanHover, useMediaQuery } from '../lib/useMediaQuery'
+import { parseHide } from '../query/movieStudio'
 import { ensureChunk, useTlStationSeries, type SourceMode } from '../query/timelapse'
 import { clockLabel, shortLabel, binUnit } from '../query/timelapseControls'
 import { ANCHORS, chunksCovering, chunkOf, formatT, formatYmd, frameStartMs, type Bin, type StationTable } from '../query/timelapseFrames'
@@ -56,7 +57,6 @@ import css from '../timelapse.module.css'
 import type { Layer, PickingInfo } from '@deck.gl/core'
 import type { MapboxOverlay } from '@deck.gl/mapbox'
 import type { Map as MaplibreMapInstance } from 'maplibre-gl'
-import type { MovieContext } from 'tk-movie'
 
 const { floor, max, round } = Math
 
@@ -131,6 +131,8 @@ export default function Timelapse() {
   const grid = useMemo(() => movieGrid(captureAfter - captureStart, sp, max(1, captureFps), fpb), [captureStart, captureAfter, sp, captureFps, fpb])
   const [cap] = useUrlState('cap', stringParam())
   const [tileBase] = useUrlState('tileBase', stringParam())
+  const [hideRaw] = useUrlState('hide', stringParam())
+  const hide = parseHide(mv ? hideRaw : undefined)
   const wide = useMediaQuery(WIDE)
   const canHover = useCanHover()
 
@@ -227,7 +229,7 @@ export default function Timelapse() {
   // The frame shown, painted where the page lays it out: the map's and deck's canvases, then the header and timeline
   const draw = useCallback((ctx: MovieContext) => {
     if (!pageRef.current) throw new Error('The movie page isn\'t mounted')
-    paintPage(ctx, pageRef.current)
+    paintDom(ctx, pageRef.current)
   }, [])
   useMoviePage(mv && planSettled ? {
     frames: grid.frames,
@@ -305,10 +307,11 @@ export default function Timelapse() {
         preserveDrawingBuffer={mv}
         pixelRatio={px}
         tileBase={tileBase}
+        basemap={!hide.map}
         cursor={hover !== null ? 'pointer' : 'grab'}
         className={css.map}
       >
-        <div className={`${css.header}${anim ? ` ${css.withClock}` : ''}${mv ? ` ${css.movieHeader}` : ''}`} data-testid="tl-header">
+        {!hide.header && <div className={`${css.header}${anim ? ` ${css.withClock}` : ''}${mv ? ` ${css.movieHeader}` : ''}`} data-testid="tl-header">
           {anim && <DayClock ms={shownMs} />}
           <div className={css.headerCopy}>
             <div className={css.headRow}>
@@ -379,9 +382,10 @@ export default function Timelapse() {
               </div>
             )}
           </div>
-        </div>
+        </div>}
         {cap && <div className={css.caption}>{cap}</div>}
-        {mv && <MovieTimeline series={movieSeries} start={frameStartMs(bin, captureStart)} end={frameStartMs(bin, captureAfter)} frame={shown - captureStart} unit={binUnit(bin)} />}
+        {mv && !hide.timeline && <MovieTimeline series={movieSeries} start={frameStartMs(bin, captureStart)} end={frameStartMs(bin, captureAfter)} frame={shown - captureStart} unit={binUnit(bin)} credit={!hide.map} />}
+        {mv && hide.timeline && !hide.map && <div className={css.movieCredit} data-testid="movie-credit">{MAP_CREDIT}</div>}
         {dragRect && (
           <div className={css.dragRect} style={{ left: dragRect.x0, top: dragRect.y0, width: dragRect.x1 - dragRect.x0, height: dragRect.y1 - dragRect.y0 }} />
         )}

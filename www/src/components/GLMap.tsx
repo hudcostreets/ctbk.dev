@@ -26,7 +26,11 @@ const { round } = Math
  * requested → black map). Raster tiles decode on the main thread, so they
  * render regardless. Revisit CARTO vector once the worker is sorted.
  */
-export function rasterStyle(dark: boolean, tileBase?: string): StyleSpecification {
+/** The basemap tiles' credit, wherever they show */
+export const MAP_CREDIT = '© Stadia Maps © OpenMapTiles © OpenStreetMap'
+
+export function rasterStyle(dark: boolean, tileBase?: string, basemap = true): StyleSpecification {
+  if (!basemap) return { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] }
   const url = tileBase
     ? `${tileBase}/{z}/{x}/{y}.png`
     : dark
@@ -98,6 +102,8 @@ export interface GLMapProps {
   /** Local raster tile cache root (`{tileBase}/{z}/{x}/{y}.png`), as in
    *  `StationMap` (`specs/done/deterministic-screenshots.md`). */
   tileBase?: string
+  /** False: no tiles, black behind the overlay (movie mode's `hide=m`) */
+  basemap?: boolean
   /** `position: relative` wrapper class (sizing is the caller's). */
   className?: string
   /** Rendered inside the wrapper, above the map (overlays, drawers, chrome). */
@@ -124,6 +130,7 @@ export default function GLMap({
   interactive = true,
   onAfterRender,
   tileBase,
+  basemap = true,
   className,
   children,
   containerRef,
@@ -131,7 +138,7 @@ export default function GLMap({
 }: GLMapProps) {
   const { actualTheme } = useTheme()
   const dark = actualTheme === 'dark'
-  const mapStyle = useMemo(() => rasterStyle(dark, tileBase), [dark, tileBase])
+  const mapStyle = useMemo(() => rasterStyle(dark, tileBase, basemap), [dark, tileBase, basemap])
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
   const observerRef = useRef<ResizeObserver | null>(null)

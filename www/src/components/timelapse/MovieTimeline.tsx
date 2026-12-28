@@ -2,8 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { edgeX, sparkPath } from './controls'
 import { movieTimeTicks } from '../../query/movieTimeline'
 import css from '../../timelapse.module.css'
+import { MAP_CREDIT } from '../GLMap'
 
-export function MovieTimeline({ series, start, end, frame, unit }: { series: Float64Array; start: number; end: number; frame: number; unit: string }) {
+/** `credit`: the basemap's, when its tiles are in the frame */
+export function MovieTimeline({ series, start, end, frame, unit, credit }: { series: Float64Array; start: number; end: number; frame: number; unit: string; credit: boolean }) {
   const root = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(1000)
   useLayoutEffect(() => {
@@ -23,8 +25,7 @@ export function MovieTimeline({ series, start, end, frame, unit }: { series: Flo
     <div ref={root}>
       <div className={css.movieStripHead}>
         <span className={css.movieStripLabel}>Ride starts per {unit}</span>
-        {/* The basemap's tiles (`GLMap`) need their credit in every frame */}
-        <span className={css.movieStripCredit} data-testid="movie-credit">© Stadia Maps © OpenMapTiles © OpenStreetMap</span>
+        {credit && <span className={css.movieStripCredit} data-testid="movie-credit">{MAP_CREDIT}</span>}
       </div>
       <svg viewBox="0 0 1000 48" preserveAspectRatio="none" aria-label="Ride starts timeline">
         {ticks.map((tick) => <line key={tick.ms} x1={tick.position * 1000} x2={tick.position * 1000} y1={0} y2={48} stroke="#fff" strokeOpacity={tick.midnight ? .28 : .12} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
