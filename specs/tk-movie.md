@@ -155,10 +155,9 @@ tk's phase 1 landed at tk 22c2a63 (JS dist `58185180`, runner `ghcr.io/hudcostre
   - `filename` is `job => defaultMovieName(job.query)`; tk reads `?name=` itself. MovieStudio's client is unchanged: the routes, JSON and `?download=1&name=` are the same.
   - Checked: tsc clean, unit tests 38 files / 245 pass (`server/worker.test.ts` pins `timelapseMovie` exactly), the 9 movie e2e pass, and `wrangler deploy --dry-run -c wrangler.movies.jsonc` bundles (130 KiB).
 - **Stack:** `MovieService('ctbk-mv', …)` in `infra/movies.py`, with `BATCH_SUBNETS` / `BATCH_SG`, the runner pinned by digest as `MOVIE_RUNNER`, and a new key `movie_gateway_key` (generated into encrypted stack config, never printed). `tk-movie-infra` is pinned in `infra/requirements.txt`. `pulumi preview`: 20 to create (all `ctbk-mv-*`), 25 unchanged. Exports `mv_gateway_url`, `mv_bucket`, `mv_parameter_name`.
-- **Waiting on Ryan:**
-  - `pulumi up` of those 20 resources;
-  - the preview Worker's `MOVIE_GATEWAY_URL` (to `mv_gateway_url`) and `MOVIE_GATEWAY_SECRET` (to `movie_gateway_key`, piped), then a `wrangler deploy -c wrangler.movies.jsonc`;
-  - making the GHCR package public, so Batch can pull the runner. Until then a job fails to start.
+- **Applied:** `pulumi up` created the 20 (`infra/movie-state` committed): gateway `mv_gateway_url`, bucket `ctbk-mv-bucket-9a56cb3`, key parameter `ctbk-mv-key-3e68a3f`. The state holds the key only as ciphertext.
+- **Preview Worker:** `MOVIE_GATEWAY_URL` and `MOVIE_GATEWAY_SECRET` now point at the new gateway and key (piped from Pulumi into `wrangler secret put`), and `ctbk-movies-preview` is deployed from this code (version `b67c870e`). Unsigned, `/__movies/jobs` answers 401 "Sign in to export movies.", so the gateway is configured. A signed `GET /jobs/<unknown>` through `gatewayRenderer` gets 404 (no submission record) with the key and 403 with a wrong one.
+- **Waiting on Ryan:** making the GHCR package public, so Batch can pull the runner. Until then a job fails to start (an anonymous GHCR pull token is still refused, 401).
 - **Then:** an export on `ctbk-movies-preview` (render, download under its name, play, cancel, another user's 404), the GHCR-vs-ECR start-time comparison (`startedAt - createdAt`, one render on each queue), and retiring the old resources.
 
 ## Acceptance
