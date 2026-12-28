@@ -87,7 +87,7 @@
     "scrns": "scrns -o public/screenshots -s '.pltly-svg-plot .pltly-bars rect' -l 30000 -h localhost:3456",
     "scrns:docker": "./scripts/docker-screenshots.sh",
     "scrns:tl": "scrns -c scrns.timelapse.json -o tmp/movies -l 120000 -h localhost:3456",
-    "render:tl": "node scripts/render-timelapse.mjs",
+    "render:tl": "tk-movie-render",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
     "test:build": "playwright test --config=playwright.build.config.ts",

@@ -40,7 +40,8 @@ export function movieExportMiddleware({ root, launch = spawn, freeBytes }: Optio
       if (closed || job.state === 'cancelled') return
       job.state = 'rendering'
       const path = resolve(output, job.id + '.mp4')
-      const child = launch(process.execPath, [resolve(root, 'scripts/render-timelapse.mjs'), '--fps', String(job.fps), '--width', String(job.width), '--height', String(job.height), origin + '/timelapse?' + job.query, path], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      // `tk-movie-render`: the query has the clip, length and fps; it prints `frame i/n` and writes `<path>.json`
+      const child = launch(process.execPath, [resolve(root, 'node_modules/tk-movie/dist/bin.js'), '-w', String(job.width), '-h', String(job.height), origin + '/timelapse?' + job.query + '&mv=1', path], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
       active = { job, child }
       const log = createWriteStream(resolve(output, job.id + '.log'))
       let tail = ''

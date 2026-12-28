@@ -97,6 +97,16 @@ pnpm exec tk-movie-render -w 1080 -h 1350 -s 1 -f FRAMES 'http://localhost:PORT/
 - **Frames directory:** give it a directory instead of an `.mp4`, and it writes PNG frames, byte-identical run to run, for comparing before and after a change.
 - **Replace** `render-timelapse.mjs`'s local uses (scripts, README) with it. The Batch image keeps `render-timelapse.mjs` until Part 4.
 
+### Done (ctbk, 2026-12-27)
+
+- **`pnpm render:tl` is `tk-movie-render`**: `pnpm render:tl -w 1080 -h 1350 'http://localhost:3466/timelapse?mv=1&cfps=30&…' out.mp4`. The URL carries `mv=1` and `cfps` itself, where `render-timelapse.mjs` added them. `specs/ride-animation.md`'s usage line says so. No README mentioned it.
+- **The dev server's local export** (`scripts/movie-export-server.ts`, MovieStudio's Export MP4 on localhost) launches `node_modules/tk-movie/dist/bin.js -w W -h H '<origin>/timelapse?<query>&mv=1' <id>.mp4`.
+  - **Progress** still comes from its `frame i/n`, and finished jobs are found on disk from its `<id>.mp4.json`. Its fields are a superset of what the server reads.
+  - **No `-f`:** the job's estimate (`ceil(seconds × fps)`) and the page's grid round separately, and a mismatch would fail the export for nothing.
+  - **Checked:** a 60-frame 480×600 export through the real dev server streamed progress, finished in 45 s, and downloaded as H.264, 60 frames, 2.000 s.
+- **`scrns.timelapse.json`** seeks with `window.__movie.seek(i)`, so it outlives `__tl`.
+- **The Batch image** keeps `render-timelapse.mjs` (and `__tl`) until Part 4.
+
 ## Part 4: hosted export on `tk-movie/worker` and the shared service
 
 This waits for ops's phase 2 (the shared stack applied and smoke-tested). tk will tell ctbk when it's up.

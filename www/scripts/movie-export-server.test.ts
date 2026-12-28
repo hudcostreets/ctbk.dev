@@ -56,7 +56,7 @@ describe('localhost movie export API', () => {
     expect(response.status).toBe(202)
     expect({ ...first, id: '<id>', createdAt: '<time>' }).toEqual({ id: '<id>', state: 'queued', frame: 0, frames: 900, width: 1080, height: 1350, fps: 30, seconds: 30, query, createdAt: '<time>' })
     await vi.waitFor(() => expect(launch.mock.calls.length).toBe(1))
-    expect(launch.mock.calls[0]).toEqual([process.execPath, [resolve(root, 'scripts/render-timelapse.mjs'), '--fps', '30', '--width', '1080', '--height', '1350', origin + '/timelapse?' + query, resolve(root, `tmp/movies/exports/${first.id}.mp4`)], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }])
+    expect(launch.mock.calls[0]).toEqual([process.execPath, [resolve(root, 'node_modules/tk-movie/dist/bin.js'), '-w', '1080', '-h', '1350', origin + '/timelapse?' + query + '&mv=1', resolve(root, `tmp/movies/exports/${first.id}.mp4`)], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }])
     child.stderr!.emit('data', Buffer.from('frame 40/900\n'))
     const progress = await fetch(origin + '/__movies/jobs/' + first.id).then((r) => r.json())
     expect({ ...progress, id: '<id>', createdAt: '<time>' }).toEqual({ ...first, id: '<id>', createdAt: '<time>', state: 'rendering', frame: 40 })
