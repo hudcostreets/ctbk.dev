@@ -7,8 +7,9 @@
  * nor a capture that never reached `ogReady` (`x-preview-partial`), nor an
  * older stored one standing in for a fresh one that failed or was slow
  * (`x-preview-cache: stale`; retried until the fresh one lands), nor one made
- * by an earlier deploy. Runs after each www deploy, which also warms the new
- * deploy's previews.
+ * by an earlier deploy (retried while the new deploy reaches every location:
+ * the page can come from the new version and its preview from the old). Runs
+ * after each www deploy, which also warms the new deploy's previews.
  *
  *   node scripts/og-smoke.mjs https://ctbk.dev [view ...]   # default views: / /stations
  */
@@ -55,6 +56,7 @@ async function check(view) {
   const served = response.headers.get('x-preview-cache')
   const version = response.headers.get('x-preview-version')
   const card = new URL(image).pathname === '/og.png'
+  const previous = !fallback && version !== new URL(image).searchParams.get('v')
   const size = type === 'image/png' ? pngSize(buf) : jpegSize(buf)
   const problems = [
     response.status !== 200 && `status ${response.status}`,
@@ -63,12 +65,12 @@ async function check(view) {
     fallback && `fallback card (${fallback})`,
     response.headers.get('x-preview-partial') && 'captured before ogReady',
     served === 'stale' && `stale capture (${response.headers.get('x-preview-stale')})`,
-    !fallback && version !== new URL(image).searchParams.get('v') && `captured by deploy ${version}`,
+    previous && `captured by deploy ${version}`,
     !size ? `not a ${type === 'image/png' ? 'PNG' : 'JPEG'}` : (size.width !== 1200 || size.height !== 630) && `${size.width}x${size.height}`,
   ].filter(Boolean)
   const detail = `${image} (${secs}s, ${buf.length} bytes, ${served ?? 'uncached'}; ${card ? 'card' : 'capture'}: ${response.headers.get('x-preview-timing') ?? '-'})`
-  // Busy, rate-limited and stale responses each clear on their own.
-  if (problems.length) return { retry: ['busy', 'rate-limited'].includes(fallback) || served === 'stale', message: `${problems.join(', ')}: ${detail}` }
+  // Busy, rate-limited, stale and previous-deploy responses each clear on their own.
+  if (problems.length) return { retry: ['busy', 'rate-limited'].includes(fallback) || served === 'stale' || previous, message: `${problems.join(', ')}: ${detail}` }
   console.log(`OK    ${view}  ${detail}`)
   return null
 }
