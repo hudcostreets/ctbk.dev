@@ -17,6 +17,9 @@ const proof = { origin, testedAt: new Date().toISOString(), authentication: 'syn
 const cookie = `ctbk_session=${await signSession('e:movie-smoke@example.test', secret, Date.now(), 3600)}`
 const other = `ctbk_session=${await signSession('e:movie-other-smoke@example.test', secret, Date.now(), 3600)}`
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+// The download's chosen basename, and the header the gateway signs into its S3 link for it
+const name = 'ctbk smoke'
+const disposition = `attachment; filename="${name}.mp4"; filename*=UTF-8''${encodeURIComponent(name)}.mp4`
 const transient = (error) => ['TypeError', 'TimeoutError', 'AbortError'].includes(error?.name)
 const call = async (path, { identity = cookie, ...options } = {}) => {
   for (let attempt = 0; ; attempt++) {
@@ -74,11 +77,13 @@ await mkdir(resolve(target, '..'), { recursive: true })
 for (let attempt = 0; ; attempt++) {
   // Refresh the short-lived URL on each attempt. A failed stream is truncated
   // on retry; only a complete verified MP4 receives a proof file.
-  const download = await call(`/__movies/jobs/${job.id}/file?download=1`)
+  const download = await call(`/__movies/jobs/${job.id}/file?${new URLSearchParams({ download: '1', name })}`)
   if (download.status !== 302) throw new Error(`Download should be a private signed redirect (${download.status}).`)
   try {
     const file = await fetch(download.headers.get('location'), { signal: AbortSignal.timeout(300_000) })
     if (!file.ok || !file.body) throw new Error(`Signed file download failed: ${file.status}`)
+    if (file.headers.get('content-disposition') !== disposition) throw new Error(`Download is not named "${name}.mp4": ${file.headers.get('content-disposition')}`)
+    proof.disposition = disposition
     await pipeline(Readable.fromWeb(file.body), createWriteStream(target))
     break
   } catch (error) {
