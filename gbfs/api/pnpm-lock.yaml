@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@open-athena/thrds':
-        specifier: github:Open-Athena/thrds#9d82618
-        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618(react@19.2.6)
+        specifier: ^0.2.0
+        version: 0.2.0(react@19.2.6)
       '@rdub/file-tree':
         specifier: https://github.com/runsascoded/file-tree#5731bbe913f3d7a1656867f99bda6ddec121057b
         version: https://codeload.github.com/runsascoded/file-tree/tar.gz/5731bbe913f3d7a1656867f99bda6ddec121057b(highlight.js@11.11.1)(hyparquet@https://codeload.github.com/runsascoded/hyparquet/tar.gz/0fc22700f612f32c8a6ded303bfc8d4adcc57753)(jq-web@0.6.2)(react-dom@18.3.1(react@19.2.6))(react-markdown@10.1.0(@types/react@19.2.15)(react@19.2.6))(react-router-dom@6.30.3(react-dom@18.3.1(react@19.2.6))(react@19.2.6))(react@19.2.6)(remark-gfm@4.0.1)(use-prms@0.4.1(react@19.2.6))
@@ -586,12 +586,14 @@ packages:
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618':
-    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618}
-    version: 0.2.0-dist.627e24b
-    engines: {node: '>=18'}
+  '@open-athena/thrds@0.2.0':
+    resolution: {integrity: sha512-ZemPwytHRvVwSdB79bS3Y1MB6K1pWg70r0fZtYamDSZc+a41WnKpJNv+7PeRc751CvjNOlLG8SPcO+GX8KZP0g==}
+    engines: {node: '>=22'}
     peerDependencies:
       react: '>=18'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -1844,10 +1846,11 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618(react@19.2.6)':
+  '@open-athena/thrds@0.2.0(react@19.2.6)':
     dependencies:
-      react: 19.2.6
       yaml: 2.9.1
+    optionalDependencies:
+      react: 19.2.6
 
   '@poppinss/colors@4.1.6':
     dependencies:
