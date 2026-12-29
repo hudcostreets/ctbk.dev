@@ -7,7 +7,7 @@ test('movie clock follows simulated 06:56 independently of video length and FPS'
   for (const [seconds, fps, frame] of [[30, 30, 110], [60, 60, 440]]) {
     await page.goto(`/timelapse?anim=1&mv=1&b=1m&d=260929-260930&clip=260929T04-260930T04&sp=${1440 / seconds}&cfps=${fps}&dm`)
     await expect(page.locator('[data-tl-frame="0"]')).toHaveCount(1, { timeout: 120000 })
-    await page.evaluate((i) => window.__tl!.seek(i), frame)
+    await page.evaluate((i) => window.__movie!.seek(i), frame)
     await expect(page.getByTestId('tl-clock')).toHaveText('Tue, Sep 29, 2026 · 06:56')
     await expect(page.getByTestId('ride-clock')).toHaveAttribute('aria-label', '12-hour clock, 6:56 AM')
     await expect(page.getByTestId('ride-clock-hand')).toHaveAttribute('transform', 'rotate(208 44 44)')

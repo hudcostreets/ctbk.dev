@@ -19,8 +19,7 @@
  * size `sz=`; always expanded on wide screens). The scrubber's totals
  * sparkline previews a frame on hover (click commits `t`).
  * Movie mode (`mv=1`): chrome and interaction off, and `window.__movie` (tk-movie's contract: `seek(i)` by frame, and
- * `draw(ctx)` for recording in the browser; `specs/tk-movie.md`). `px` sets the canvases' pixel ratio. `window.__tl`
- * stays for the Batch image's `render-timelapse.mjs` until the shared movie service replaces it.
+ * `draw(ctx)` for recording in the browser; `specs/done/tk-movie.md`). `px` sets the canvases' pixel ratio.
  *
  * Chunks come from `query/timelapse.ts` (`/api/tl` first, interim sources
  * where it has no coverage yet); station positions/names from the static
@@ -59,13 +58,6 @@ import type { MapboxOverlay } from '@deck.gl/mapbox'
 import type { Map as MaplibreMapInstance } from 'maplibre-gl'
 
 const { floor, max, round } = Math
-
-declare global {
-  interface Window {
-    /** Movie-mode seek resolves after data, deck redraw, and map idle. */
-    __tl?: { frames: number; fps: number; seconds: number; start: string; end: string; seek: (i: number) => Promise<void> }
-  }
-}
 
 const SYSTEM_LLZ: LLZ = { lat: 40.735, lng: -73.975, zoom: 11 }
 const viewParam = llzParam({ default: SYSTEM_LLZ, latLngDecimals: 6, zoomDecimals: 3 })
@@ -159,7 +151,7 @@ export default function Timelapse() {
     : []), [table, frame, preset, pinIdx, mv, canHover, rf])
   const layers = anim ? moving.layers : circleLayers
 
-  // ---- Movie mode: `window.__movie` (and `__tl`) ---------------------------
+  // ---- Movie mode: `window.__movie` -------------------------------------------
   // Each seek: fetch what the frame needs (the range's totals; outside `anim`, the station chunks under it), then
   // tk-replay's staged seek: a committed render showing exactly that `t` with its data ready, a deck draw of those
   // layers, then MapLibre idle; then set `data-tl-frame`.
@@ -216,12 +208,10 @@ export default function Timelapse() {
       return p
     }
     seekRef.current = seek
-    window.__tl = { frames: grid.frames, fps: grid.fps, seconds: grid.seconds, start: formatT(frameStartMs(bin, captureStart)), end: formatT(frameStartMs(bin, captureAfter)), seek }
     // Land on the URL's `t` so `[data-tl-frame]` appears without a caller.
     seek(Math.max(0, Math.min(grid.frames - 1, round((tToI(tUrl) - captureStart) / grid.step)))).catch((e) => console.error('Movie seek', e))
     return () => {
       seekRef.current = null
-      delete window.__tl
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mv, planSettled, bin, captureStart, captureAfter, grid, src, anim, movie])

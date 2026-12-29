@@ -171,7 +171,10 @@ tk's phase 1 landed at tk 22c2a63 (JS dist `58185180`, runner `ghcr.io/hudcostre
   | ECR `ctbk-movies:1a7fdd1d` (1 job) | 1.48 GB | 42.9 s | 78.6 s |
 
   The ECR sample is a bare job on the old queue (no payload, so the old runner exits at `KeyError: 'MOVIE_JOB'` after the pull). GHCR is no slower here; the smaller image wins, so the stack needs no ECR mirror.
-- **Then:** retiring the old resources.
+- **Retired (2026-12-29, Ryan's OK):** `infra/movies.py` keeps only `MovieService('ctbk-mv', …)` and the D1 `ctbk-movies`.
+  - The old queue was idle and its bucket empty (no objects or versions). Its 2 ECR images (2.96 GB) were deleted first, then `pulumi up` deleted the 23 old resources, 22 unchanged. The Secrets Manager secret `ctbk/movie-gateway` is in AWS's 30-day recovery window. Stack config drops `movie_gateway_secret` and `movie_image`.
+  - Deleted `batch/movies/`, `.github/workflows/movie-image.yml`, `www/scripts/render-timelapse.mjs` and `window.__tl`. The e2e tests seek through `window.__movie` and check its `frames` and `fps`. `data-tl-frame` stays: MovieStudio, `scrns.timelapse.json` and the tests wait on it.
+  - After the retirement, a 1 s render on the new stack still completes (job `a415d03a`: 30/30 frames, 480×600).
 
 ## Acceptance
 

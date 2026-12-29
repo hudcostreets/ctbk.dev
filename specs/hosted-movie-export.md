@@ -2,6 +2,8 @@
 
 User approved implementation and publication 2026-10-20. The existing `/movie` preview already renders, queues, cancels and downloads real MP4s through the localhost-only Vite middleware. The three original preview/clock/movie commits are independent of this hosted extension.
 
+**Backend superseded (2026-12-29):** exports now render on tk's `MovieService` (`ctbk-mv`) through `tk-movie/worker` ([`specs/done/tk-movie.md`]). ctbk's own Batch image, gateway and their AWS resources are retired; the sections below on the HCCS Batch renderer and gateway describe that stack. The Rollout remaining items still apply.
+
 ## Implementation
 
 `www/src/query/movieExport.ts` validates one immutable export plan for local and hosted jobs. It rejects caller URLs, unsupported/duplicate settings, invalid dimensions/FPS/length, and oversized clips. The hosted `www/server/worker.ts` keeps maps public and uses pinned `oa/auth` for Google OIDC or emailed codes; any verified email can export, while admin identity is a separate configured list. `/signin` uses the shared `SignInPanel` and safely returns to the original movie URL.
@@ -57,6 +59,7 @@ The frame-610 stall was inactive query-cache GC, rather than a missing ride-data
 
 Every data/render/map stage now has a 120-second deadline reporting frame index, requested/rendered clock, data/totals readiness, deck redraw, map loaded and tile loaded state. Aborted waits remove listeners. Map idle listeners are installed before checking readiness. These changes ship in web assets; the already pinned Batch image loads those assets and needs no rebuild.
 
+[`specs/done/tk-movie.md`]: done/tk-movie.md
 [hosted movie preview]: https://ctbk-movies-preview.hccs-ctbk.workers.dev/movie
 [portrait movie preview]: https://ctbk.dev/movie?anim=1&b=1m&clip=260929T04-260930T04&mlen=30&cfps=30&mw=1080&mh=1350&ll=40.745-73.985+12.15&theme=dark&clr=bike&trail=120&d=260929-260930&sp=48
 [movie-image run 39424859446]: https://github.com/hudcostreets/ctbk.dev/actions/runs/39424859446

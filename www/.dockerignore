@@ -121,7 +121,6 @@
 !scripts/og-profile.mjs
 !scripts/og-smoke.mjs
 !scripts/push-screenshots.py
-!scripts/render-timelapse.mjs
 !scrns.config.json
 !scrns.timelapse.json
 !server/chart-card.ts

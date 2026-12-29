@@ -14,9 +14,9 @@ test('movie clips 04:00–04:00 with a complete fixed sparkline and minimal head
   await page.goto('/timelapse?anim=1&mv=1&b=1m&d=260929-260930&len=60&cfps=30&clip=260929T04-260930T04')
   await expect(page.locator('[data-tl-frame="0"]')).toHaveCount(1, { timeout: 120000 })
   expect(await page.evaluate(() => {
-    const { frames, fps, seconds, start, end } = window.__tl!
-    return { frames, fps, seconds, start, end }
-  })).toEqual({ frames: 900, fps: 30, seconds: 30, start: '260929T04', end: '260930T04' })
+    const { frames, fps } = window.__movie!
+    return { frames, fps }
+  })).toEqual({ frames: 900, fps: 30 })
   await expect(page.getByTestId('tl-clock')).toHaveText('Tue, Sep 29, 2026 · 04:00')
   await expect(page.getByTestId('tl-header')).toHaveText('12369AMTue, Sep 29, 2026 · 04:0081 rides in progress electric classic')
   await expect(page.getByRole('img', { name: '12-hour clock, 4:00 AM', exact: true })).toBeVisible()
@@ -29,16 +29,16 @@ test('movie clips 04:00–04:00 with a complete fixed sparkline and minimal head
   await page.clock.fastForward(11 * 60_000)
   expect(await page.getByTestId('movie-sparkline').getAttribute('d')).toBe(sparkline)
   for (const frame of [609, 610, 611, 620]) {
-    await page.evaluate((i) => window.__tl!.seek(i), frame)
+    await page.evaluate((i) => window.__movie!.seek(i), frame)
     await expect(page.locator('[data-tl-frame]')).toHaveAttribute('data-tl-frame', String(frame))
   }
-  await page.evaluate(() => window.__tl!.seek(750))
+  await page.evaluate(() => window.__movie!.seek(750))
   await expect(page.locator('[data-tl-frame="750"]')).toHaveCount(1)
   await expect(page.getByTestId('tl-clock')).toHaveText('Wed, Sep 30, 2026 · 00:00')
   await expect(page.getByTestId('ride-clock-hand')).toHaveAttribute('transform', 'rotate(0 44 44)')
   expect(await page.getByTestId('movie-sparkline').getAttribute('d')).toBe(sparkline)
   expect(Number(await page.getByTestId('movie-playhead').getAttribute('x1'))).toBe(1200 / 1439 * 1000)
-  await page.evaluate(() => window.__tl!.seek(751))
+  await page.evaluate(() => window.__movie!.seek(751))
   await expect(page.locator('[data-tl-frame="751"]')).toHaveCount(1)
   expect(Number((await page.getByTestId('ride-clock-hand').getAttribute('transform'))!.split(' ')[0].slice(7))).toBeCloseTo(0.8, 8)
   expect(errors).toEqual([])
@@ -57,10 +57,10 @@ test('June animation shows actual concurrency, steps, and supports deterministic
   await page.goto('/timelapse?anim=1&mv=1&b=1m&d=250610-250610&len=60&cfps=30')
   await expect(page.locator('[data-tl-frame="0"]')).toHaveCount(1, { timeout: 120000 })
   expect(await page.evaluate(() => {
-    const { frames, fps, seconds } = window.__tl!
-    return { frames, fps, seconds }
-  })).toEqual({ frames: 1800, fps: 30, seconds: 60 })
-  await page.evaluate(() => window.__tl!.seek(1350))
+    const { frames, fps } = window.__movie!
+    return { frames, fps }
+  })).toEqual({ frames: 1800, fps: 30 })
+  await page.evaluate(() => window.__movie!.seek(1350))
   await expect(page.locator('[data-tl-frame="1350"]')).toHaveCount(1)
   await expect(page.getByTestId('ride-active')).toHaveText('3,870 rides in progress')
   expect(errors).toEqual([])
