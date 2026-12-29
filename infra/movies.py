@@ -9,8 +9,8 @@ from tk_movie_infra import MovieService
 
 from aws_hccs import ACCOUNT, REGION, BATCH_SG, BATCH_SUBNETS, _assume
 
-# tk's runner image (tk 22c2a63d, `movie-runner.yml`), by digest
-MOVIE_RUNNER = 'ghcr.io/hudcostreets/tk-movie-runner@sha256:2dfdcd6544f0eca0bea7476a1c5d8a58811f1c54a00d25c14cbf2fd61649ad62'
+# tk's runner image (tk bad7674e, `movie-runner.yml`), by digest
+MOVIE_RUNNER = 'ghcr.io/hudcostreets/tk-movie-runner@sha256:63dab2992706653069c2aacab7a56f14e3d74ce7331bbc2cf7d5e54ba124826e'
 
 
 def provision(account_id) -> None:

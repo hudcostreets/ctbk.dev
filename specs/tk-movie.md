@@ -160,8 +160,18 @@ tk's phase 1 landed at tk 22c2a63 (JS dist `58185180`, runner `ghcr.io/hudcostre
 - **End to end (2026-12-29, after tk made `tk-movie-runner` public):** `scripts/movie-smoke.mjs` against `ctbk-movies-preview`, with a synthetic signed user as before (the preview has no sign-in provider):
   - Job `1d4d5a94`: queued, rendering, complete; another user's read is 404; the download is named (`?name=ctbk smoke` gives exactly `attachment; filename="ctbk smoke.mp4"; filename*=UTF-8''ctbk%20smoke.mp4`, which the script now checks); ffprobe: 480×600, 30 fps, 30 frames, 1.0 s. A mid-clip frame shows the full page: clock, title, ride count, legend, Stadia basemap with trails, sparkline cursor, attribution.
   - Job `f3d87d7e`, cancelled once rendering: the API says `cancelled` and stays so; `job.json` is `cancelled` with its Batch id, Batch's reason is "Cancelled by movie owner", and no `movie.mp4` was written. The runner stopped itself at its first frame check (exit 0, so Batch records SUCCEEDED, 31 s after starting).
-- **Start time (GHCR):** job `1d4d5a94` took 64 s from creation to container start on Fargate Spot. Of that, the ECS task spent 14.6 s before the pull, 23.5 s pulling (1.04 GB compressed, about 44 MB/s) and 20.3 s after it. The old ECR image is 1.48 GB; the old queue has no jobs left to compare, so measuring ECR needs one render there.
-- **Then:** the ECR side of the comparison (one render on the old queue), and retiring the old resources.
+- **Runner `bad7674e` (applied 2026-12-29):** tk's runner now stops on Batch's SIGTERM and exits 143 on any stop. `pulumi up`: 3 updated (job definition `ctbk-mv-job-93df6ad:2`, the gateway's `MOVIE_JOB_DEFINITION`, its role policy), 42 unchanged.
+  - Job `3b9a0b33` (1 s clip): complete, same output as `1d4d5a94`.
+  - Job `7067ce67` (20 s clip, cancelled at frame 46/600): Batch records FAILED, "Cancelled by movie owner", exit 143. The runner logged `stopped: SIGTERM` 1.1 s after ECS began stopping the task. The container registered as stopped 11.1 s after that line; on a normal exit (`3b9a0b33`) that gap is 0.2 s. Reported to tk; it costs about 11 s of Spot time per cancel.
+- **Start time, GHCR vs ECR:** same job size (4 vCPU, 8 GB, x86_64, Fargate Spot, platform 1.4.0), ECS task timings:
+
+  | Image | Size (compressed) | Pull | Created → started |
+  |---|---|---|---|
+  | GHCR `tk-movie-runner` (3 jobs) | 1.04 GB | 19.6–25.5 s | 44.7–58.4 s |
+  | ECR `ctbk-movies:1a7fdd1d` (1 job) | 1.48 GB | 42.9 s | 78.6 s |
+
+  The ECR sample is a bare job on the old queue (no payload, so the old runner exits at `KeyError: 'MOVIE_JOB'` after the pull). GHCR is no slower here; the smaller image wins, so the stack needs no ECR mirror.
+- **Then:** retiring the old resources.
 
 ## Acceptance
 
