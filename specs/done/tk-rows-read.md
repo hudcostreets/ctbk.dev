@@ -10,12 +10,12 @@ Implemented; not yet deployed. What differs from the steps below:
 - **`cron_ops.test.ts`:** `RowsRead` replaces `countingD1`. The measured ticks had no `<batch>` rows, so the snapshots didn't change.
 - **Workers Logs:** `[observability] enabled = true`, with `invocation_logs = false`. That keeps `console` lines, the over-budget ones included, without a log event per public API request.
 
-Still to do: deploy (CI, on push to main), check `X-D1-Rows-Read` on the main public routes, then a day of Workers Logs. Then move this to `specs/done/`.
+**Done 2026-12-30.** Deployed, `X-D1-Rows-Read` checked on the public routes, and two days of Workers Logs read (below). What they show is tracked in the specs named there.
 
 **Checked 2026-12-29** (`scripts/cf-usage.py rows-read` / `d1-minutes` / `d1-queries`):
 - **Deployed** 12-28 01:57 UTC (the `gbfs.yml` run for `61ad4798`).
 - **`X-D1-Rows-Read`** is on every route tried (on `ctbk-gbfs-api.hccs-ctbk.workers.dev`; `ctbk.dev/api/*` is the site's HTML). Uncached: `/api/rides` 1.5k–8.2k, `/api/rides/cells` 325, `/api/avail-v3` 0.9k–10k, `/api/tl` / `/api/totals` / `/api/health` / `/api/coverage` 0. Cache hits read 0.
-- **Workers Logs: not checked.** `CF_TOKEN` gets 403 `no_access_to_workers_observability` (10104); reading the over-budget lines needs a token with Workers Observability Read, or the dashboard.
+- **Workers Logs** (checked 2026-12-30, after `CF_TOKEN` ("ctbk m3 deploy") gained Workers Observability Read + Observability Read; `scripts/cf-usage.py logs -f -s -2d`): 61 requests over the 50k budget in two days, all `/api/avail-v3`, 67k–160k rows each (median 103k). 46 are led by the `pyramid_shards` listing (36 `avail-v6` windows over 120 days, 9 shorter, 1 `/cells`): `avail-v6`'s inventory holds ~90k rows because its min-cover GC has been off since 2026-07-28, and pyrmts-cfw's range filter bounds only `period_end`. Fixes: the proxy-backed avail-v6 GC (`specs/gc-legacy-pyramids.md`) and pyrmts `specs/bounded-list-shards.md`. The other 15 are `smg-v1` 1-year "By day and time" grids (5-minute bins, ~160k row-group index rows), fixed by `e6615914`'s span-scaled slots (hourly beyond 15 weeks).
 - **Per-minute D1 rows read since 12-28 02:00**, an upper bound on the tick plus that minute's requests: minute 0 p50 97k, max 162k (budget 300k); other minutes p50 2,873 (the test pins 2,830), p95 4.2k, but 92 minutes over 10k. Their heavy statements are request-path, chiefly `pyramid_shards WHERE pyramid=? AND period_end>? AND period_start<?` at up to ~36k rows a call (12-28 20:15–20:55: 2,881 calls, 3.6M rows, in 5-minute bursts like an automated client; 12-29 18:00–18:22: 54 calls, 1.95M rows). Those are the likeliest over-budget lines.
 
 **Update from the tk session, 2026-12-27:** the pin below is now `f61e2c3`, the newest `dist`. Pin every tk package at that one commit. `tk-cfw` is unchanged from `e66c310`.

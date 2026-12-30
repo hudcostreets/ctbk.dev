@@ -359,13 +359,14 @@ def rows_read(repeat, urls):
 
 
 @cli.command('logs')
+@option('-f', '--full', is_flag=True, help="Also print each event's logged payload (`source`), e.g. the over-budget report's path, query string, rows read and per-query counts.")
 @option('-l', '--limit', default=100, show_default=True, help='Max events.')
 @option('-N', '--needle', default='d1 rows read over budget', show_default=True, help='Substring to search for.')
 @option('-s', '--since', default='-1d', show_default=True, help='Window start.')
 @option('-S', '--script', default='ctbk-gbfs-api', show_default=True, help='Worker script name.')
 @option('-u', '--until', default='now', show_default=True, help='Window end.')
 @pass_context
-def logs(ctx, limit, needle, since, script, until):
+def logs(ctx, full, limit, needle, since, script, until):
     """Workers Logs events containing NEEDLE (Workers Observability telemetry API; the token needs Observability Read)."""
     start, end = day_window(since, until)
     body = {
@@ -394,7 +395,10 @@ def logs(ctx, limit, needle, since, script, until):
         md = e.get('$metadata') or {}
         ts = e.get('timestamp') or md.get('timestamp')
         when = datetime.fromtimestamp(ts / 1000, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if isinstance(ts, (int, float)) else ts
-        print(json.dumps({'when': when, 'message': md.get('message'), 'trigger': md.get('trigger'), 'level': md.get('level')}))
+        out = {'when': when, 'message': md.get('message'), 'trigger': md.get('trigger'), 'level': md.get('level')}
+        if full:
+            out['source'] = e.get('source')
+        print(json.dumps(out))
 
 
 REPORT_RE = re.compile(
