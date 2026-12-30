@@ -9,6 +9,7 @@ optional `D1_DATABASE_ID` (defaults to the `ctbk-gbfs` database).
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 
 from pyrmts.d1 import d1_query as _d1_query, register_shard as _register_shard
 from utz import err
@@ -92,6 +93,94 @@ class ProxyShardIndex:
 
     def existing_keys(self) -> set[str]:
         return registered_keys(self.pyramid_name)
+
+
+class GcRefused(RuntimeError):
+    """The worker refused some `gc_delete` rows (a key outside its slot, or
+    in the worker's expected cover): the GC planned against another ladder."""
+
+
+class ProxyGcRegistry:
+    """`pyrmts_ops.gc.GcRegistry` over the api worker's registry proxy
+    (`gc_rows` / `gc_delete` ops, `gbfs/api/src/registry_gc.ts`), so the GC
+    reads and deletes through the D1 binding rather than the REST path that
+    diverged on 2026-07-28 (`D1GcRegistry`).
+
+    `rows` pages through the pyramid's rows and remembers each key's slot;
+    `delete_keys` deletes each row by slot + exact key, so only keys from the
+    last `rows` read are accepted. Every batch is sent even if one is refused;
+    refusals then raise `GcRefused`. `post` sends one op (default: the
+    `CTBK_REGISTRY_URL` proxy, retried)."""
+
+    def __init__(
+        self,
+        pyramid_name: str,
+        *,
+        post: Callable[[dict], dict] | None = None,
+        page: int = 5000,
+        batch: int = 100,
+    ) -> None:
+        self.pyramid_name = pyramid_name
+        self.post = post or _proxy_post_retrying
+        self.page = page
+        self.batch = batch
+        self._slots: dict[str, tuple[str, str, int]] = {}
+        self.deleted: list[str] = []
+        self.missing: list[str] = []
+        self.refused: list[dict] = []
+
+    def rows(self, pyramid_name: str) -> list[dict]:
+        if pyramid_name != self.pyramid_name:
+            raise ValueError(f'ProxyGcRegistry({self.pyramid_name!r}) asked for {pyramid_name!r}')
+        out: list[dict] = []
+        after = None
+        while True:
+            body = {'op': 'gc_rows', 'pyramid': pyramid_name, 'limit': self.page}
+            if after is not None:
+                body['after'] = after
+            r = self.post(body)
+            out.extend(r['rows'])
+            after = r['next']
+            if after is None:
+                break
+        self._slots = {row['key']: (row['tier'], row['shard_dur'], row['period_start']) for row in out}
+        return out
+
+    def delete_keys(self, keys: list[str]) -> None:
+        unknown = [k for k in keys if k not in self._slots]
+        if unknown:
+            raise ValueError(f'delete_keys: {len(unknown)} key(s) not in the last rows() read, e.g. {unknown[0]!r}')
+        for i in range(0, len(keys), self.batch):
+            chunk = keys[i:i + self.batch]
+            r = self.post({'op': 'gc_delete', 'pyramid': self.pyramid_name, 'rows': [
+                dict(zip(('tier', 'shard_dur', 'period_start'), self._slots[k]), key=k) for k in chunk
+            ]})
+            self.deleted += r['deleted']
+            self.missing += r['missing']
+            self.refused += r['refused']
+        err(f'gc: registry deleted {len(self.deleted)}, missing {len(self.missing)}, refused {len(self.refused)} ({self.pyramid_name}, via proxy)')
+        if self.refused:
+            raise GcRefused(f'{len(self.refused)} row(s) refused, e.g. {self.refused[0]}')
+
+
+def _proxy_post_retrying(body: dict, attempts: int = 4) -> dict:
+    """`_proxy_post`, retried with backoff on network errors, 5xx, 429 and
+    the CF edge's bot-scoring 403s. The GC ops are idempotent."""
+    import time
+    from urllib.error import HTTPError, URLError
+    for attempt in range(attempts):
+        try:
+            return _proxy_post(body)
+        except HTTPError as e:
+            if e.code not in (403, 429, 500, 502, 503) or attempt == attempts - 1:
+                raise
+            err(f'  registry {body.get("op")}: HTTP {e.code}, retrying ({attempt + 1}/{attempts - 1})')
+        except (URLError, TimeoutError, ConnectionResetError) as e:
+            if attempt == attempts - 1:
+                raise
+            err(f'  registry {body.get("op")}: {type(e).__name__}, retrying ({attempt + 1}/{attempts - 1})')
+        time.sleep(2 ** attempt)
+    raise AssertionError('unreachable')
 
 
 D1_MAX_PARAMS = 100

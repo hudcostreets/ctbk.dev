@@ -46,6 +46,15 @@ from utz import err
 
 from .lite import AVAIL_GENESIS, R2_BUCKET, dur_min
 
+# Deletions per GC sweep (the hourly fsck-slot tick). The sweep runs after
+# the fill, with no time budget of its own, and deletes every R2 object
+# before any registry row: a sweep cut off by the 15-min Lambda timeout
+# leaves rows pointing at deleted objects until the next sweep. `avail-v6`
+# supersedes ~580 tiles a day (~24 an hour); draining the 2026-12-30 backlog
+# (90k) at this cap takes ~91 sweeps of ≤ 3.8k HEADs + 1k DELETEs each
+# (`ctbk gbfs gc plan -n 1000`; `specs/gc-legacy-pyramids.md`).
+GC_MAX_DELETES = 1000
+
 # Cell-first sort: station queries RG-prune on `s2_cell`. The pyrmts
 # writer default is bin-first — must be overridden everywhere avail
 # shards are written (engine builds pass the same).
@@ -251,14 +260,19 @@ def build_lambda_app(
     `stale_before` (warm containers may cache pre-re-key chains)."""
     import os
     from pyrmts_ops import LambdaApp
-    from pyrmts_ops.gc import D1GcRegistry
-    from .d1_http import _db
+    from .d1_http import ProxyGcRegistry, _proxy
     from .gc import RAW_PREFIX
 
     pyramid, r2, raw_fill = _build_context(config_yaml)
     sb = (event or {}).get('stale_before')
     if sb:
         _chains(r2, fetched_after=datetime.fromisoformat(sb))
+    # The GC reads and deletes registry rows through the api worker's D1
+    # binding (`gc_rows` / `gc_delete`), never D1 REST (diverged 2026-07-28).
+    # Without the proxy env there is no GC registry, so no sweep runs.
+    gc_registry = ProxyGcRegistry(pyramid_name) if _proxy() else None
+    if gc_registry is None and os.environ.get('GC_ENABLED') == '1':
+        err('gc: GC_ENABLED=1, but CTBK_REGISTRY_URL / CTBK_REGISTRY_SECRET are unset: no sweep')
     return LambdaApp(
         pyramid=pyramid,
         pyramid_name=pyramid_name,
@@ -278,8 +292,9 @@ def build_lambda_app(
         # hour and LISTs nothing; the slot LISTs the whole prefix and picks
         # up older gaps (pyrmts `specs/done/tick-discovery-without-full-list.md`).
         discovery_window=timedelta(hours=1),
-        gc_registry=D1GcRegistry(database_id=_db(None)),
+        gc_registry=gc_registry,
         gc_raw_prefixes=(RAW_PREFIX,),
+        gc_max_deletes=GC_MAX_DELETES,
     )
 
 
