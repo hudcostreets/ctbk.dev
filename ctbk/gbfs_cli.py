@@ -270,7 +270,7 @@ def _rgi_fill_keys(env_name: str, keys: Sequence[str]) -> None:
 		raise click.ClickException(f'{failed}/{len(keys)} fills failed')
 
 
-@gbfs_rgi.command('fill', help='Index shards, one per call: the worker reads the footer and writes its row groups in one D1 batch. Shards under 512 row groups are skipped (`indexed: null`), except `rides/` ones. Prints one JSON line per key; exits 1 if any fill failed (D1\'s error in `error`). Billed ~1 row write per row group.')
+@gbfs_rgi.command('fill', help='Index shards, one per call: the worker reads the footer and writes its row groups in one D1 batch. Shards under 512 row groups are skipped (`indexed: null`), except `rides/` ones and day-or-longer `avail-v6` tiles (`avail-v6/<tier>/<N>d/…`). Prints one JSON line per key; exits 1 if any fill failed (D1\'s error in `error`). Billed ~1 row write per row group.')
 @option('-e', '--env', 'env_name', **_ENV_OPT)
 @argument('keys', nargs=-1, required=True)
 def gbfs_rgi_fill(env_name: str, keys: tuple[str, ...]) -> None:

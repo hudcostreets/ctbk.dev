@@ -9,11 +9,18 @@ import { D1RowGroupIndex } from 'pyrmts-cfw';
 import { acquireFooterSlot } from './fetch_guard';
 
 /** Shards under this many row groups aren't indexed: their sub-MB footers parse in tens of ms on the footer path,
- *  and for the avail pyramids they're the ones the Lambda cascade rewrites continuously (each rewrite would refill).
- *  Rides shards are exempt: they're rewritten monthly at most, and full coverage keeps the Home chart's concurrent
- *  region queries off the footer path. */
+ *  and the sub-day `avail-v6` tiles among them are superseded within hours by the next rung up, so their index rows
+ *  would be written for a few reads. Exempt:
+ *  - rides shards: rewritten monthly at most, and full coverage keeps the Home chart's concurrent region queries off
+ *    the footer path;
+ *  - `avail-v6` tiles of a day or longer (`avail-v6/<tier>/<N>d/…`): served only once registered, i.e. after their
+ *    period has closed, then rewritten only by a repair (whose new etag fails the hit path's `If-Match`, which
+ *    refills), and superseded no sooner than a day later. A 1-year station chart on the `1d` tier reads three of
+ *    them (`256d`, `64d`, `16d`: 381, 134 and 34 row groups), all under the floor, so each would otherwise queue on
+ *    `fetch_guard`'s one footer slot. */
 export const MIN_INDEX_RGS = 512;
-export const minIndexRgs = (key: string): number => (key.startsWith('rides/') ? 0 : MIN_INDEX_RGS);
+const AVAIL_DAY_RUNG = /^avail-v6\/[^/]+\/\d+d\//;
+export const minIndexRgs = (key: string): number => (key.startsWith('rides/') || AVAIL_DAY_RUNG.test(key) ? 0 : MIN_INDEX_RGS);
 
 /** Columns whose row-group min/max the index keeps: the bin column, and each pyramid family's cell column (rides and
  *  smg: `cell`; avail: `s2_cell`). A shard without one of them has no stats for it. */

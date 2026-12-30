@@ -635,9 +635,9 @@ async function serveGeoReduced(
 	// pyramids, and all-`s:` covers (the StationDetail avail chart shape),
 	// with no excludes, serve from D1's per-row-group stats — no footer
 	// parse on a hit. Misses take the guarded footer path per key and
-	// lazily fill (big shards only — see `MIN_INDEX_RGS`; the
-	// Lambda-churned tip shards stay on the cheap footer path so their
-	// constant rewrites don't grind D1 writes). Per-token membership in a
+	// lazily fill (big shards and day-or-longer avail-v6 tiles — see
+	// `minIndexRgs`; the small sub-day tiles, superseded within hours, stay
+	// on the cheap footer path). Per-token membership in a
 	// row group's cell range is exact for any vocab term (`s:` keys AND
 	// vocab cells; rows exist only at vocab terms, so a non-vocab token
 	// matches nothing on either path). Excludes stay on the legacy path

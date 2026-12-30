@@ -40,6 +40,7 @@ function d1(db: InstanceType<typeof DatabaseSync>): D1Database {
 const SHARD = new Uint8Array(readFileSync(new URL('./fixtures/rides-3rg.parquet', import.meta.url)));
 const RIDES_KEY = 'rides/start/15m/1d/2025-06-10.0123456789ab.parquet';
 const AVAIL_KEY = 'avail-v6/15m/1d/2025-06-10.parquet';
+const AVAIL_SUBDAY_KEY = 'avail-v6/15m/12h/2025-06-10T12.parquet';
 
 async function setup() {
 	const sqlite = new DatabaseSync(':memory:');
@@ -48,6 +49,7 @@ async function setup() {
 	const storage = memStorage();
 	await storage.put(RIDES_KEY, SHARD);
 	await storage.put(AVAIL_KEY, SHARD);
+	await storage.put(AVAIL_SUBDAY_KEY, SHARD);
 	return { sqlite, db, storage };
 }
 
@@ -87,8 +89,15 @@ const tables = (sqlite: InstanceType<typeof DatabaseSync>) =>
 afterEach(resetFooterSlotsForTest);
 
 describe('rg_index', () => {
-	it('exempts rides shards from the fill floor', () => {
-		expect([RIDES_KEY, AVAIL_KEY, 'smg-v1/1h/32d/2026-11-01.parquet'].map(minIndexRgs)).toEqual([0, 512, 512]);
+	it('exempts rides shards and day-or-longer avail-v6 tiles from the fill floor', () => {
+		expect([
+			RIDES_KEY,
+			AVAIL_KEY,
+			'avail-v6/1d/256d/2026-01-27.parquet',
+			AVAIL_SUBDAY_KEY,
+			'avail-v6/1m/10min/2026-12-30T02-10.parquet',
+			'smg-v1/1h/32d/2026-11-01.parquet',
+		].map(minIndexRgs)).toEqual([0, 0, 0, 512, 512, 512]);
 	});
 
 	it('creates its three tables, idempotently', async () => {
@@ -98,17 +107,21 @@ describe('rg_index', () => {
 		expect(tables(sqlite)).toEqual(['pyramid_rg_files', 'pyramid_rg_schemas', 'pyramid_row_groups']);
 	});
 
-	it('indexes a rides shard, skips an avail one under the floor, and reports a missing one', async () => {
+	it('indexes a rides shard and a 1d avail tile, skips a sub-day avail one under the floor, and reports a missing one', async () => {
 		const { db, storage } = await setup();
 		await createRgIndexTables(db);
 		const etag = (await storage.head(RIDES_KEY))!.etag;
-		const fills = await Promise.all([RIDES_KEY, AVAIL_KEY, 'rides/missing.parquet'].map((k) => fillRgIndexKey(db, storage, k)));
+		const fills = await Promise.all([RIDES_KEY, AVAIL_KEY, AVAIL_SUBDAY_KEY, 'rides/missing.parquet'].map((k) => fillRgIndexKey(db, storage, k)));
 		expect(fills.map(({ ms: _, ...f }) => f)).toEqual([
 			{ key: RIDES_KEY, indexed: { n_rgs: 3, etag } },
-			{ key: AVAIL_KEY, indexed: null },
+			{ key: AVAIL_KEY, indexed: { n_rgs: 3, etag } },
+			{ key: AVAIL_SUBDAY_KEY, indexed: null },
 			{ key: 'rides/missing.parquet', gone: true },
 		]);
-		expect(await rgIndexStatus(db)).toEqual([{ prefix: 'rides', files: 1, row_groups: 3 }]);
+		expect(await rgIndexStatus(db)).toEqual([
+			{ prefix: 'avail-v6', files: 1, row_groups: 3 },
+			{ prefix: 'rides', files: 1, row_groups: 3 },
+		]);
 	});
 
 	it('keeps `cell` and `dt` stats, so a lookup prunes to the matching row group', async () => {
