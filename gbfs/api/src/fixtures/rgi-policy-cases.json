@@ -1,0 +1,19 @@
+{
+  "about": "Shards the row-group index takes at any footer size: the api's `minIndexRgs` 0 (gbfs/api/src/rg_index.ts) and the writers' `should_index` (ctbk/pyramid_cascade/rgi.py). Both test against these keys.",
+  "always": [
+    "rides/start/15m/1d/2025-06-10.0123456789ab.parquet",
+    "rides/end/1d/1y/2024-01-01.abcdef012345.parquet",
+    "avail-v6/1m/2d/2026-12-28.parquet",
+    "avail-v6/1h/1d/2026-12-29.parquet",
+    "avail-v6/1d/256d/2026-01-27.parquet",
+    "avail-v6/15m/32d/2026-06-04.parquet"
+  ],
+  "bySize": [
+    "avail-v6/1m/12h/2026-12-30T00.parquet",
+    "avail-v6/3m/6h/2026-12-30T06.parquet",
+    "avail-v6/1m/10min/2026-12-30T02-10.parquet",
+    "smg-v1/1h/32d/2026-11-01.parquet",
+    "rides-tl-fine/start/1m/1d/2025-06-10.parquet",
+    "avail-v60/1h/1d/2026-12-29.parquet"
+  ]
+}

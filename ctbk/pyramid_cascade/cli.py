@@ -16,6 +16,7 @@ from utz import err
 from utz.cli import flag
 
 from ctbk.cli.base import ctbk
+from .rgi import indexing_storage
 from .storage import storage_from_cfg
 
 
@@ -62,7 +63,7 @@ def pyramid_cascade_cmd(
         from .lambda_exec import merge_lambda_shards
         config_yaml = merge_lambda_shards(config_yaml)
     cfg = parse_pyramid_yaml(config_yaml)
-    pyramid = pyramid_from_config(cfg, storage_from_cfg(cfg.storage))
+    pyramid = pyramid_from_config(cfg, indexing_storage(storage_from_cfg(cfg.storage), cfg))
     range_tuple = _parse_range(range_)
 
     err(f"pyramid-cascade --fsck")

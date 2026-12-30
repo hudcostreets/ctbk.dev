@@ -72,6 +72,7 @@ CTBK_MODULES = [
     'pyramid_cascade/lambda_exec.py',
     'pyramid_cascade/vocab.py',
     'pyramid_cascade/gc.py',
+    'pyramid_cascade/rgi.py',
 ]
 # `station-vocab.json`: the frozen vocabulary the `chains: vocab` raw hole
 # fill expands stations through (`lambda_exec._find_vocab_file`).

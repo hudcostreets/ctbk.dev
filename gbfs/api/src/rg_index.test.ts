@@ -1,10 +1,23 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fetchShardData, memStorage, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
+import { parquetMetadata } from 'hyparquet';
+import { fetchShardData, memStorage, rowGroupFill, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { acquireFooterSlot, resetFooterSlotsForTest } from './fetch_guard';
-import { createRgIndexTables, fetchSegmentIndexed, fillRgIndexKey, minIndexRgs, newIndexedReadStats, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
+import {
+	createRgIndexTables,
+	fetchSegmentIndexed,
+	fillRgIndexKey,
+	MIN_INDEX_RGS,
+	minIndexRgs,
+	newIndexedReadStats,
+	putRgIndexFill,
+	rgIndex,
+	rgIndexPending,
+	rgIndexStatus,
+} from './rg_index';
+import policy from './fixtures/rgi-policy-cases.json';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
@@ -112,17 +125,6 @@ const tables = (sqlite: InstanceType<typeof DatabaseSync>) =>
 afterEach(resetFooterSlotsForTest);
 
 describe('rg_index', () => {
-	it('exempts rides shards and day-or-longer avail-v6 tiles from the fill floor', () => {
-		expect([
-			RIDES_KEY,
-			AVAIL_KEY,
-			'avail-v6/1d/256d/2026-01-27.parquet',
-			AVAIL_SUBDAY_KEY,
-			'avail-v6/1m/10min/2026-12-30T02-10.parquet',
-			'smg-v1/1h/32d/2026-11-01.parquet',
-		].map(minIndexRgs)).toEqual([0, 0, 0, 512, 512, 512]);
-	});
-
 	it('creates its three tables, idempotently', async () => {
 		const { sqlite, db } = await setup();
 		expect(await createRgIndexTables(db)).toBe(3);
@@ -281,5 +283,31 @@ describe('rg_index', () => {
 		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
 		expect(log).toEqual([`head ${RIDES_KEY}`]);
 		expect(errors).toEqual(['lookup', 'fill']);
+	});
+
+	it("stores a writer's fill as is: the same tables a read-side fill writes", async () => {
+		const read = await setup();
+		await createRgIndexTables(read.db);
+		await fillRgIndexKey(read.db, read.storage, RIDES_KEY);
+		const written = await setup();
+		await createRgIndexTables(written.db);
+		const etag = (await written.storage.head(RIDES_KEY))!.etag!;
+		const fill = await rowGroupFill(RIDES_KEY, { etag, size: SHARD.length, metadata: parquetMetadata(SHARD.buffer.slice(SHARD.byteOffset, SHARD.byteOffset + SHARD.length)) }, { statsCols: ['dt', 'cell', 's2_cell'], now: () => 0 });
+		expect(await putRgIndexFill(written.db, fill!)).toEqual({ key: RIDES_KEY, n_rgs: 3 });
+		const dump = (sqlite: InstanceType<typeof DatabaseSync>) => ({
+			files: sqlite.prepare('SELECT scope, key, etag, size, schema_fp, n_rgs FROM pyramid_rg_files').all(),
+			rowGroups: sqlite.prepare('SELECT * FROM pyramid_row_groups ORDER BY rg').all(),
+			schemas: sqlite.prepare('SELECT * FROM pyramid_rg_schemas').all(),
+		});
+		expect(dump(written.sqlite)).toEqual(dump(read.sqlite));
+	});
+});
+
+describe('row-group index policy, shared with the writers', () => {
+	it('indexes the same shards at any size as `ctbk/pyramid_cascade/rgi.py`', () => {
+		expect([...policy.always, ...policy.bySize].map((k) => [k, minIndexRgs(k)])).toEqual([
+			...policy.always.map((k) => [k, 0]),
+			...policy.bySize.map((k) => [k, MIN_INDEX_RGS]),
+		]);
 	});
 });

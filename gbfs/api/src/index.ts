@@ -492,7 +492,7 @@ import {
 	type Side,
 } from './planQuery';
 import { binAndAggregate } from './bin';
-import { listExpectedShards, type Pyramid } from 'pyrmts';
+import { listExpectedShards, type Pyramid, type RowGroupFill } from 'pyrmts';
 import {
 	aggregateTotals,
 	parseTotalsParams,
@@ -513,7 +513,7 @@ import { DEFAULT_PYRAMID, repairGeneration, serveAvailV3, serveAvailV3Cells } fr
 import { RIDES, serveRides } from './rides_v1';
 import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
-import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
+import { createRgIndexTables, fillRgIndexKey, putRgIndexFill, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
 import { dropPyramidRows } from './registry_drop';
 import { GcRequestError, gcCoverKeys, gcDelete, gcRows } from './registry_gc';
 import { serveTl } from './tl';
@@ -1056,7 +1056,7 @@ const handlers = {
 			const auth = request.headers.get('Authorization') ?? '';
 			if (auth !== `Bearer ${env.REGISTRY_SECRET}`) return errorResponse('unauthorized', 403, env);
 			try {
-				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: unknown; rows?: {
+				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: unknown; fill?: RowGroupFill; rows?: {
 					pyramid: string; tier: string; shard_dur: string;
 					period_start: number; period_end: number; key: string; written_at: number;
 				}[] }>();
@@ -1116,6 +1116,14 @@ const handlers = {
 					if (!body.key) return errorResponse('key required', 400, env);
 					const res = await fillRgIndexKey(env.DB, retryingStorage(r2Storage(env.R2)), body.key);
 					console.log(`registry: rgi_fill ${JSON.stringify(res)}`);
+					return jsonResponse(res, env);
+				}
+				if (body.op === 'rgi_put') {
+					// A fill a writer built from the footer it just wrote (`ctbk/pyramid_cascade/rgi.py`, the engine's
+					// `ctbk_engine_src:rgi_sink`): pyrmts `RowGroupFill`, stored in one batch.
+					if (typeof body.fill?.key !== 'string') return errorResponse('fill required', 400, env);
+					const res = await putRgIndexFill(env.DB, body.fill);
+					console.log(`registry: rgi_put ${JSON.stringify(res)}`);
 					return jsonResponse(res, env);
 				}
 				if (body.op === 'rgi_prune') {

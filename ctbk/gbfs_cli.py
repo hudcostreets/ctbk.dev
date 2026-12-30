@@ -291,6 +291,41 @@ def gbfs_rgi_backfill(env_name: str, dry_run: bool, pyramids: tuple[str, ...]) -
 	_rgi_fill_keys(env_name, keys)
 
 
+def _footer_bytes(r2, bucket: str, key: str) -> int | None:
+	"""A parquet object's footer length, from its last 8 bytes (None: not parquet, or gone)."""
+	from botocore.exceptions import ClientError
+	try:
+		tail = r2.get_object(Bucket=bucket, Key=key, Range='bytes=-8')['Body'].read()
+	except ClientError as e:
+		if e.response['Error']['Code'] in ('NoSuchKey', '404'):
+			return None
+		raise
+	return int.from_bytes(tail[:4], 'little') if len(tail) == 8 and tail[4:] == b'PAR1' else None
+
+
+@gbfs_rgi.command('footers', help='Footer sizes of the registered shards the index lacks (`rgi_pending`), from each object\'s last 8 bytes on R2: `<footer bytes>\\t<key>` per key, largest first (`gone` for a missing object). With `-m`, exits 1 if any footer exceeds it: those shards would be refused when served (the api\'s `maxFooterBytes`).')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+@option('-j', '--jobs', type=int, default=16, show_default=True, help='Concurrent range reads.')
+@option('-m', '--max-footer-bytes', type=int, default=None, help='Exit 1 if any unindexed footer is larger.')
+@option('-p', '--pyramid', 'pyramids', multiple=True, required=True, help='Pyramid name (repeatable), e.g. `smg-v1`.')
+def gbfs_rgi_footers(env_name: str, jobs: int, max_footer_bytes: int | None, pyramids: tuple[str, ...]) -> None:
+	from concurrent.futures import ThreadPoolExecutor
+	from ctbk.pyramid_cascade.lite import r2_client
+	keys = _registry_post(env_name, {'op': 'rgi_pending', 'pyramids': list(pyramids)})['keys']
+	err(f'{len(keys)} unindexed keys')
+	_use_r2_rw_env()
+	r2 = r2_client()
+	bucket = os.environ.get('R2_BUCKET', 'ctbk')
+	with ThreadPoolExecutor(jobs) as pool:
+		sizes = list(pool.map(lambda k: _footer_bytes(r2, bucket, k), keys))
+	rows = sorted(zip(sizes, keys), key=lambda r: -1 if r[0] is None else r[0], reverse=True)
+	for n, key in rows:
+		print(f'{"gone" if n is None else n}\t{key}')
+	over = [k for n, k in rows if n is not None and max_footer_bytes is not None and n > max_footer_bytes]
+	if over:
+		raise click.ClickException(f'{len(over)} unindexed footers over {max_footer_bytes} bytes')
+
+
 @gbfs_rgi.command('prune', help='Drop index entries of keys no `pyramid_shards` row references (superseded content-hashed shards, dropped pyramids), `-l` keys per call until none remain, then unreferenced schemas.')
 @option('-e', '--env', 'env_name', **_ENV_OPT)
 @option('-l', '--limit', type=int, default=25, show_default=True, help='Keys per call.')
@@ -809,6 +844,7 @@ def gbfs_lambda_reconcile(config_name: str, force: bool, dry_run: bool) -> None:
 	from ctbk.pyramid_cascade.engine_check import merged_yaml, _rides_anchor
 	from ctbk.pyramid_cascade.fsck import discover_gaps
 	from ctbk.pyramid_cascade.lite import AVAIL_GENESIS, RIDES_GENESIS
+	from ctbk.pyramid_cascade.rgi import indexing_storage
 	from ctbk.pyramid_cascade.storage import storage_from_cfg
 	from pyrmts.keys import template_has_hash
 	cfg = parse_pyramid_yaml(merged_yaml(config_name))
@@ -820,7 +856,7 @@ def gbfs_lambda_reconcile(config_name: str, force: bool, dry_run: bool) -> None:
 		raise click.ClickException(
 			f'{config_name}: content-hashed keyTemplate — reconcile from the build manifest: '
 			f'`ctbk gbfs engine register s3://<bucket>/<prefix>/manifest.jsonl`')
-	pyramid = pyramid_from_config(cfg, storage_from_cfg(cfg.storage))
+	pyramid = pyramid_from_config(cfg, indexing_storage(storage_from_cfg(cfg.storage), cfg))
 	now = datetime.now(timezone.utc)
 	# Genesis is config-specific: rides reaches back to 2013-06, avail only to
 	# 2026-04. Using AVAIL_GENESIS for a rides config would exclude ~13 years of
@@ -837,7 +873,12 @@ def gbfs_lambda_reconcile(config_name: str, force: bool, dry_run: bool) -> None:
 			print(e.key)
 		err(f'{len(stranded)} {"built" if force else "stranded"} ({config_name})')
 		return
+	# Index each before registering it, as the writers do: the api refuses an
+	# unindexed footer over the config's `rowGroupIndex.maxFooterBytes`.
+	index_stored = getattr(pyramid.storage, 'index_stored', None)
 	for e in stranded:
+		if index_stored is not None:
+			index_stored(e.key)
 		register_shard(
 			pyramid=config_name,
 			tier=e.tier,
@@ -1691,6 +1732,11 @@ def gbfs_engine_canonicalize(
 	)
 	for name in ('AWS_SESSION_TOKEN', 'AWS_SECURITY_TOKEN', 'AWS_PROFILE', 'AWS_DEFAULT_PROFILE'):
 		env.pop(name, None)
+	# Rewritten shards are indexed before they're registered, through the
+	# api worker's `rgi_put` (`ctbk/pyramid_cascade/rgi.py`); the engine
+	# refuses to write a config with a `rowGroupIndex` block without a sink.
+	env.setdefault('PYRMTS_RGI_SINK', 'ctbk.pyramid_cascade.rgi:proxy_sink')
+	env.setdefault('CTBK_REGISTRY_URL', API_URLS['prod'])
 	rc = subprocess.run(cmd, env=env).returncode
 	if rc:
 		raise click.ClickException(f'{config_name}: pyrmts-engine canonicalize failed (rc={rc})')
@@ -1747,11 +1793,13 @@ def gbfs_engine_wipe(
 	err(f'deleted {len(keys)} keys under {prefix}/')
 
 
-# R2 creds for engine jobs: Secrets Manager names (`infra/aws_hccs.py`) → the
-# container env vars they populate.
-ENGINE_R2_SECRETS = {
+# Engine job secrets: Secrets Manager names (`infra/aws_hccs.py`) → the
+# container env vars they populate. R2 creds, and the registry secret the
+# image's row-group index sink (`ctbk_engine_src.rgi_sink`) posts with.
+ENGINE_SECRETS = {
 	'R2_ACCESS_KEY_ID': 'ctbk/r2-access-key-id',
 	'R2_SECRET_ACCESS_KEY': 'ctbk/r2-secret-access-key',
+	'CTBK_REGISTRY_SECRET': 'ctbk/registry-secret',
 }
 
 
@@ -1786,18 +1834,18 @@ def gbfs_engine_watch(interval: float, timeout: float, job_ids: tuple[str, ...])
 
 @gbfs_engine.command('jobdef', help='Register a new `pyrmts-engine` job-definition revision: latest revision\'s properties with the container image swapped (creds/env copied wholesale, never read).')
 @option('-n', '--dry-run', is_flag=True, help='Print current + new image; no registration.')
-@option('-s', '--r2-secrets', is_flag=True, help='Source the R2 creds from Secrets Manager (`ctbk/r2-*`, by ARN in the current account) — dropping any plaintext copies from `environment`. Seed once; later revisions copy the `secrets` block forward.')
+@option('-s', '--secrets', 'seed_secrets', is_flag=True, help='Source the R2 creds and registry secret from Secrets Manager (`ENGINE_SECRETS`, by ARN in the current account) — dropping any plaintext copies from `environment`. Seed once per added secret; later revisions copy the `secrets` block forward.')
 @argument('image', metavar='IMAGE')
-def gbfs_engine_jobdef(dry_run: bool, r2_secrets: bool, image: str) -> None:
+def gbfs_engine_jobdef(dry_run: bool, seed_secrets: bool, image: str) -> None:
 	import boto3
 	batch = boto3.client('batch', region_name='us-east-1')
 	defs = batch.describe_job_definitions(jobDefinitionName='pyrmts-engine', status='ACTIVE')['jobDefinitions']
 	latest = max(defs, key=lambda d: d['revision'])
 	props = latest['containerProperties']
 	err(f"rev {latest['revision']}: {props['image']}")
-	if r2_secrets:
+	if seed_secrets:
 		sm = boto3.client('secretsmanager', region_name='us-east-1')
-		arns = {var: sm.describe_secret(SecretId=name)['ARN'] for var, name in ENGINE_R2_SECRETS.items()}
+		arns = {var: sm.describe_secret(SecretId=name)['ARN'] for var, name in ENGINE_SECRETS.items()}
 		props['environment'] = [e for e in props.get('environment', []) if e['name'] not in arns]
 		props['secrets'] = [s for s in props.get('secrets', []) if s['name'] not in arns] + [
 			{'name': var, 'valueFrom': arn} for var, arn in arns.items()

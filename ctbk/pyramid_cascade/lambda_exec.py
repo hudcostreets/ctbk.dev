@@ -233,13 +233,16 @@ def _fill_hole_raw(
 
 def _build_context(config_yaml: str):
     """(pyramid, raw_fill) for the consolidate seams: merged-ladder
-    pyramid + the GBFS raw-WAL hole-fill closed over an R2 client."""
+    pyramid + the GBFS raw-WAL hole-fill closed over an R2 client. The
+    pyramid's storage indexes each shard it writes, before it's registered
+    (`rgi.indexing_storage`, per the config's `rowGroupIndex`)."""
     from .lite import r2_client
+    from .rgi import indexing_storage
     from .storage import storage_from_cfg
 
     check_chains(config_yaml)
     cfg = _merge_cfg(parse_pyramid_yaml(config_yaml))
-    pyramid = pyramid_from_config(cfg, storage_from_cfg(cfg.storage))
+    pyramid = pyramid_from_config(cfg, indexing_storage(storage_from_cfg(cfg.storage), cfg))
     r2 = r2_client()
 
     def raw_fill(hole: tuple[datetime, datetime], now: datetime) -> pa.Table | None:

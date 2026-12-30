@@ -8,7 +8,7 @@
 # from the ctbk REPO ROOT (the context needs ctbk/ + configs/):
 #   docker build --platform linux/arm64 -f $c/pyrmts/python/pyrmts_engine/Dockerfile -t pyrmts-engine:<rev> $c/pyrmts   # pyrmts at <rev>
 #   docker build --platform linux/arm64 -f gbfs/engine/Dockerfile -t ctbk-engine:$(git rev-parse --short=8 HEAD) .
-ARG PYRMTS=bd92455
+ARG PYRMTS=147e151
 FROM pyrmts-engine:${PYRMTS}
 
 # `station_chain` vocab expansion (ctbk_vocab).
@@ -26,3 +26,8 @@ COPY configs/pyramids/station-vocab.json /app/station-vocab.json
 COPY s3/ctbk/stations/station-id-map.json /app/station-id-map.json
 COPY gbfs/engine/station-geo.json /app/station-geo.json
 ENV PYTHONPATH=/app
+# Index each written shard's row groups through the api worker before it's
+# registered (configs' `rowGroupIndex`; `ctbk_engine_src.rgi_sink`). The job
+# definition supplies `CTBK_REGISTRY_SECRET` (Secrets Manager).
+ENV PYRMTS_RGI_SINK=ctbk_engine_src:rgi_sink
+ENV CTBK_REGISTRY_URL=https://ctbk-gbfs-api.hccs-ctbk.workers.dev

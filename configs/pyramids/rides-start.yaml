@@ -14,6 +14,18 @@ storage:
   bucket: ctbk
   key: "rides/start/{tier}/{shard}/{period}.{hash:12}.parquet"
 
+# Row-group index (pyrmts `specs/done/write-time-row-group-index.md`): writers
+# index every shard whose footer is at least `indexMinFooterBytes` before
+# registering it (`ctbk/pyramid_cascade/rgi.py`; the engine via
+# `PYRMTS_RGI_SINK`), and the api refuses an unindexed footer over
+# `maxFooterBytes` (`gbfs/api/src/rg_index.ts`'s `MAX_FOOTER_BYTES`, which
+# must equal it). `statsCols`: the bin column and the cell column, which the
+# api's lookups prune by.
+rowGroupIndex:
+  indexMinFooterBytes: 262144
+  maxFooterBytes: 1048576
+  statsCols: [dt, cell]
+
 defaults:
   rg_size: 2048
 

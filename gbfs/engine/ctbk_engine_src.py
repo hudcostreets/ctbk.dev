@@ -141,3 +141,49 @@ def rides_tl_start(pyramid, filter):
 def rides_tl_end(pyramid, filter):
     """`rides-tl-end`: as `rides_tl_start`, for the end anchor."""
     return _rides(pyramid, filter, 'end', identity_only=True)
+
+
+def rgi_sink():
+    """Row-group index sink for the shards a build writes (`pyrmts-engine
+    --rgi-sink`; the image sets `PYRMTS_RGI_SINK=ctbk_engine_src:rgi_sink`):
+    POSTs each fill to the api worker's `rgi_put` op, as
+    `ctbk/pyramid_cascade/rgi.py`'s `proxy_post` does (this flat module can't
+    import the ctbk package). `CTBK_REGISTRY_URL` comes from the image,
+    `CTBK_REGISTRY_SECRET` from the job definition's Secrets Manager ref; a
+    build without them fails here, before writing anything."""
+    import json
+    import os
+    import time
+    import urllib.request
+    from urllib.error import HTTPError, URLError
+
+    from pyrmts import PostRowGroupIndexSink
+
+    missing = [k for k in ('CTBK_REGISTRY_URL', 'CTBK_REGISTRY_SECRET') if not os.environ.get(k)]
+    if missing:
+        raise RuntimeError(f'rgi_sink: {", ".join(missing)} unset; written shards can\'t be indexed')
+    url, secret = os.environ['CTBK_REGISTRY_URL'], os.environ['CTBK_REGISTRY_SECRET']
+
+    def post(fill: dict) -> dict:
+        body = json.dumps({'op': 'rgi_put', 'fill': fill}).encode()
+        for attempt in range(4):
+            if attempt:
+                time.sleep(2 ** attempt)
+            req = urllib.request.Request(f'{url}/api/registry', data=body, headers={
+                'Authorization': f'Bearer {secret}',
+                'Content-Type': 'application/json',
+                # CF bot-filtering 403s default urllib UAs.
+                'User-Agent': 'ctbk-engine/1.0',
+            })
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    return json.loads(resp.read())
+            except HTTPError as e:
+                if e.code not in (403, 429, 500, 502, 503) or attempt == 3:
+                    raise
+            except (URLError, TimeoutError, ConnectionResetError):
+                if attempt == 3:
+                    raise
+        raise AssertionError('unreachable')
+
+    return PostRowGroupIndexSink(post)

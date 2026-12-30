@@ -17,6 +17,9 @@ New:
   (`secrets` block) instead of carrying R2 creds as plaintext env / submit
   overrides. Secret VALUES are set out-of-band (`aws secretsmanager
   put-secret-value`), never in code or Pulumi state.
+- Secrets Manager `ctbk/registry-secret`, likewise for engine jobs (their
+  row-group index sink posts to the api worker's registry). Its value is the
+  Lambda's `lambda_ctbk_registry_secret`, from encrypted stack config.
 - The `ctbk-reproc` trips-DAG Batch stack (`_reproc`; specs/batch-pipeline.md):
   ECR, Fargate Spot CE + queue, execution/task roles, logs, the
   `ctbk/github-rw-token` secret, and (once `reproc_image` is configured) the
@@ -115,14 +118,14 @@ def provision() -> None:
         opts=_imp(LAMBDA, ignore_changes=['image_uri', 'description'],
                   additional_secret_outputs=['environment']),
     )
-    for rule_name, (schedule, desc, config) in TICKS.items():
+    for rule_name, (schedule, desc, tick_config) in TICKS.items():
         rule = aws.cloudwatch.EventRule(
             rule_name, name=rule_name, schedule_expression=schedule, description=desc,
             state='ENABLED', opts=_imp(rule_name),
         )
         aws.cloudwatch.EventTarget(
             f'{rule_name}-target', rule=rule.name, target_id='fn', arn=fn.arn,
-            input=json.dumps({'config': config}),
+            input=json.dumps({'config': tick_config}),
             opts=_imp(f'{rule_name}/fn'),
         )
         aws.lambda_.Permission(
@@ -184,9 +187,20 @@ def provision() -> None:
         )
         for part in ('access-key-id', 'secret-access-key')
     ]
+    # The api worker's registry secret, for engine jobs' row-group index sink
+    # (`ctbk_engine_src.rgi_sink` → `rgi_put`). Its value is the Lambda's,
+    # from encrypted stack config, so state holds it only as ciphertext.
+    registry_secret = aws.secretsmanager.Secret(
+        'ctbk-registry-secret', name='ctbk/registry-secret',
+        description='ctbk api worker registry secret, for pyrmts-engine Batch jobs (`rgi_put`)',
+    )
+    aws.secretsmanager.SecretVersion(
+        'ctbk-registry-secret', secret_id=registry_secret.id,
+        secret_string=config.require_secret('lambda_ctbk_registry_secret'),
+    )
     aws.iam.RolePolicy(
         'pyrmts-engine-batch-execution-r2-secrets', role=exec_role.name,
-        policy=pulumi.Output.all(*[s.arn for s in r2_secrets]).apply(lambda arns: json.dumps({
+        policy=pulumi.Output.all(*[s.arn for s in [*r2_secrets, registry_secret]]).apply(lambda arns: json.dumps({
             'Version': '2012-10-17',
             'Statement': [{'Effect': 'Allow', 'Action': 'secretsmanager:GetSecretValue', 'Resource': list(arns)}],
         })),
