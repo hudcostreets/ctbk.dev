@@ -102,7 +102,7 @@ def provision() -> None:
         environment={'variables': {
             'CLOUDFLARE_ACCOUNT_ID': ACCOUNT_CF,
             'FILL_ALL': '1',
-            'GC_ENABLED': '0',
+            'GC_ENABLED': '1',
             'R2_ACCESS_KEY_ID': config.require_secret('lambda_r2_access_key_id'),
             'R2_SECRET_ACCESS_KEY': config.require_secret('lambda_r2_secret_access_key'),
             'CLOUDFLARE_API_TOKEN': config.require_secret('lambda_cloudflare_api_token'),
