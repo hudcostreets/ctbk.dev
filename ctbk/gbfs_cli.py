@@ -313,6 +313,102 @@ def gbfs_rgi_status(env_name: str) -> None:
 		print(f'{row["prefix"]}: {row["files"]} shards, {row["row_groups"]} row groups')
 
 
+# ─── min-cover GC ───────────────────────────────────────────────────
+
+
+@gbfs.group('gc', help='Min-cover GC of superseded pyramid tiles (`pyrmts_ops.gc_sweep`, `specs/gc-legacy-pyramids.md`). Registry reads and deletes go through the api worker\'s registry proxy (`gc_rows` / `gc_delete` ops, D1 binding), never D1 REST.')
+def gbfs_gc() -> None:
+	pass
+
+
+def _config_path(config_name: str) -> Path:
+	return Path(__file__).parents[1] / f'configs/pyramids/{config_name}.yaml'
+
+
+@gbfs_gc.command('plan', help='Read-only: what the GC would delete now. Runs `gc_sweep` over a snapshot of the registry and an R2 listing of the prefix, whose deletes only record, until a sweep deletes nothing; then checks that every closed candidate\'s period is covered by the same tier\'s rows that stay registered and are on R2. Writes `summary.txt`, `summary.json`, the key lists (`candidates.tsv`, `kept.tsv`, `unregistered.tsv`, `missing-objects.tsv`, `uncovered.tsv`, `expected-unregistered.tsv`) and the inputs (`snapshot/`) to OUT. Exits 1 if a closed candidate\'s period would be left uncovered.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename (also the registry name).')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+@option('-n', '--max-deletes', type=int, default=None, help='Simulate sweeps capped at this many deletions each (the tick Lambda\'s `GC_MAX_DELETES`, `gc run -n`) [default: unbounded].')
+@option('-o', '--out', default='tmp/gc-plan', show_default=True, help='Output directory.')
+@option('-r', '--rest', is_flag=True, help='Read the registry over D1 REST (`GHA_D1_RO_TOKEN` when set, else `CLOUDFLARE_API_TOKEN`) instead of the `gc_rows` op, and, when `CTBK_REGISTRY_SECRET` is set, compare its keys with the binding\'s (`existing_keys`).')
+@option('-s', '--snapshot', 'snapshot_dir', default=None, help='Replan from a saved `snapshot/` dir (no fetches; its `now` unless `-t`).')
+@option('-t', '--now', 'now_str', default=None, help='Plan as of this UTC ISO time [default: now].')
+def gbfs_gc_plan(config_name: str, env_name: str, max_deletes: int | None, out: str, rest: bool, snapshot_dir: str | None, now_str: str | None) -> None:
+	from pyrmts import merge_lambda_shards, parse_pyramid_yaml
+	from ctbk.pyramid_cascade.gc_plan import load_snapshot, plan_gc, save_snapshot, summarize, write_plan
+	from ctbk.pyramid_cascade.lite import AVAIL_GENESIS
+	config_yaml = _config_path(config_name).read_text()
+	cfg = merge_lambda_shards(parse_pyramid_yaml(config_yaml))
+	if snapshot_dir:
+		rows, objects, now, notes = load_snapshot(Path(snapshot_dir))
+	else:
+		now = datetime.now(timezone.utc)
+		rows, objects, notes = _gc_snapshot(config_name, cfg.keyTemplate.split('{')[0], env_name, rest)
+		save_snapshot(Path(out) / 'snapshot', rows, objects, now, notes)
+	if now_str:
+		t = datetime.fromisoformat(now_str)
+		now = t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+	err(f'planning over {len(rows):,} rows, {len(objects):,} objects, as of {now:%Y-%m-%dT%H:%M:%SZ} …')
+	plan = plan_gc(config_yaml, pyramid_name=config_name, genesis=AVAIL_GENESIS, rows=rows, objects=objects, now=now, max_deletes=max_deletes)
+	summary = summarize(plan, ladder=[(t.name, list(t.shards)) for t in cfg.tiers])
+	write_plan(plan, summary, Path(out), notes)
+	print((Path(out) / 'summary.txt').read_text(), end='')
+	if plan.uncovered:
+		raise click.ClickException(f'{len(plan.uncovered)} closed candidate(s) would leave their period uncovered: {out}/uncovered.tsv')
+
+
+def _gc_snapshot(config_name: str, prefix: str, env_name: str, rest: bool):
+	"""(registry rows, R2 objects under `prefix`, notes) for `gc plan`."""
+	from functools import partial
+	from ctbk.pyramid_cascade.d1_http import ProxyGcRegistry, _db
+	from ctbk.pyramid_cascade.gc_plan import Obj, rest_rows
+	notes: list[str] = []
+	if rest:
+		from pyrmts.d1 import d1_query
+		token = os.environ.get('GHA_D1_RO_TOKEN') or os.environ.get('CLOUDFLARE_API_TOKEN')
+		if not token:
+			raise click.ClickException('GHA_D1_RO_TOKEN / CLOUDFLARE_API_TOKEN not set. `source .envrc`.')
+		rows = rest_rows(lambda sql, params: d1_query(sql, params, database_id=_db(None), api_token=token), config_name)
+		notes.append(f'registry: D1 REST ({len(rows):,} rows)')
+		if os.environ.get('CTBK_REGISTRY_SECRET'):
+			binding = set(_registry_post(env_name, {'op': 'existing_keys', 'pyramid': config_name})['keys'])
+			via_rest = {r['key'] for r in rows}
+			notes.append(f'binding (`existing_keys`, read after REST): {len(binding):,} keys; {len(via_rest - binding)} only in REST, {len(binding - via_rest)} only in the binding')
+			for k in sorted(via_rest ^ binding)[:20]:
+				notes.append(f'  {"REST" if k in via_rest else "binding"} only: {k}')
+	else:
+		rows = ProxyGcRegistry(config_name, post=partial(_registry_post, env_name)).rows(config_name)
+		notes.append(f'registry: `gc_rows` via the {env_name} api worker ({len(rows):,} rows)')
+	err(f'{len(rows):,} registry rows; listing {prefix} …')
+	client, bucket = _r2_client(rw=True)
+	objects: dict[str, Obj] = {}
+	for page in client.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=prefix):  # type: ignore[attr-defined]
+		for c in page.get('Contents') or []:
+			objects[c['Key']] = Obj(size=int(c['Size']), mtime=c['LastModified'])
+	notes.append(f'R2 listing: {len(objects):,} objects under {prefix}')
+	return rows, objects, tuple(notes)
+
+
+@gbfs_gc.command('run', help='One GC sweep (`pyrmts_ops.gc_sweep`, the tick Lambda\'s), from here: deletes R2 objects first, then their registry rows via `gc_delete` (needs the api worker with the `gc_*` ops, `CTBK_REGISTRY_SECRET` and R2 RW creds). Dry run (HEADs only, no deletes) unless `-y`. `ctbk gbfs gc plan` first.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename (also the registry name).')
+@option('-e', '--env', 'env_name', **_ENV_OPT)
+@option('-n', '--max-deletes', type=int, default=5000, show_default=True, help='Deletions per sweep.')
+@option('-y', '--yes', is_flag=True, help='Delete (default: dry run).')
+def gbfs_gc_run(config_name: str, env_name: str, max_deletes: int, yes: bool) -> None:
+	from functools import partial
+	from ctbk.pyramid_cascade.d1_http import ProxyGcRegistry
+	from ctbk.pyramid_cascade.gc import gc_sweep
+	_use_r2_rw_env()
+	report = gc_sweep(
+		_config_path(config_name).read_text(),
+		pyramid_name=config_name,
+		dry_run=not yes,
+		max_deletes=max_deletes,
+		registry=ProxyGcRegistry(config_name, post=partial(_registry_post, env_name)),
+	)
+	print(json.dumps({'eligible': report.eligible, 'deleted': report.deleted, 'skipped': report.skipped, 'dry_run': not yes}))
+
+
 # ─── R2 subgroup ────────────────────────────────────────────────────────
 #
 # Wraps the recurring `aws s3 ls --endpoint-url https://<acct>.r2...`
