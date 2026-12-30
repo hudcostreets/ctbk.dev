@@ -1344,7 +1344,7 @@ const handlers = {
 			const auth = request.headers.get('Authorization') ?? '';
 			if (auth !== `Bearer ${env.REGISTRY_SECRET}`) return errorResponse('unauthorized', 403, env);
 			try {
-				const body = await request.json<{ op: string; pyramid?: string; key?: string; limit?: number; dry_run?: boolean; after?: string; rows?: {
+				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: string; rows?: {
 					pyramid: string; tier: string; shard_dur: string;
 					period_start: number; period_end: number; key: string; written_at: number;
 				}[] }>();
@@ -1425,7 +1425,8 @@ const handlers = {
 					return jsonResponse({ prefixes: await rgIndexStatus(env.DB) }, env);
 				}
 				if (body.op === 'rgi_pending') {
-					return jsonResponse({ keys: await rgIndexPending(env.DB) }, env);
+					if (!Array.isArray(body.pyramids) || !body.pyramids.length) return errorResponse('pyramids required', 400, env);
+					return jsonResponse({ keys: await rgIndexPending(env.DB, body.pyramids) }, env);
 				}
 				return errorResponse(`unknown op ${body.op}`, 400, env);
 			} catch (err: any) {

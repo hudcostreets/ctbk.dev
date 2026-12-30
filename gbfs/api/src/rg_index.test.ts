@@ -144,20 +144,21 @@ describe('rg_index', () => {
 		expect(await rgIndexStatus(db)).toEqual([{ prefix: 'rides', files: 1, row_groups: 3 }]);
 	});
 
-	it('lists keys `rg_manifest` filled that the index lacks, for the migration backfill', async () => {
+	it("lists the given pyramids' registered keys that the index lacks", async () => {
 		const { sqlite, db, storage } = await setup();
 		await createRgIndexTables(db);
-		sqlite.exec('CREATE TABLE rg_manifest_fills (pyramid TEXT, key TEXT)');
-		const [indexed, pending, superseded] = ['a', 'b', 'c'].map((h) => `rides/start/15m/1d/2025-06-10.${h.repeat(12)}.parquet`);
-		for (const key of [indexed, pending, superseded]) sqlite.prepare('INSERT INTO rg_manifest_fills VALUES (?, ?)').run('rides-start', key);
-		// A candidate build registers the same key under a second pyramid name.
-		sqlite.prepare('INSERT INTO rg_manifest_fills VALUES (?, ?)').run('rides-cand-start', pending);
-		for (const pyramid of ['rides-start', 'rides-cand-start']) {
-			for (const key of [indexed, pending]) sqlite.prepare('INSERT INTO pyramid_shards VALUES (?, ?)').run(pyramid, key);
-		}
+		const [indexed, pending, other] = ['a', 'b', 'c'].map((h) => `rides/start/15m/1d/2025-06-10.${h.repeat(12)}.parquet`);
+		const endKey = 'rides/end/15m/1d/2025-06-10.dddddddddddd.parquet';
+		for (const key of [indexed, pending]) sqlite.prepare('INSERT INTO pyramid_shards VALUES (?, ?)').run('rides-start', key);
+		sqlite.prepare('INSERT INTO pyramid_shards VALUES (?, ?)').run('rides-end', endKey);
+		// A candidate build registers a key under a second pyramid name; another pyramid's key isn't asked for.
+		sqlite.prepare('INSERT INTO pyramid_shards VALUES (?, ?)').run('rides-cand-start', pending);
+		sqlite.prepare('INSERT INTO pyramid_shards VALUES (?, ?)').run('rides-cand-start', other);
 		await storage.put(indexed, SHARD);
 		await fillRgIndexKey(db, storage, indexed);
-		expect(await rgIndexPending(db)).toEqual([pending]);
+		expect(await rgIndexPending(db, ['rides-start', 'rides-end'])).toEqual([endKey, pending]);
+		expect(await rgIndexPending(db, ['rides-start'])).toEqual([pending]);
+		expect(await rgIndexPending(db, [])).toEqual([]);
 	});
 
 	it("reads a hit's matching row groups with no `head` and no footer", async () => {

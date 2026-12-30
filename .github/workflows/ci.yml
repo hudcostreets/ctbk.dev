@@ -256,8 +256,8 @@ jobs:
       # it. Idempotent on re-runs; runs before the deploy, so a fill failure
       # blocks it and pings `:x:`. Station-map/vocab/canonicalize-map regen
       # for brand-new stations is NOT covered (manual).
-      # HCCS Batch fills (as `ctbk-gha`), canonicalize, register, RG backfill
-      # + prune — `ctbk gbfs rides-extend --help`.
+      # HCCS Batch fills (as `ctbk-gha`), canonicalize, register, row-group
+      # index fill + prune — `ctbk gbfs rides-extend --help`.
       - name: Extend rides
         if: steps.args.outputs.args && steps.args.outputs.ym
         env:

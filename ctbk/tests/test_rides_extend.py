@@ -37,8 +37,8 @@ def test_rides_extend_caps_fill_at_published_month(
 	for name, command in (
 		('canonicalize', gbfs_cli.gbfs_engine_canonicalize),
 		('register', gbfs_cli.gbfs_engine_register),
-		('backfill', gbfs_cli.gbfs_manifest_backfill),
-		('prune', gbfs_cli.gbfs_manifest_prune),
+		('backfill', gbfs_cli.gbfs_rgi_backfill),
+		('prune', gbfs_cli.gbfs_rgi_prune),
 	):
 		monkeypatch.setattr(command, 'callback', lambda name=name, **kwargs: calls.append((name, kwargs)))
 	result = CliRunner().invoke(gbfs_cli.gbfs, ['rides-extend', '-n', ym])
@@ -61,9 +61,9 @@ def test_rides_extend_caps_fill_at_published_month(
 			'rg_size': None, 'manifest_name': 'manifest.jsonl', 'map_path': 's3/ctbk/stations/station-canonicalize-map.json'})
 		for anchor in ('rides-start', 'rides-end')
 	]
+	# A dry run lists the index's pending keys and skips the prune, which has no dry run.
 	assert calls[5:] == [
-		('backfill', {'pyramids': ('rides-start', 'rides-end'), 'env_name': 'prod', 'dry_run': True, 'min_bins': 450, 'max_keys': None}),
-		('prune', {'pyramids': ('rides-start', 'rides-end'), 'env_name': 'prod', 'dry_run': True, 'd1_rest': False}),
+		('backfill', {'pyramids': ('rides-start', 'rides-end'), 'env_name': 'prod', 'dry_run': True}),
 	]
 
 

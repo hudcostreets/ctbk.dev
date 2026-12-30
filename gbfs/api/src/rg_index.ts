@@ -86,16 +86,18 @@ export async function rgIndexStatus(db: D1Database): Promise<RgIndexStatusRow[]>
 	return results;
 }
 
-/** The migration backfill's work list: registered keys `rg_manifest` has filled that the index hasn't. `rg_manifest`
- *  applied the same fill floor, so this is the set of shards the index should hold before serving switches to it. */
-export async function rgIndexPending(db: D1Database): Promise<string[]> {
+/** Registered keys of `pyramids` that the index lacks: what `ctbk gbfs rgi backfill` fills, e.g. after the monthly
+ *  `rides-extend` registers new hashed shards. Meant for pyramids every shard of which is indexed (`minIndexRgs` 0,
+ *  i.e. rides): a shard under the fill floor is never indexed, so it would stay pending. */
+export async function rgIndexPending(db: D1Database, pyramids: readonly string[]): Promise<string[]> {
+	if (!pyramids.length) return [];
 	const { results } = await db
 		.prepare(
-			'SELECT DISTINCT f.key AS key FROM rg_manifest_fills f '
-			+ 'JOIN pyramid_shards s ON s.pyramid = f.pyramid AND s.key = f.key '
-			+ "LEFT JOIN pyramid_rg_files r ON r.scope = '' AND r.key = f.key "
-			+ 'WHERE r.key IS NULL ORDER BY f.key',
+			'SELECT DISTINCT s.key AS key FROM pyramid_shards s '
+			+ "LEFT JOIN pyramid_rg_files r ON r.scope = '' AND r.key = s.key "
+			+ `WHERE s.pyramid IN (${pyramids.map(() => '?').join(', ')}) AND r.key IS NULL ORDER BY s.key`,
 		)
+		.bind(...pyramids)
 		.all<{ key: string }>();
 	return results.map((r) => r.key);
 }

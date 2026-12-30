@@ -282,11 +282,12 @@ def gbfs_rgi_fill(env_name: str, keys: tuple[str, ...]) -> None:
 	_rgi_fill_keys(env_name, keys)
 
 
-@gbfs_rgi.command('backfill', help='Index every registered shard `rg_manifest` has filled and the index hasn\'t (`rgi_pending`), one `rgi_fill` each: the migration off `rg_manifest`. Rerunning resumes. Output as `fill`.')
+@gbfs_rgi.command('backfill', help='Index every registered shard of the given pyramids that the index lacks (`rgi_pending`), one `rgi_fill` each, so their first requests skip the footer path. For pyramids whose every shard is indexed (rides; avail shards under the fill floor would stay pending). Rerunning resumes. Output as `fill`.')
 @option('-e', '--env', 'env_name', **_ENV_OPT)
 @option('-n', '--dry-run', is_flag=True, help='Print the pending keys; fill nothing.')
-def gbfs_rgi_backfill(env_name: str, dry_run: bool) -> None:
-	keys = _registry_post(env_name, {'op': 'rgi_pending'})['keys']
+@option('-p', '--pyramid', 'pyramids', multiple=True, required=True, help='Pyramid name (repeatable), e.g. `rides-start`.')
+def gbfs_rgi_backfill(env_name: str, dry_run: bool, pyramids: tuple[str, ...]) -> None:
+	keys = _registry_post(env_name, {'op': 'rgi_pending', 'pyramids': list(pyramids)})['keys']
 	err(f'{len(keys)} keys pending')
 	if dry_run:
 		for key in keys:
@@ -1726,8 +1727,8 @@ def _ym_month(ym: str) -> tuple[str, datetime]:
 	return ym, datetime(int(ym[:4]), int(ym[4:]), 1, tzinfo=timezone.utc)
 
 
-@gbfs.command('rides-extend', help='Monthly `rides` cadence for one freshly-ingested month: (1) mirror `normalized/<YM>.parquet` from the DVX cache to its plain key, within R2 (the Batch factory lists that prefix); (2) journal the previous month on `rides-start` (spillback refold); (3) `engine submit -f` both anchors on HCCS Batch, capped at the first of the month after YM; (4) canonicalize [prev month, month-end) through each manifest (new hashed keys); (5) `engine register` each manifest into D1; (6) RG-manifest backfill + prune of superseded keys\' rows. Station-map/vocab/canonicalize-map regen for new stations is NOT covered — a canonicalize-map change needs a full-range `engine canonicalize`. Needs HCCS AWS creds (Batch), R2 RW creds, CLOUDFLARE_ACCOUNT_ID, and CTBK_REGISTRY_SECRET (+ a D1-write CLOUDFLARE_API_TOKEN for the prune).')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker whose registry proxy registers + backfills + prunes (shared D1).')
+@gbfs.command('rides-extend', help='Monthly `rides` cadence for one freshly-ingested month: (1) mirror `normalized/<YM>.parquet` from the DVX cache to its plain key, within R2 (the Batch factory lists that prefix); (2) journal the previous month on `rides-start` (spillback refold); (3) `engine submit -f` both anchors on HCCS Batch, capped at the first of the month after YM; (4) canonicalize [prev month, month-end) through each manifest (new hashed keys); (5) `engine register` each manifest into D1; (6) row-group index fill of the new keys (`rgi backfill`) + prune of superseded keys\' entries. Station-map/vocab/canonicalize-map regen for new stations is NOT covered — a canonicalize-map change needs a full-range `engine canonicalize`. Needs HCCS AWS creds (Batch), R2 RW creds, CLOUDFLARE_ACCOUNT_ID, and CTBK_REGISTRY_SECRET.')
+@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker whose registry proxy registers + indexes + prunes (shared D1).')
 @option('-n', '--dry-run', is_flag=True, help='Print planned actions (and engine commands); no writes or submits.')
 @argument('ym', metavar='YM')
 @click.pass_context
@@ -1786,11 +1787,15 @@ def rides_extend(
 		else:
 			ctx.invoke(gbfs_engine_register, manifest=manifest)
 
-	# 6. RG-manifest rows for the new keys; drop the superseded keys' rows
-	# (every hashed rewrite orphans its predecessor's — 2026-09-25 D1-full).
+	# 6. Index the new keys' row groups, so their first requests skip the
+	# footer path; drop the superseded keys' entries (every hashed rewrite
+	# orphans its predecessor's — 2026-09-25 D1-full).
 	pyramids = tuple(c for c, _, _ in RIDES_ANCHOR_SPECS)
-	ctx.invoke(gbfs_manifest_backfill, pyramids=pyramids, env_name=env_name, dry_run=dry_run)
-	ctx.invoke(gbfs_manifest_prune, pyramids=pyramids, env_name=env_name, dry_run=dry_run)
+	ctx.invoke(gbfs_rgi_backfill, env_name=env_name, dry_run=dry_run, pyramids=pyramids)
+	if dry_run:
+		err('rgi: would prune the index entries of superseded keys')
+	else:
+		ctx.invoke(gbfs_rgi_prune, env_name=env_name, limit=25)
 
 	err(f'rides extended through {ym}. Not covered: station-map/vocab/canonicalize-map regen for new stations.')
 
