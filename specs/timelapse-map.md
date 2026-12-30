@@ -56,7 +56,7 @@ Why this and not a bespoke "frame cube" artifact (the previous draft of this spe
 
 ### Frame cost, with time-first sort
 
-Rows per bin ≈ live stations (2,450 today; fewer in the past). With `rg_size: 2048` and `dt`-major sort, a `1d` frame is ~1–2 row groups; a `1h` frame (fewer active stations per hour, ~1–1.5 k) is under one. pyrmts' existing RG pruning on `dt` stats (`rg_manifest.ts`) does the rest.
+Rows per bin ≈ live stations (2,450 today; fewer in the past). With `rg_size: 2048` and `dt`-major sort, a `1d` frame is ~1–2 row groups; a `1h` frame (fewer active stations per hour, ~1–1.5 k) is under one. RG pruning on `dt` stats (`tl.ts`) does the rest.
 
 | bin | rows/frame | bytes/frame/anchor (≈4 B/row: `cell` dict-encoded + `dt` RLE + small ints) | frame (starts + ends) |
 |---|---|---|---|

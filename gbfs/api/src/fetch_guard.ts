@@ -10,15 +10,16 @@
  * immediate CORS'd 503 + `Retry-After` and the client retries (TSQ's
  * default retry absorbs this).
  *
- * The RG-manifest path (`rg_manifest.ts`) never parses footers and
- * bypasses this guard entirely; only footer-fallback fetches count.
+ * A row-group index hit (`rg_index.ts`) never parses a footer and bypasses
+ * this guard entirely; only footer-path fetches (index misses, and index
+ * fills) count.
  */
 
 // 1: even two concurrent parses OOM when both hit the ladder's biggest
 // footers (observed: start+end anchors' 1d/1024d shards, 7.9MB footers
 // each, killed the end request at cap 2; 12h/512d pairs survived — the
 // margin at 2 was razor-thin). Cold requests just parse in sequence;
-// once the RG manifest is filled for a key, this path never runs for it
+// once a key is in the row-group index, this path doesn't run for it
 // again.
 export const FOOTER_FETCH_MAX_INFLIGHT = 1;
 

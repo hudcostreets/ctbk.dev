@@ -528,7 +528,6 @@ import { RIDES, serveRides } from './rides_v1';
 import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
 import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
-import { backfillManifestKey, compactManifestKeys, manifestStatus, pruneManifestOrphans } from './rg_manifest';
 import { dropPyramidRows } from './registry_drop';
 import { serveTl } from './tl';
 import { perfDataPoint, requestColo, type PerfCache } from './perf';
@@ -1344,7 +1343,7 @@ const handlers = {
 			const auth = request.headers.get('Authorization') ?? '';
 			if (auth !== `Bearer ${env.REGISTRY_SECRET}`) return errorResponse('unauthorized', 403, env);
 			try {
-				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: string; rows?: {
+				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; rows?: {
 					pyramid: string; tier: string; shard_dur: string;
 					period_start: number; period_end: number; key: string; written_at: number;
 				}[] }>();
@@ -1378,34 +1377,11 @@ const handlers = {
 					console.log(`registry: register n=${rows.length} keys=${rows.map((r) => r.key).join(',')} d1_meta=${JSON.stringify(meta)}`);
 					return jsonResponse({ registered: rows.length, entry, d1: meta }, env);
 				}
-				// RG-manifest ops (`specs/rg-manifest.md`; `ctbk gbfs manifest`).
-				if (body.op === 'manifest_status') {
-					if (!body.pyramid) return errorResponse('pyramid required', 400, env);
-					return jsonResponse(await manifestStatus(env.DB, body.pyramid), env);
-				}
-				if (body.op === 'manifest_prune') {
-					if (!body.pyramid) return errorResponse('pyramid required', 400, env);
-					return jsonResponse(await pruneManifestOrphans(env.DB, body.pyramid, { limit: body.limit, dryRun: body.dry_run }), env);
-				}
 				if (body.op === 'drop') {
 					if (!body.pyramid) return errorResponse('pyramid required', 400, env);
 					const res = await dropPyramidRows(env.DB, body.pyramid, { limit: body.limit, dryRun: body.dry_run });
 					console.log(`registry: drop ${JSON.stringify(res)}`);
 					return jsonResponse(res, env);
-				}
-				if (body.op === 'manifest_compact') {
-					if (!body.pyramid) return errorResponse('pyramid required', 400, env);
-					const t0 = performance.now();
-					const res = await compactManifestKeys(env.DB, body.pyramid, { after: body.after, limit: body.limit, dryRun: body.dry_run });
-					return jsonResponse({ ...res, ms: Math.round(performance.now() - t0) }, env);
-				}
-				if (body.op === 'manifest_fill') {
-					if (!body.pyramid || !body.key) return errorResponse('pyramid + key required', 400, env);
-					const t0 = performance.now();
-					const storage = retryingStorage(r2Storage(env.R2));
-					const cellCol = body.pyramid.startsWith('avail') ? 's2_cell' : 'cell';
-					const res = await backfillManifestKey(env.DB, storage, body.pyramid, body.key, cellCol);
-					return jsonResponse({ ...res, ms: Math.round(performance.now() - t0) }, env);
 				}
 				// Row-group index ops (`rg_index.ts`; `ctbk gbfs rgi`).
 				if (body.op === 'rgi_schema') {
@@ -2104,8 +2080,8 @@ const handlers = {
  *  (the test's seed has 21k, so it pins 26.6k). */
 export const TICK_BUDGET = { hourly: 300_000, minutely: 10_000 };
 
-/** D1 rows a request may read. `/api/registry` ops (registration, row-group index fills, manifest compaction,
- *  prunes, drops) scan by design. */
+/** D1 rows a request may read. `/api/registry` ops (registration, row-group index fills, prunes, drops) scan by
+ *  design. */
 export function requestBudget(url: URL): number {
 	return url.pathname === '/api/registry' ? Infinity : DEFAULT_ROWS_BUDGET;
 }

@@ -1,6 +1,6 @@
 /** The api worker's row-group index: pyrmts' `D1RowGroupIndex` (~/c/pyrmts/specs/done/d1-row-group-index.md), one
- *  D1 row per row group of each big shard, so serving a shard skips its footer. Replaces `rg_manifest`
- *  (`specs/rg-manifest.md`), whose fill floor and stats columns it keeps.
+ *  D1 row per row group of each big shard, so serving a shard skips its footer. It replaced `rg_manifest`
+ *  (`specs/done/rg-manifest.md`), keeping its fill floor and stats columns.
  *
  *  Tables: `pyramid_rg_files`, `pyramid_rg_schemas`, `pyramid_row_groups` (`gbfs/d1/schema.sql`). The registry
  *  proxy's `rgi_*` ops (`ctbk gbfs rgi`) create, fill, prune and report them, through this worker's D1 binding. */
@@ -11,7 +11,7 @@ import { acquireFooterSlot } from './fetch_guard';
 /** Shards under this many row groups aren't indexed: their sub-MB footers parse in tens of ms on the footer path,
  *  and for the avail pyramids they're the ones the Lambda cascade rewrites continuously (each rewrite would refill).
  *  Rides shards are exempt: they're rewritten monthly at most, and full coverage keeps the Home chart's concurrent
- *  region queries off the footer path (`rg_manifest.ts`, `MIN_FILL_RGS`). */
+ *  region queries off the footer path. */
 export const MIN_INDEX_RGS = 512;
 export const minIndexRgs = (key: string): number => (key.startsWith('rides/') ? 0 : MIN_INDEX_RGS);
 

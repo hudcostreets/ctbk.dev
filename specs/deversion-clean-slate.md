@@ -53,8 +53,9 @@ lsf R:ctbk/ --dirs-only` at execution time.
 1. **R2**: move survivor shards to clean prefixes (`avail-v6/`→`avail/`, …). Big
    objects → server-side copy on the account, then delete old.
 2. **D1**: rewrite `pyramid_shards`/`pyramid_watermarks` `pyramid` values + `key`
-   column to clean names/prefixes; drop superseded rows. (`rg_manifest` is a
-   lazy cache — just purge; it re-fills.)
+   column to clean names/prefixes; drop superseded rows. (The row-group index is
+   a lazy cache keyed by R2 key: `ctbk gbfs rgi prune` drops the old keys' rows,
+   and serving re-fills.)
 3. **api**: `PYRAMIDS` map keys + `keyTemplate`s, `DEFAULT_PYRAMID`, route
    strings (`serveAvailV3`→`serveAvail`, path `/api/avail-v3`→`/api/avail`),
    `RECONCILE_PYRAMIDS`, og/reconcile prefixes.

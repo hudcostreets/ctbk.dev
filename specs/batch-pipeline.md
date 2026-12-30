@@ -25,7 +25,7 @@ Per-month (EP) stages fan out within one job via `dvx run -j`; the barriers are 
 | 6 | `station-harmonize create -f` | **barrier**: every `cons` + meta_hist | ✗ (git-tracked outputs + a cmd-less `station-observations.parquet.dvc`) | script job | 64 GiB is ample for ~5–8 GB of inputs |
 | 7 | `station-luc-build`, `rides-canonicalize-map -u`, `rides-merge-review`, `station-geo.json` | whole history, minutes | ✗ | laptop / GHA | small, and they need review (LUC churn) |
 | 8 | engine image (`ctbk-engine`) | — | ✗ | laptop / GHA (docker) | Fargate has no docker daemon |
-| 9 | `normalized-mirror`, `invalidate`, pyrmts-engine fill, `canonicalize`, `register`, `manifest backfill/prune` | rides pyramids | ✗ | existing flow: `hccs-aws.sh ctbk gbfs …` + pyrmts-engine Batch | already on Batch, and already noninteractive |
+| 9 | `normalized-mirror`, `invalidate`, pyrmts-engine fill, `canonicalize`, `register`, `rgi backfill/prune` | rides pyramids | ✗ | existing flow: `hccs-aws.sh ctbk gbfs …` + pyrmts-engine Batch | already on Batch, and already noninteractive |
 
 ## How it runs
 

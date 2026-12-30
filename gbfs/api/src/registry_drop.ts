@@ -2,8 +2,9 @@
  *  `/api/registry` `drop` op so it writes through the worker's D1 binding).
  *  Deletes `pyramid_shards` rows in bounded chunks (one call per chunk keeps
  *  each statement well inside D1's per-query limits); once none remain, clears
- *  the pyramid's `pyramid_watermarks` + RG-manifest rows. R2 shards are
- *  untouched. Refuses the watched (live) pyramids. */
+ *  the pyramid's `pyramid_watermarks` rows. Its shards' row-group index rows,
+ *  keyed by R2 key rather than pyramid, go with `ctbk gbfs rgi prune`. R2
+ *  shards are untouched. Refuses the watched (live) pyramids. */
 
 import { WATCHED_PYRAMIDS, watchedRegistryName } from './health';
 
@@ -25,7 +26,7 @@ export interface DropResult {
 	dryRun?: boolean;
 }
 
-const SIDE_TABLES = ['pyramid_watermarks', 'rg_manifest', 'rg_manifest_fills', 'rg_manifest_schema'];
+const SIDE_TABLES = ['pyramid_watermarks'];
 
 export function livePyramids(): string[] {
 	return WATCHED_PYRAMIDS.map(watchedRegistryName);

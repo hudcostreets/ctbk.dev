@@ -5,7 +5,7 @@ import { dropPyramidRows, livePyramids, type DropDb } from './registry_drop';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
-const TABLES = ['pyramid_shards', 'pyramid_watermarks', 'rg_manifest', 'rg_manifest_fills', 'rg_manifest_schema'];
+const TABLES = ['pyramid_shards', 'pyramid_watermarks'];
 
 /** D1 over `node:sqlite`, seeded with a retired pyramid (`old`: 5 shards + a
  *  row in every side table) and a kept one (`keep`). */
@@ -52,9 +52,6 @@ describe('dropPyramidRows', () => {
 		expect(counts()).toEqual({
 			pyramid_shards: ['keep:2'],
 			pyramid_watermarks: ['keep:1'],
-			rg_manifest: ['keep:1'],
-			rg_manifest_fills: ['keep:1'],
-			rg_manifest_schema: ['keep:1'],
 		});
 		expect(await dropPyramidRows(d1, 'old')).toEqual({ pyramid: 'old', deleted: 0, remaining: 0, cleared: true });
 	});

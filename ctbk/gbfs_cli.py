@@ -102,7 +102,7 @@ def gbfs_d1() -> None:
 	pass
 
 
-@gbfs_d1.command('drop', help='Retire pyramids from the registry: delete their `pyramid_shards` rows in chunks, then (once none remain) their `pyramid_watermarks` + RG-manifest rows. Via the api worker\'s registry proxy (`drop` op, D1 binding); the worker refuses live (watched) pyramids. Dry run unless `-y`. R2 shards are untouched. Billed as row writes (~2× rows, index).')
+@gbfs_d1.command('drop', help='Retire pyramids from the registry: delete their `pyramid_shards` rows in chunks, then (once none remain) their `pyramid_watermarks` rows (`ctbk gbfs rgi prune` then drops their shards\' row-group index rows). Via the api worker\'s registry proxy (`drop` op, D1 binding); the worker refuses live (watched) pyramids. Dry run unless `-y`. R2 shards are untouched. Billed as row writes (~2× rows, index).')
 @option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run the drop on (shared D1).')
 @option('-p', '--pyramid', 'pyramids', multiple=True, required=True, help='Pyramid name (repeatable).')
 @option('-y', '--yes', is_flag=True, help='Actually delete (default: report row counts only).')
@@ -201,10 +201,7 @@ def gbfs_d1_shards(
 		print(f'{r["tier"]:>4} {r["shard_dur"]:>10} {r["n"]:>7}  {earliest:>16}  {latest:>16}  {age_str}')
 
 
-# ─── RG manifest (specs/rg-manifest.md) ─────────────────────────────
-
-MANIFEST_PYRAMIDS = ('rides-start', 'rides-end')
-
+# ─── registry proxy ─────────────────────────────────────────────────
 
 def _registry_post(env_name: str, body: dict) -> dict:
 	"""POST a registry-proxy op to the api worker (Bearer
@@ -250,7 +247,7 @@ def _registry_post(env_name: str, body: dict) -> dict:
 _ENV_OPT = dict(type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run on (shared D1, but the op must be deployed there).')
 
 
-@gbfs.group('rgi', help='Row-group index (pyrmts `D1RowGroupIndex`, `gbfs/api/src/rg_index.ts`): one D1 row per row group of each big shard, so serving skips its footer. Replaces `ctbk gbfs manifest`. Via the api worker\'s registry proxy (`rgi_*` ops, D1 binding).')
+@gbfs.group('rgi', help='Row-group index (pyrmts `D1RowGroupIndex`, `gbfs/api/src/rg_index.ts`): one D1 row per row group of each big shard, so serving skips its footer. Via the api worker\'s registry proxy (`rgi_*` ops, D1 binding).')
 def gbfs_rgi() -> None:
 	pass
 
@@ -316,161 +313,6 @@ def gbfs_rgi_prune(env_name: str, limit: int) -> None:
 def gbfs_rgi_status(env_name: str) -> None:
 	for row in _registry_post(env_name, {'op': 'rgi_status'})['prefixes']:
 		print(f'{row["prefix"]}: {row["files"]} shards, {row["row_groups"]} row groups')
-
-
-@gbfs.group('manifest', help='RG manifest: D1 row-group index for parquet pyramid serving (`specs/rg-manifest.md`).')
-def gbfs_manifest() -> None:
-	pass
-
-
-@gbfs_manifest.command('status', help='Fill coverage per pyramid: registered keys vs completed fills (+ stale fills whose shard was re-registered).')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to query (shared D1, but ops must be deployed there).')
-@option('-p', '--pyramid', 'pyramids', multiple=True, help=f'Pyramid name (repeatable) [default: {", ".join(MANIFEST_PYRAMIDS)}].')
-@option('-v', '--verbose', is_flag=True, help='List unfilled/stale keys.')
-def gbfs_manifest_status(env_name: str, pyramids: tuple[str, ...], verbose: bool) -> None:
-	for pyramid in pyramids or MANIFEST_PYRAMIDS:
-		s = _registry_post(env_name, {'op': 'manifest_status', 'pyramid': pyramid})
-		print(f'{pyramid}: {s["filled"]}/{s["registered"]} filled, {len(s["stale"])} stale, {len(s["unfilled"])} unfilled')
-		if verbose:
-			for k in s['stale']:
-				print(f'  stale: {k}')
-			for k in s['unfilled']:
-				print(f'  unfilled: {k}')
-
-
-@gbfs_manifest.command('prune', help='Delete RG-manifest rows (`rg_manifest` + `rg_manifest_fills`) for keys no `pyramid_shards` row references — superseded blobs under a content-hashed keyTemplate (each rewrite is a new key, so its old key\'s RG rows are orphaned; legacy in-place rewrites replaced them by PK). Via the api worker\'s registry proxy (`manifest_prune`, D1 binding), 25 keys per call; `-D` uses D1 REST instead (needs a D1-write `CLOUDFLARE_API_TOKEN`). Billed as row writes (~2× rows, index).')
-@option('-D', '--d1-rest', is_flag=True, help='Delete via D1 REST, not the worker proxy.')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run the prune on (shared D1).')
-@option('-n', '--dry-run', is_flag=True, help='List orphan keys + RG-row counts; delete nothing.')
-@option('-p', '--pyramid', 'pyramids', multiple=True, required=True, help='Pyramid name (repeatable).')
-def gbfs_manifest_prune(d1_rest: bool, env_name: str, dry_run: bool, pyramids: tuple[str, ...]) -> None:
-	total_keys = total_rgs = 0
-	for pyramid in pyramids:
-		if d1_rest:
-			n_keys, n_rgs = _prune_d1_rest(pyramid, dry_run)
-		else:
-			n_keys = n_rgs = 0
-			while True:
-				# A dry run lists every orphan in one call (nothing is deleted).
-				# 5 keys/call: a large rides shard has ~2.7k RG rows, and each call's
-				# deletes run as one D1 transaction inside a Worker request.
-				body = {'op': 'manifest_prune', 'pyramid': pyramid, 'dry_run': dry_run, 'limit': 5}
-				if dry_run:
-					body['limit'] = 1_000_000
-				r = _registry_post(env_name, body)
-				n_keys += len(r['keys'])
-				n_rgs += r['rgs']
-				if dry_run:
-					for k in r['keys']:
-						print(f'  {k}')
-					break
-				if not r['remaining']:
-					break
-				err(f'  {pyramid}: pruned {n_keys}, {r["remaining"]} to go')
-		err(f'{pyramid}: {"would prune" if dry_run else "pruned"} {n_keys} keys, {n_rgs:,} RG rows')
-		total_keys += n_keys
-		total_rgs += n_rgs
-	err(f'{"would prune" if dry_run else "pruned"} {total_keys} keys, {total_rgs:,} RG rows')
-
-
-def _prune_d1_rest(pyramid: str, dry_run: bool) -> tuple[int, int]:
-	from ctbk.pyramid_cascade.d1_http import d1_query
-	os.environ.setdefault('CLOUDFLARE_API_TOKEN', os.environ.get('CF_TOKEN', ''))
-	orphans = d1_query(
-		'SELECT f.key, f.n_rgs FROM rg_manifest_fills f '
-		'LEFT JOIN pyramid_shards s ON s.pyramid = f.pyramid AND s.key = f.key '
-		'WHERE f.pyramid = ? AND s.key IS NULL ORDER BY f.key',
-		[pyramid],
-	)
-	for i, r in enumerate(orphans, 1):
-		if dry_run:
-			print(f'  {r["key"]}  {r["n_rgs"]}')
-			continue
-		d1_query('DELETE FROM rg_manifest WHERE pyramid = ? AND key = ?', [pyramid, r['key']])
-		d1_query('DELETE FROM rg_manifest_fills WHERE pyramid = ? AND key = ?', [pyramid, r['key']])
-		if i % 25 == 0 or i == len(orphans):
-			err(f'  pruned {i}/{len(orphans)}')
-	return len(orphans), sum(r['n_rgs'] for r in orphans)
-
-
-def _key_shard_bins(key: str) -> int:
-	"""Bins per shard, derived from the `<prefix>/{tier}/{shard}/{period}`
-	key layout — a cheap client-side proxy for RG count (rows ≈ bins ×
-	cells; RGs ≈ rows / rg_size). Unparseable keys → huge (never skip).
-
-	Key-path durations use bare `m` for minutes (`10m/12h/…`), unlike the
-	D1 `shard_dur` spellings (`5min`, `1mo`) `_dur_min` handles."""
-	import re
-	units = {'m': 1, 'min': 1, 'h': 60, 'd': 60 * 24}
-	def dur(s: str) -> int | None:
-		mm = re.match(r'^(\d+)([a-z]+)$', s)
-		if not mm or mm.group(2) not in units:
-			return None
-		return int(mm.group(1)) * units[mm.group(2)]
-	parts = key.split('/')
-	if len(parts) < 3:
-		return 10**9
-	tier_min = dur(parts[-3])
-	shard_min = dur(parts[-2])
-	if tier_min is None or shard_min is None or tier_min == 0:
-		return 10**9
-	return shard_min // tier_min
-
-
-@gbfs_manifest.command('compact', help='Rewrite legacy `rg_manifest.chunk_meta` rows (per-column JSON objects, ~2.3KB/RG) in the compact schema-fingerprinted form (~0.3KB/RG). One key per call via the api worker\'s `manifest_compact` op (PK-prefix reads, compare-and-swap UPDATEs, round-trip-verified); sleeps between calls so serving traffic keeps headroom. Resumable with `-a`. Billed as ~1 row write per converted RG (no indexed column changes).')
-@option('-a', '--after', default='', help='Resume after this key (the last `next` printed).')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run on (shared D1).')
-@option('-m', '--max', 'max_keys', type=int, default=None, help='Stop after this many keys (per pyramid).')
-@option('-n', '--dry-run', is_flag=True, help='Report what would convert; write nothing.')
-@option('-p', '--pyramid', 'pyramids', multiple=True, help='Pyramid name (repeatable) [default: rides-start, rides-end, smg-v1, avail-v6].')
-@option('-s', '--sleep', 'sleep_s', type=float, default=2.0, show_default=True, help='Seconds between calls.')
-def gbfs_manifest_compact(after: str, env_name: str, max_keys: int | None, dry_run: bool, pyramids: tuple[str, ...], sleep_s: float) -> None:
-	totals = dict(keys=0, rgs=0, converted=0, compact=0, unaligned=0, mismatched=0, bytes_before=0, bytes_after=0)
-	for pyramid in pyramids or ('rides-start', 'rides-end', 'smg-v1', 'avail-v6'):
-		cursor, n = after, 0
-		while cursor is not None and (max_keys is None or n < max_keys):
-			r = _registry_post(env_name, {'op': 'manifest_compact', 'pyramid': pyramid, 'after': cursor, 'limit': 1, 'dry_run': dry_run})
-			if not r['keys']:
-				break
-			n += 1
-			for k in totals:
-				totals[k] += len(r['keys']) if k == 'keys' else r[k]
-			err(f'{pyramid} {r["keys"][0]}: {r["converted"]}/{r["rgs"]} converted ({r["compact"]} already compact, {r["unaligned"]} unaligned, {r["mismatched"]} mismatched), {r["bytes_before"] / 1e6:.2f} → {r["bytes_after"] / 1e6:.2f} MB, {r["ms"]}ms')
-			cursor = r['next']
-			if cursor is not None:
-				time.sleep(sleep_s)
-	err(f'total: {totals["keys"]} keys, {totals["converted"]}/{totals["rgs"]} RGs converted, {totals["compact"]} already compact, {totals["unaligned"]} unaligned, {totals["mismatched"]} mismatched; chunk_meta {totals["bytes_before"] / 1e9:.3f} → {totals["bytes_after"] / 1e9:.3f} GB')
-
-
-@gbfs_manifest.command('backfill', help='Fill manifest rows for unfilled/stale shards (worker parses each footer server-side via `manifest_fill`; sequential, idempotent). Keys below `--min-bins` are skipped client-side — small shards\' footers are cheap via the fallback path, and for avail they are exactly the Lambda-churned ones.')
-@option('-b', '--min-bins', type=int, default=450, show_default=True, help='Skip keys whose shard/tier duration ratio (bins per shard) is below this — proxy for the worker-side `MIN_FILL_RGS` floor.')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run fills on.')
-@option('-m', '--max', 'max_keys', type=int, default=None, help='Stop after this many fills.')
-@option('-n', '--dry-run', is_flag=True, help='List keys that would fill; no writes.')
-@option('-p', '--pyramid', 'pyramids', multiple=True, help=f'Pyramid name (repeatable) [default: {", ".join(MANIFEST_PYRAMIDS)}].')
-def gbfs_manifest_backfill(min_bins: int, env_name: str, max_keys: int | None, dry_run: bool, pyramids: tuple[str, ...]) -> None:
-	done = 0
-	for pyramid in pyramids or MANIFEST_PYRAMIDS:
-		s = _registry_post(env_name, {'op': 'manifest_status', 'pyramid': pyramid})
-		candidates = s['unfilled'] + s['stale']
-		todo = [k for k in candidates if _key_shard_bins(k) >= min_bins]
-		err(f'{pyramid}: {len(todo)} to fill ({len(s["unfilled"])} unfilled, {len(s["stale"])} stale, {len(candidates) - len(todo)} below --min-bins {min_bins})')
-		for key in todo:
-			if max_keys is not None and done >= max_keys:
-				err(f'stopping at --max {max_keys}')
-				return
-			if dry_run:
-				print(key)
-				continue
-			t0 = time.time()
-			res = _registry_post(env_name, {'op': 'manifest_fill', 'pyramid': pyramid, 'key': key})
-			done += 1
-			if res.get('skipped'):
-				err(f'  skipped {key}: {res["n_rgs"]} RGs < fill floor')
-			else:
-				err(f'  filled {key}: {res["n_rgs"]} RGs in {time.time() - t0:.1f}s')
-	if not dry_run:
-		err(f'{done} keys processed')
 
 
 # ─── cascade tick ───────────────────────────────────────────────────
@@ -1102,7 +944,7 @@ def gbfs_lambda_rebuild(
 
 @gbfs_lambda.command('reconcile', help='Run the registration reconcile locally (laptop → true D1 primary): register expected∩storage shards missing from the registry. Containment for the 2026-07-28 D1 REST split-brain (Lambda-side writes forked).')
 @option('-C', '--config', 'config_name', default='avail-v5', show_default=True, help='Pyramid config basename (also the D1 pyramid name).')
-@option('-f', '--force', is_flag=True, help='Re-register EVERY built shard (expected ∩ storage), not just stranded ones, bumping `written_at` to now — after an in-place rebuild at the same keys, so RG-manifest fills made against the old bytes read as stale.')
+@option('-f', '--force', is_flag=True, help='Re-register EVERY built shard (expected ∩ storage), not just stranded ones, bumping `written_at` to now, e.g. after an in-place rebuild at the same keys.')
 @option('-n', '--dry-run', is_flag=True, help='Print the keys it would (re-)register; no writes.')
 def gbfs_lambda_reconcile(config_name: str, force: bool, dry_run: bool) -> None:
 	# Laptop registry writes go through the prod api worker's D1 binding.
@@ -2055,7 +1897,7 @@ def _engine_sort(config_name: str) -> str:
 	return ','.join(engine_sort_cols(config_name))
 
 
-@gbfs_engine.command('canonicalize', help='Materialize a pyramid\'s `c:` identity-rollup rows (`pyrmts-engine canonicalize`) over every built shard in the range — the P3c pass, re-run after an id-map change or a rebuild. Content-hashed keyTemplate: shards resolve through the prefix\'s build manifest, rewrites land at new keys and append there; follow with `ctbk gbfs engine register` (swap D1 rows to them). Hashless: rewrites in place; follow with `ctbk gbfs lambda reconcile -C <config> -f` (bump `written_at`; else RG-manifest fills describe the old bytes). R2 creds from `R2_RW_*` (else `R2_*`); endpoint from `CLOUDFLARE_ACCOUNT_ID`.')
+@gbfs_engine.command('canonicalize', help='Materialize a pyramid\'s `c:` identity-rollup rows (`pyrmts-engine canonicalize`) over every built shard in the range — the P3c pass, re-run after an id-map change or a rebuild. Content-hashed keyTemplate: shards resolve through the prefix\'s build manifest, rewrites land at new keys and append there; follow with `ctbk gbfs engine register` (swap D1 rows to them). Hashless: rewrites in place; follow with `ctbk gbfs lambda reconcile -C <config> -f` (bumps `written_at`). R2 creds from `R2_RW_*` (else `R2_*`); endpoint from `CLOUDFLARE_ACCOUNT_ID`.')
 @option('-C', '--config', 'config_name', required=True, help='Pyramid config basename under configs/pyramids/ (e.g. rides-start).')
 @option('-g', '--rg-size', type=int, default=None, help='Rewrite row-group size (the build\'s `engine submit -g`; default: the config\'s `defaults.rg_size`, else 2048). pyrmts ≥ 40e0cf2 otherwise reads the shard\'s stamped layout, falling back to its first RG\'s size — wrong for shards a pre-40e0cf2 canonicalize collapsed to one RG.')
 @option('-i', '--index', 'manifest_name', default='manifest.jsonl', show_default=True, help='Manifest object name under the prefix (a content-hashed template resolves shards through it, and appends rewrites to it).')

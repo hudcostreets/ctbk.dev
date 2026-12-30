@@ -38,7 +38,7 @@ Remaining, after a soak:
 
 ## Also to remove (added 2026-12-29)
 
-- **`rg_manifest`**, superseded by the row-group index (`59d544d4`; [`done/rg-manifest.md`](done/rg-manifest.md)): its three D1 tables, the `manifest_*` registry ops (`gbfs/api/src/index.ts`), `rg_manifest.ts` (move `pruneRgRuns` / `storageBuffer` first: `tl.ts` imports them) and `ctbk gbfs manifest`.
+- **`rg_manifest`**, superseded by the row-group index (`59d544d4`; [`done/rg-manifest.md`](done/rg-manifest.md)). Code removed 2026-12-29: `rg_manifest.ts` (`tl.ts` now does its own `dt`-stats row-group pruning), the `manifest_*` registry ops, `ctbk gbfs manifest`, and the `rg_manifest*` side tables in `ctbk gbfs d1 drop`. Remaining, once that api worker is deployed: `DROP TABLE` the three D1 tables (`rg_manifest`, `rg_manifest_fills`, `rg_manifest_schema`; created by hand, never in `gbfs/d1/schema.sql`, so the `d1-schema` check doesn't see them). Needs sign-off.
 - **From [`done/r2-layout.md`](done/r2-layout.md):** the `avail/agg/{h1,d1,mo1}` readers in `gbfs/api/src/totals.ts`, the `gbfs/avail/agg=*` cascade (`gbfs/cascade/wrangler.toml` still runs it every minute), and whatever data those prefixes hold.
 
 - **Superseded `avail-v6` tiles (~100k)**, which the GC would have deleted but which has been off since the 2026-07-28 D1 split (from [`done/cron-r2-d1-ops.md`](done/cron-r2-d1-ops.md)). `D1GcRegistry` reads and deletes over D1 REST, the path that diverged then. A proxy-backed `GcRegistry` (`rows` / `delete_keys` ops on the api's registry proxy) would make re-enabling the GC safe. Deleting the tiles needs sign-off.

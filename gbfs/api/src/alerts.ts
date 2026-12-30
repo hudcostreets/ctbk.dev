@@ -275,7 +275,7 @@ export const DEFAULT_RULES: Rule[] = [
 		description: `Serving D1 under ${D1_SIZE_MAX_GB} GB (10 GB hard cap)`,
 		check: (s) => d1SizeGB(s) > D1_SIZE_MAX_GB,
 		firingText: (s) =>
-			`:warning: *D1 near its size cap* — ${d1SizeGB(s).toFixed(2)} GB of 10 GB (threshold: ${D1_SIZE_MAX_GB} GB); writes fail at the cap — prune (\`ctbk gbfs manifest prune\`) or drop superseded rows`,
+			`:warning: *D1 near its size cap* — ${d1SizeGB(s).toFixed(2)} GB of 10 GB (threshold: ${D1_SIZE_MAX_GB} GB); writes fail at the cap — prune (\`ctbk gbfs rgi prune\`) or drop superseded rows`,
 	},
 	{
 		id: 'health-snapshot-stale',

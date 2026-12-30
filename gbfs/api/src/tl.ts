@@ -19,7 +19,7 @@
  * `written_at` per `(tier, shard_dur, period_start)`; R2 keeps superseded
  * hashed copies), not the D1 registry: `rides-tl` isn't registered there and
  * with `rg_size 32768` its footers are 2–10 KB, so the footer path is one
- * 64 KB range read — no D1 round trip, no `rg_manifest` fill, and no footer
+ * 64 KB range read — no D1 round trip, no row-group index fill, and no footer
  * guard (that exists for 7 MB rides footers). Where the requested tier has
  * no shard (the min-cover's tip: a `1d` tier is absent for the last days of
  * an open month, which `6h@8d` / `3h@4d` / `1h@2d` carry), finer tiers whose
@@ -36,7 +36,6 @@ import { canonBin, chunkRange, chunkSize, frameOf, frameStartMs, originMs, parse
 export { chunkRange, frameOf, frameStartMs, originMs, TL_GENESIS_MS } from '../../../www/src/lib/tlGrid';
 export type { TlBin } from '../../../www/src/lib/tlGrid';
 import { loadCanonMapWith, type CanonMap, type LeafMode } from './canon';
-import { pruneRgRuns, storageBuffer } from './rg_manifest';
 
 export const TL_ANCHORS = ['start', 'end'] as const;
 export type TlAnchor = typeof TL_ANCHORS[number];
@@ -384,6 +383,51 @@ function loadManifest(storage: Storage, prefix: string, anchor: TlAnchor, now: n
 
 export class TlNotFound extends Error {}
 
+/** `AsyncBuffer` over `Storage` byte-range reads (absolute file offsets). */
+function storageBuffer(storage: Storage, key: string, byteLength: number) {
+	return {
+		byteLength,
+		async slice(start: number, end?: number): Promise<ArrayBuffer> {
+			const bytes = await storage.getRange(key, start, end ?? byteLength);
+			return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+		},
+	};
+}
+
+/** A `dt` column statistic as ms; null when absent. */
+function statMs(v: unknown): number | null {
+	if (typeof v === 'bigint') return Number(v);
+	if (typeof v === 'number') return v;
+	if (v instanceof Date) return v.getTime();
+	return null;
+}
+
+/** Row ranges of the runs of consecutive row groups whose `dt` statistics can
+ *  hold a row in `[fromMs, toMs)` (a row group without them passes). Each run
+ *  reads as one `parquetReadObjects` row range. */
+function dtRuns(metadata: FileMetaData, fromMs: number, toMs: number): { rowStart: number; rowEnd: number }[] {
+	const dtIdx = (metadata.row_groups[0]?.columns ?? [])
+		.findIndex((c) => c.meta_data?.path_in_schema.length === 1 && c.meta_data.path_in_schema[0] === 'dt');
+	const runs: { rowStart: number; rowEnd: number }[] = [];
+	let run: { rowStart: number; rowEnd: number } | null = null;
+	let cursor = 0;
+	for (const rg of metadata.row_groups) {
+		const rgStart = cursor;
+		cursor += Number(rg.num_rows);
+		const stats = dtIdx >= 0 ? rg.columns[dtIdx]?.meta_data?.statistics : undefined;
+		const dMin = statMs(stats?.min_value);
+		const dMax = statMs(stats?.max_value);
+		if (dMin !== null && dMax !== null && (dMax < fromMs || dMin >= toMs)) {
+			if (run) { runs.push(run); run = null; }
+			continue;
+		}
+		if (run === null) run = { rowStart: rgStart, rowEnd: cursor };
+		else run.rowEnd = cursor;
+	}
+	if (run) runs.push(run);
+	return runs;
+}
+
 /** Parsed footers (+ file size), per key. Shards are content-hashed
  *  (immutable per key), so entries never go stale; bounded FIFO. */
 const footerCache = new Map<string, Promise<{ metadata: FileMetaData; size: number }>>();
@@ -410,7 +454,7 @@ const dtMs = (v: unknown): number => v instanceof Date ? v.getTime() : typeof v 
  *  range (a run's edge RGs straddle it). */
 export async function readShardRows(storage: Storage, read: TlRead): Promise<TlRow[]> {
 	const { metadata, size } = await loadFooter(storage, read.shard);
-	const runs = pruneRgRuns(metadata, { cellCol: 'cell', tokens: [], fromMs: read.from, toMs: read.to });
+	const runs = dtRuns(metadata, read.from, read.to);
 	if (runs.length === 0) return [];
 	const file = storageBuffer(storage, read.shard.key, size);
 	const perRun = await Promise.all(runs.map(({ rowStart, rowEnd }) => parquetReadObjects({
