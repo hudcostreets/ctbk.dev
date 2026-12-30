@@ -2,7 +2,7 @@
  * TSQ hook for the `smg-v1` pyramid: station-minute state histograms
  * (`specs/avail-smg-pyramid.md`). One query shape serves all three
  * selections — the system (`bbox`), one station (`cells=s:<short_name>`),
- * or a `?sel=` set (several `s:` keys): `/api/avail-v3?pyramid=smg-v1&reducer=hist`
+ * or a `?sel=` set (several `s:` keys): `/api/avail?pyramid=smg-v1&reducer=hist`
  * sums the per-state minute counts across the covering cells, so every
  * record is one time bin with an 11-bucket partition of station-minutes.
  *
@@ -41,12 +41,12 @@ export const SMG_GENESIS_S = Date.UTC(2026, 3, 7) / 1000
  *  parity check used, so `/` sums exactly the vocab's station set. */
 export const SYSTEM_BBOX = '40.5,-74.3,41.0,-73.6'
 
-/** Poller v2 cutover. Pre-v2 `stale_feed` is a collection artifact (the old
+/** Poller cutover (to the uncached feed). Earlier `stale_feed` is a collection artifact (the old
  *  poller served CloudFront-cached 1.1 feed), so it measures our instrumentation
  *  rather than station state — hence this is the default lower bound for the
- *  system station-states window (pre-v2 stays reachable via pan / the "All"
+ *  system station-states window (earlier data stays reachable via pan / the "All"
  *  preset; the clamp floor remains `SMG_GENESIS_S`). */
-export const SMG_POLLER_V2_S = Date.UTC(2026, 7, 4) / 1000
+export const SMG_FEED_CUTOVER_S = Date.UTC(2026, 7, 4) / 1000
 
 /** Before heartbeats, a missing snapshot cannot distinguish a missed poll
  *  from a stale feed (`stale_feed` ≡ 0 before this boundary). */
@@ -167,7 +167,7 @@ async function fetchSmgHist(
   toS: number,
   binS: number,
 ): Promise<SmgResult> {
-  const url = new URL(`${API_BASE}/api/avail-v3`)
+  const url = new URL(`${API_BASE}/api/avail`)
   url.searchParams.set('pyramid', 'smg-v1')
   url.searchParams.set('reducer', 'hist')
   if (sel.kind === 'bbox') url.searchParams.set('bbox', sel.bbox)

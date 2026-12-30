@@ -3,7 +3,7 @@
  */
 import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
-  fetchRides, regionCovers, ridesWindow, RIDES_API, STATIONS_REGIONAL, V3_COARSEST_LEVEL, V3_FINEST_LEVEL,
+  fetchRides, regionCovers, ridesWindow, RIDES_API, STATIONS_REGIONAL, S2_COARSEST_LEVEL, S2_FINEST_LEVEL,
   type Anchor, type ApiTarget, type Pyramid, type RegionCovers, type StationsRegional,
 } from './rides'
 import { localToPageHost } from '../lib/apiBase'
@@ -15,10 +15,10 @@ const API_BASE_BY_TARGET: Record<ApiTarget, string> = {
   dev: import.meta.env.VITE_API_BASE_DEV ?? RIDES_API.dev,
 }
 
-/** v3 region covers (`regionCovers`) from `stations-regional.json`, computed once per page. */
-export function useRegionCoversV3(enabled: boolean = true): UseQueryResult<RegionCovers> {
+/** Region covers (`regionCovers`) from `stations-regional.json`, computed once per page. */
+export function useRegionCovers(enabled: boolean = true): UseQueryResult<RegionCovers> {
   return useQuery<RegionCovers>({
-    queryKey: ['region-covers', 's2', V3_FINEST_LEVEL, V3_COARSEST_LEVEL],
+    queryKey: ['region-covers', 's2', S2_FINEST_LEVEL, S2_COARSEST_LEVEL],
     enabled,
     staleTime: Infinity,
     queryFn: async () => {
@@ -29,7 +29,7 @@ export function useRegionCoversV3(enabled: boolean = true): UseQueryResult<Regio
   })
 }
 
-interface UseRidesV1Args {
+interface UseRidesArgs {
   /** Inclusive start; defaults to data start (2013-06). */
   from?: Date
   /** Exclusive end; defaults to "now + 1mo" so the current incomplete month
@@ -49,21 +49,21 @@ interface UseRidesV1Args {
   api?: ApiTarget
 }
 
-export function useRidesV1({
+export function useRides({
   from,
   to,
   anchor = 'start',
   regions,
   pyramid = 'rides',
   api = 'prod',
-}: UseRidesV1Args = {}): UseQueryResult<ProcessedRow[]> {
+}: UseRidesArgs = {}): UseQueryResult<ProcessedRow[]> {
   const apiBase = API_BASE_BY_TARGET[api]
   const { fromIso, toIso } = ridesWindow(from, to)
   // Region covers: live minimalCover (mixed res + exclude) computed from
-  // stations-regional.json at FE startup, cached by TSQ. v5 sends the
-  // same raw-S2 covers; the worker translates them to the station
-  // vocabulary (`v5UserCover`).
-  const minCovers = useRegionCoversV3()
+  // stations-regional.json at FE startup, cached by TSQ. It sends
+  // raw-S2 covers; the worker translates them to the station
+  // vocabulary (`vocabUserCover`).
+  const minCovers = useRegionCovers()
   const covers = minCovers.data
   // Until the covers are in, the query is disabled: `isPending`, not `isLoading`. If they fail, it runs anyway, to
   // fail with their error instead of pending forever.

@@ -13,8 +13,8 @@ import { chartSubtitle } from './subtitle'
 import { buildTraces, type BuildTracesResult, type ProcessedRow } from './ymrgtb-traces'
 
 /** `Docking` is per-station-only, irrelevant on the system page. */
-export type StackByV2 = Exclude<StackBy, 'Docking'>
-const StackByV2QueryStrings: [StackByV2, string][] = [
+export type HomeStackBy = Exclude<StackBy, 'Docking'>
+const HomeStackByQueryStrings: [HomeStackBy, string][] = [
   ['None', 'n'],
   ['Region', 'r'],
   ['Gender', 'g'],
@@ -25,7 +25,7 @@ const StackByV2QueryStrings: [StackByV2, string][] = [
 /** The chart's URL params, by key. */
 export const homeParams = {
   y: codeParam<YAxis>('Rides', YAxisQueryStrings),
-  s: codeParam<StackByV2>('None', StackByV2QueryStrings),
+  s: codeParam<HomeStackBy>('None', HomeStackByQueryStrings),
   pct: boolParam,
   r: codesParam(Regions, RegionQueryStrings),
   u: codesParam(UserTypes, UserTypeQueryStrings),
@@ -37,7 +37,7 @@ export const homeParams = {
 
 export interface HomeChartState {
   yAxis: YAxis
-  stackBy: StackByV2
+  stackBy: HomeStackBy
   stackRelative: boolean
   regions: Region[]
   userTypes: UserType[]

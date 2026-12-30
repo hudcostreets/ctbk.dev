@@ -7,7 +7,7 @@
 
 export interface DbgReq {
   at: number            // epoch ms
-  path: string          // e.g. /api/avail-v3
+  path: string          // e.g. /api/avail
   params: string        // abbreviated query string
   ms: number            // client-observed wall time
   status: number        // 0 = network error

@@ -13,10 +13,10 @@
  * retired stations) is selected — a retired leaf blocks its vocab
  * ancestors, which is why area-shaped selections still cost `s:`
  * fan-out (region/bbox serving instead uses geographic wanted,
- * `v5UserCover`).
+ * `vocabUserCover`).
  *
  * The Cover dropdown also has a raw-S2 `minimalCover` (± green/red)
- * row: the same uniform-L15 computation `useRegionCoversV3` runs to
+ * row: the same uniform-L15 computation `useRegionCovers` runs to
  * build the covers the Home chart sends as `cells=`. Not a
  * hypothetical — see the system note below.
  *
@@ -51,11 +51,11 @@ const REGION_COLOR: Record<Region, string> = {
 }
 
 // Stations land at FINEST before `minimalCover` compacts them, and
-// COARSEST caps the rollup (v3/v5 materialize L10..15).
+// COARSEST caps the rollup (the pyramids materialize L10..15).
 //
-// These deliberately mirror `V3_FINEST_LEVEL`/`V3_COARSEST_LEVEL` in
-// `query/ridesV1.ts`. The raw-S2 row is not a hypothetical: it's the
-// same computation `useRegionCoversV3` runs to build the region covers
+// These deliberately mirror `S2_FINEST_LEVEL`/`S2_COARSEST_LEVEL` in
+// `query/ridesHooks.ts`. The raw-S2 row is not a hypothetical: it's the
+// same computation `useRegionCovers` runs to build the region covers
 // the Home chart sends as `cells=`. Keep them in sync — the row's value
 // is that it shows what the FE actually emits.
 //
@@ -75,7 +75,7 @@ const REGION_COLOR: Record<Region, string> = {
 //     LUC cover is unservable — strictly worse than a lossy one.
 //
 // The lossiness is absorbed downstream and doesn't reach the served
-// terms: `v5UserCover` (`rides_v1.ts:705`) uses the raw cover only as a
+// terms: `vocabUserCover` (`rides.ts:705`) uses the raw cover only as a
 // point-in-set test over the station vocabulary, then re-derives the
 // actual terms via `vocabCover`. Extra stations selected by a fat L15
 // cell are co-located neighbors, which for a *region* cover are in the
@@ -364,7 +364,7 @@ export default function CellsDebug() {
       // bin_budget=4 over 1h → 15min-or-finer bins, so the tip bin is
       // recent (bin_budget=1 picks a 3h tier whose bin may not have
       // closed inside the window → empty records).
-      const availUrl = `${API_BASE}/api/avail-v3?cells=${encodeURIComponent(cells)}&from=${from1h}&to=${to}&bin_budget=4&reducer=mean`
+      const availUrl = `${API_BASE}/api/avail?cells=${encodeURIComponent(cells)}&from=${from1h}&to=${to}&bin_budget=4&reducer=mean`
       const [rides, avail] = await Promise.all([
         fetch(ridesUrl).then((r) => { if (!r.ok) throw new Error(`rides: ${r.status}`); return r.json() }),
         fetch(availUrl).then((r) => { if (!r.ok) throw new Error(`avail: ${r.status}`); return r.json() }),

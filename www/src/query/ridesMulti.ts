@@ -3,7 +3,7 @@
  *
  * Selected stations (short_names) map straight to the pyramid's `s:<sn>`
  * identity rows — the worker passes all-`s:` covers through untranslated
- * (`serveRides`, `gbfs/api/src/rides_v1.ts`). Two parallel fetches (anchor
+ * (`serveRides`, `gbfs/api/src/rides.ts`). Two parallel fetches (anchor
  * start + end) inside one query; records are summed across the response's
  * gender/user_type/bike_type dim rows and merged on `dt` into
  * `{ dtS, starts, ends }` rows for the chart.

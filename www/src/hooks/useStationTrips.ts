@@ -2,7 +2,7 @@
  * Loads per-station monthly trip data from the `rides` pyramid: two
  * `/api/rides?cells=<LUC>` monthly queries (one per anchor → `Docking`),
  * reshaped to `StationTripsRow[]`. (The legacy static-`ymdgtb_cd.json` source
- * was removed once rides-v5 became the default — Phase E.)
+ * was removed once the pyramid became the default.)
  */
 import { useEffect, useState } from 'react'
 import { localToPageHost } from '../lib/apiBase'
@@ -10,8 +10,8 @@ import { localToPageHost } from '../lib/apiBase'
 const API_BASE = localToPageHost(import.meta.env.VITE_API_BASE ?? 'https://ctbk-gbfs-api.hccs-ctbk.workers.dev')
 const STATION_LUC_URL = '/assets/station-luc.json'
 // Rides history starts 2013-06; ~14y × 12mo ≈ 170 monthly bins.
-const V5_FROM = '2013-06-01T00:00:00Z'
-const V5_BIN_BUDGET = 200
+const RIDES_FROM = '2013-06-01T00:00:00Z'
+const RIDES_BIN_BUDGET = 200
 
 export interface StationTripsRow {
   Year: number
@@ -61,18 +61,18 @@ const USER_TYPE_NAME: Record<string, StationTripsRow['User Type']> = {
   Annual: 'Annual', Daily: 'Daily',
 }
 
-async function fetchV5Rows(shortName: string): Promise<StationTripsRow[]> {
+async function fetchTripRows(shortName: string): Promise<StationTripsRow[]> {
   const luc = await loadLuc()
   const entry = luc.by_short_name[shortName]
   if (!entry) {
-    console.warn(`useStationTrips[v5]: no LUC entry for short_name=${shortName}`)
+    console.warn(`useStationTrips: no LUC entry for short_name=${shortName}`)
     return []
   }
   // bbox is a required coarse filter on the endpoint; a small box around
   // the station suffices (the `cells=` predicate does the real work).
   const bbox = [entry.lat - 0.02, entry.lng - 0.02, entry.lat + 0.02, entry.lng + 0.02].join(',')
   // `to` quantized to next-month-start (matches `defaultTo()` in
-  // `query/ridesV1.ts`): a ms-fresh `to` makes every request URL unique,
+  // `query/ridesHooks.ts`): a ms-fresh `to` makes every request URL unique,
   // defeating the worker's CF edge cache entirely. Monthly bins make
   // anything finer meaningless anyway.
   const now = new Date()
@@ -82,9 +82,9 @@ async function fetchV5Rows(shortName: string): Promise<StationTripsRow[]> {
     url.searchParams.set('anchor', anchor)
     url.searchParams.set('cells', entry.cell)
     url.searchParams.set('bbox', bbox)
-    url.searchParams.set('from', V5_FROM)
+    url.searchParams.set('from', RIDES_FROM)
     url.searchParams.set('to', to)
-    url.searchParams.set('bin_budget', String(V5_BIN_BUDGET))
+    url.searchParams.set('bin_budget', String(RIDES_BIN_BUDGET))
     const res = await fetch(url.toString())
     if (!res.ok) throw new Error(`rides [${anchor}]: HTTP ${res.status}`)
     const data = await res.json() as { records: RidesRecord[] }
@@ -121,7 +121,7 @@ export function useStationTrips(shortName: string | null | undefined): {
     setError(null)
 
     const existing = rowsCache.get(shortName)
-    const promise: Promise<StationTripsRow[]> = existing ?? fetchV5Rows(shortName)
+    const promise: Promise<StationTripsRow[]> = existing ?? fetchTripRows(shortName)
     if (!existing) rowsCache.set(shortName, promise)
 
     promise

@@ -47,7 +47,7 @@ const { abs, max, sqrt } = Math
 const NUMERIC_PHYSICAL = new Set(['INT32', 'INT64', 'INT96', 'FLOAT', 'DOUBLE'])
 
 /** `Subscriber`/`Customer` are Citi Bike's wire values; the rest of
- *  ctbk (charts, legends, `USER_TYPE_MAP` in `query/ridesV1.ts`) says
+ *  ctbk (charts, legends, `USER_TYPE_MAP` in `query/ridesHooks.ts`) says
  *  `Annual`/`Daily`. Showing the wire value here made the file viewer
  *  contradict every other surface. */
 const USER_TYPE: Record<string, string> = { Subscriber: 'Annual', Customer: 'Daily' }
@@ -271,7 +271,7 @@ function momentStats(row: Record<string, unknown>, base: string): { n: number; m
 /** GBFS availability columns (`bikes`, `ebikes`, `docks`, `disabled`,
  *  `pending`) hold a JSON value→observation-count map as a string.
  *  Detected structurally rather than by column name, so it survives
- *  schema churn across avail-v3/v5/v6. */
+ *  schema churn across availability pyramids. */
 function parseHistogram(s: string): [number, number][] | null {
   if (s.length < 2 || s[0] !== '{') return null
   let o: unknown

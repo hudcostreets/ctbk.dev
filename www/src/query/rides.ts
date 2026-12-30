@@ -1,6 +1,6 @@
 /**
  * `/api/rides` (pyrmts-geo rides pyramid), framework-free: shared by the page's TSQ hooks
- * (`ridesV1.ts`) and the worker's share cards (`server/home-card.ts`).
+ * (`ridesHooks.ts`) and the worker's share cards (`server/home-card.ts`).
  *
  * Two modes:
  * - `regions` omitted → one system-wide query (bbox = NYC+JC+HOB+buffer).
@@ -34,7 +34,7 @@ export const RIDES_API: Record<ApiTarget, string> = {
   dev: 'https://ctbk-gbfs-api-dev.hccs-ctbk.workers.dev',
 }
 
-interface RidesV1Row {
+interface RidesRow {
   dt: number             // unix ms (bucket start)
   gender: string         // 'unknown' | 'male' | 'female'
   user_type: string      // 'Subscriber' | 'Customer'
@@ -44,8 +44,8 @@ interface RidesV1Row {
   [k: string]: number | string | undefined
 }
 
-interface RidesV1Response {
-  records: RidesV1Row[]
+interface RidesResponse {
+  records: RidesRow[]
   reducer: string
   anchor: Anchor
   plan: {
@@ -63,12 +63,12 @@ type Station = { lat: number; lng: number; region: Region; name?: string }
 export type StationsRegional = Record<string, Station>
 export const STATIONS_REGIONAL = '/assets/stations-regional.json'
 
-/** S2 levels materialized in the v3 pyramid (see `specs/done/rides-pyramid-v3.md`).
+/** S2 levels the region covers span (`specs/done/rides-pyramid-v3.md`).
  *  `finestLevel` = where stations get cell-ified before minimalCover compacts.
  *  `coarsestLevel` = highest the cover is allowed to roll up to (= shallowest
  *  materialized level — going coarser would have no shard to query). */
-export const V3_FINEST_LEVEL = 15
-export const V3_COARSEST_LEVEL = 10
+export const S2_FINEST_LEVEL = 15
+export const S2_COARSEST_LEVEL = 10
 
 /** Citi Bike's `user_type` → ctbk's `User Type`. */
 const USER_TYPE_MAP: Record<string, 'Annual' | 'Daily'> = {
@@ -83,17 +83,17 @@ const GENDER_MAP: Record<string, number> = {
   female: 2,
 }
 
-/** v3 region covers via `s2Index.minimalCover`. For each region R:
- *  - include = stations in R (mapped to leaf cells at `V3_FINEST_LEVEL`)
+/** Region covers via `s2Index.minimalCover`. For each region R:
+ *  - include = stations in R (mapped to leaf cells at `S2_FINEST_LEVEL`)
  *  - system  = ALL stations (across all regions) at the same level
  *  - cover   = minimalCover(...) — mixed-resolution + lineage-disjoint, with
- *              `coarsestLevel = V3_COARSEST_LEVEL` (= shallowest materialized
+ *              `coarsestLevel = S2_COARSEST_LEVEL` (= shallowest materialized
  *              level in the pyramid). Returned as `{ include, exclude }` per
  *              region; the endpoint accepts both via `cells=` + `cells.exclude=`. */
 export function regionCovers(stations: StationsRegional): RegionCovers {
   const leafByStation = Object.values(stations).map((s) => ({
     region: s.region,
-    cell: s2Index.latLngToCell(s.lat, s.lng, V3_FINEST_LEVEL),
+    cell: s2Index.latLngToCell(s.lat, s.lng, S2_FINEST_LEVEL),
   }))
   const system = Array.from(new Set(leafByStation.map((x) => x.cell)))
   const out: RegionCovers = {
@@ -108,7 +108,7 @@ export function regionCovers(stations: StationsRegional): RegionCovers {
     if (include.length === 0) continue
     out[r] = minimalCover(s2Index, include, system, {
       allowSubtraction: true,
-      coarsestLevel: V3_COARSEST_LEVEL,
+      coarsestLevel: S2_COARSEST_LEVEL,
     })
   }
   return out
@@ -132,7 +132,7 @@ export interface FetchRidesArgs {
   pyramid?: Pyramid
 }
 
-/** The request window, as `useRidesV1`'s query key and `fetchRides` use it. */
+/** The request window, as `useRides`'s query key and `fetchRides` use it. */
 export function ridesWindow(from?: Date, to?: Date): { fromIso: string, toIso: string } {
   return {
     fromIso: (from ?? new Date(DATA_START_ISO)).toISOString(),
@@ -174,7 +174,7 @@ export async function fetchRides({ apiBase, from, to, anchor = 'start', regions,
     if (exclude.length) sp.set('cells.exclude', exclude.join(','))
     const res = await fetch(url.toString())
     if (!res.ok) throw new Error(`/api/${pyramid}: HTTP ${res.status}`)
-    const body = (await res.json()) as RidesV1Response
+    const body = (await res.json()) as RidesResponse
     const regionTag: Region = region ?? 'NYC'
     return body.records.map((row) => apiRowToProcessed(row, regionTag))
   }))
@@ -186,7 +186,7 @@ function defaultTo(): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))
 }
 
-export function apiRowToProcessed(row: RidesV1Row, region: Region): ProcessedRow {
+export function apiRowToProcessed(row: RidesRow, region: Region): ProcessedRow {
   const d = new Date(row.dt)
   const year = d.getUTCFullYear()
   const month = d.getUTCMonth() + 1

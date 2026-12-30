@@ -1,10 +1,9 @@
 /**
  * Homepage: system-wide rides chart, powered by `/api/rides`
- * (pyrmts-geo, engine-built `s:`-keyed — `specs/rides-v5.md`) — one
+ * (pyrmts-geo, engine-built `s:`-keyed — `specs/done/rides-v5.md`) — one
  * parallel call per selected region, each passing that region's cell
  * covering as `cells=`. Output rows carry their region tag so
- * `buildTraces` filters/stacks naturally. (rides-v3/v2/v1 predecessors
- * retired; h3 v1/v2 GC'd 2026-08-15, S2 v3 excised 2026-09-13.)
+ * `buildTraces` filters/stacks naturally.
  *
  * `?api=prod` (default) routes against the prod worker, `?api=dev` the
  * dev worker. `?screenshot` hides controls for OG/screenshot
@@ -43,13 +42,13 @@ import {
 } from '../data'
 import { monthToDate } from '../chart/ymrgtb-traces'
 import { buildLayout, monthsXRange } from '../chart/ymrgtb-layout'
-import { useRidesV1 } from '../query/ridesV1'
+import { useRides } from '../query/ridesHooks'
 import type { ApiTarget, Pyramid } from '../query/rides'
 import SmgPanel from '../components/SmgPanel'
 import { BrushProvider } from '../components/smgBrush'
 import { RangeWidthControl, type DurationPreset } from '../components/RangeWidthControl'
 import { SECTION_PARAM } from '../lib/pageSections'
-import { SMG_GENESIS_S, SMG_POLLER_V2_S, SYSTEM_BBOX } from '../query/smg'
+import { SMG_GENESIS_S, SMG_FEED_CUTOVER_S, SYSTEM_BBOX } from '../query/smg'
 import { rangeToUnixSeconds, roundDuration, timeRangeParam } from '../time-range'
 import type { XRange } from 'pltly/svg'
 
@@ -63,11 +62,11 @@ const SMG_RANGE_PRESETS: readonly DurationPreset[] = [
   { label: 'All', ms: 2 * 365 * DAY_MS },
 ]
 const SMG_SYSTEM_SEL = { kind: 'bbox', bbox: SYSTEM_BBOX } as const
-// Default system station-states window: poller-v2 epoch → now (so it grows
+// Default system station-states window: feed cutover → now (so it grows
 // over time instead of a rolling 30d). Latest-anchored, so the duration is
 // baked once at load; the clamp floor stays `SMG_GENESIS_S`, so panning left
-// / the "All" preset still reach pre-v2 (measurement-limited) data.
-const SMG_DEFAULT_DURATION_MS = Date.now() - SMG_POLLER_V2_S * 1000
+// / the "All" preset still reach pre-cutover (measurement-limited) data.
+const SMG_DEFAULT_DURATION_MS = Date.now() - SMG_FEED_CUTOVER_S * 1000
 
 
 export const RideableTypesExample = "/?y=m&s=b&rt=ce&d=2002-"
@@ -154,14 +153,13 @@ export default function Home() {
   // Y-Axis / Toggle / Other action groups. The `?` shortcut to open
   // the ShortcutsModal works without this, but the actions themselves
   // (e.g. press `1` for "1 year" date range) need the registration.
-  // Dropped in the HomeV2 → Home cutover (`a1c21c8f`), restored as part
-  // of #126.
+  // Restored in #126 after a page rewrite (`a1c21c8f`) dropped it.
   useKeyboardShortcuts({
     dateRange,
     setDateRange,
-    // Home uses a narrowed StackByV2 (no 'Docking'); the hook signature
+    // Home uses a narrowed HomeStackBy (no 'Docking'); the hook signature
     // takes the broader StackBy. Safe cast — all hook bindings call
-    // setStackBy with values in StackByV2.
+    // setStackBy with values in HomeStackBy.
     setStackBy: setStackBy as (s: import('../data').StackBy) => void,
     setYAxis,
     setRollingAvgs,
@@ -194,7 +192,7 @@ export default function Home() {
   // by region, the chart still looks identical to a single system-wide
   // query (rows get summed). 3 parallel queries → TSQ caches them
   // independently, so toggling regions off doesn't re-fetch.
-  const { data, isPending, error } = useRidesV1({ regions: Regions, pyramid, api })
+  const { data, isPending, error } = useRides({ regions: Regions, pyramid, api })
   useSectionSpy({
     sections: ['plot', 'map', 'states', 'pipeline'],
     mode: { kind: 'param', key: SECTION_PARAM },

@@ -16,8 +16,8 @@ export const FLAGS = {
     // free); explicit values pin — add a burn-in successor here to
     // sanity-check it from the real chart UI.
     default: 'default' as const,
-    options: ['default', 'avail-v6'] as const,
-    description: 'avail-v3 pyramid (default = worker-resolved)',
+    options: ['default'] as const,
+    description: 'Availability pyramid (default = worker-resolved)',
   },
 } as const satisfies Record<string, FlagDef<string>>
 

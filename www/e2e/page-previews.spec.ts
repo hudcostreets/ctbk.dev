@@ -78,7 +78,7 @@ test('capture readiness waits for the real chart and legacy heading links become
 test('a homepage capture loads only what is inside its frame', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 630 })
   const offFrame: string[] = []
-  page.on('request', request => { if (request.url().includes('/api/avail-v3')) offFrame.push(new URL(request.url()).pathname) })
+  page.on('request', request => { if (request.url().includes('/api/avail')) offFrame.push(new URL(request.url()).pathname) })
   await page.goto('/?__og=1&screenshot')
   await page.waitForFunction(() => document.documentElement.dataset.ogReady === 'true', undefined, { timeout: 30000 })
   expect({ offFrame, map: await page.locator('.maplibregl-canvas').count(), states: await page.locator('[data-smg]').count() }).toEqual({ offFrame: [], map: 0, states: 0 })

@@ -203,7 +203,7 @@ function StationDetailPage() {
     return [Math.max(GENESIS_S, f), t]
   }, [fromS, toS])
 
-  // Availability hook: `/api/avail-v3` for the station's row, at the chosen
+  // Availability hook: `/api/avail` for the station's row, at the chosen
   // (or auto-picked) bin. `liveRefresh` flips on a 60s TSQ refetch interval
   // in Latest mode so newly-polled values bubble in without a manual reload —
   // for windows up to `LIVE_REFRESH_MAX_MS` only: a new minute barely moves a

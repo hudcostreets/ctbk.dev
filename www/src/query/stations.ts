@@ -2,7 +2,7 @@
  * TSQ hooks for the GBFS station API.
  *
  * - `useStationInfo(id)`: one-shot `/info` fetch.
- * - `useStationAvailability(...)`: time-windowed avail data via `/api/avail-v3`
+ * - `useStationAvailability(...)`: time-windowed avail data via `/api/avail`
  *   (the station's `s:<short_name>` row), binned per `binOverrideS` or
  *   `pickAvailBinAuto`.
  */
@@ -73,7 +73,7 @@ export function useStationInfo(id: string | undefined) {
 /** Auto-bin picker for the availability chart: `target_bin = span/viewport`,
  *  rounded UP to the nearest "nice" duration in `NICE_BINS`.
  *
- *  No coarse-window tier floor: the avail-v3 ladder's min-cover keeps file
+ *  No coarse-window tier floor: the pyramid ladder's min-cover keeps file
  *  counts bounded at any (span, bin) combination, so the pixel target alone
  *  decides (the legacy floor forced 1d bins past 30d spans — chunky). The
  *  worker's planner still coarsens the *output* tier if the budget warrants. */
@@ -100,7 +100,7 @@ export function pickAvailBinAuto(spanS: number, viewportPx: number): number {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Per-station availability via `/api/avail-v3` (station-LUC denorm →
+// Per-station availability via `/api/avail` (station-LUC denorm →
 // `s:<short_name>` identity row). See `specs/per-station-luc-v3.md`.
 // ─────────────────────────────────────────────────────────────────────
 
@@ -156,7 +156,7 @@ export function useStationClosures(): UseQueryResult<StationClosures> {
  *  station isn't in the denorm (rare — usually means the station was
  *  decommissioned before the window-union snapshot range, or the LUC
  *  denorm is stale). */
-/** avail-v5 identity key for a GBFS uuid: `s:<short_name>` (drop-LUC
+/** Identity key for a GBFS uuid: `s:<short_name>` (drop-LUC
  *  serving — one identity row per station, no LUC cell indirection). */
 export function stationKeyForUuid(luc: StationLuc | undefined, gbfsId: string | null | undefined): string | null {
   if (!luc || !gbfsId) return null
@@ -171,7 +171,7 @@ export function lucEntryForUuid(luc: StationLuc | undefined, gbfsId: string | nu
   return luc.by_short_name[shortName] ?? null
 }
 
-interface AvailV3Record {
+interface AvailRecord {
   s2_cell: string
   dt: number  // unix ms (bin start)
   bikes: number
@@ -181,16 +181,16 @@ interface AvailV3Record {
   pending: number
 }
 
-interface AvailV3Response {
-  records: AvailV3Record[]
+interface AvailResponse {
+  records: AvailRecord[]
   reducer: string
   plan: { outputTier: string; outputBin: string; outputRes: number; outputCells: string[] }
 }
 
-/** Reshape `/api/avail-v3` wide records into per-bin `AvailabilityRow`s
+/** Reshape `/api/avail` wide records into per-bin `AvailabilityRow`s
  *  the chart consumes. */
-function availV3RowsToAvailabilityRows(
-  records: AvailV3Record[],
+function availRowsToAvailabilityRows(
+  records: AvailRecord[],
   stationId: string,
 ): AvailabilityRow[] {
   return records
@@ -222,19 +222,18 @@ export function durationToS(dur: string | undefined): number | null {
   return Number(m[1]) * mult
 }
 
-const stationAvailV3Key = (gbfsId: string, fromS: number, toS: number, binBudget: number, pyramid: string) =>
-  ['station-avail-v5', gbfsId, fromS, toS, `bb${binBudget}`, pyramid] as const
+const stationAvailKey = (gbfsId: string, fromS: number, toS: number, binBudget: number, pyramid: string) =>
+  ['station-avail', gbfsId, fromS, toS, `bb${binBudget}`, pyramid] as const
 /** Bins the window asks the planner for, at a `binS`-wide bin. */
 const availBinBudget = (fromS: number, toS: number, binS: number) => Math.max(1, Math.ceil((toS - fromS) / binS))
 
-const stationAvailV3Fn = async (
+const stationAvailFn = async (
   gbfsId: string, sKey: string, fromS: number, toS: number, binBudget: number, capacityHint: number | null, pyramid: string,
 ): Promise<StationRangeResponse & { binS: number }> => {
   const fromIso = new Date(fromS * 1000).toISOString()
   const toIso   = new Date(toS   * 1000).toISOString()
-  const url = new URL(`${API_BASE}/api/avail-v3`)
-  // avail-v5 identity row (`s:<short_name>`) — fixes the LUC re-key
-  // drift that leaves many stations' current cells empty in avail-v3.
+  const url = new URL(`${API_BASE}/api/avail`)
+  // Identity row (`s:<short_name>`), immune to LUC re-key drift.
   url.searchParams.set('cells', sKey)
   // `availPyramid` flag: 'default' omits the param (worker resolves
   // `DEFAULT_PYRAMID`); explicit values pin a pyramid.
@@ -244,8 +243,8 @@ const stationAvailV3Fn = async (
   url.searchParams.set('bin_budget', String(binBudget))
   url.searchParams.set('reducer', 'mean')
   const res = await dbgFetch(url.toString())
-  if (!res.ok) throw new Error(`avail-v3: HTTP ${res.status}`)
-  const data = await res.json() as AvailV3Response
+  if (!res.ok) throw new Error(`/api/avail: HTTP ${res.status}`)
+  const data = await res.json() as AvailResponse
   // The planner reports the bin it actually served (`outputBin`, a pyrmts
   // Duration like '1h' / '30min' / '3d') — it may be coarser than
   // span/budget when a coarse tier satisfies the budget. Fall back to the
@@ -258,13 +257,13 @@ const stationAvailV3Fn = async (
     to: toS,
     capacity: capacityHint,
     last_polled_at: null,
-    rows: availV3RowsToAvailabilityRows(data.records, gbfsId),
+    rows: availRowsToAvailabilityRows(data.records, gbfsId),
     binS,
   }
 }
 
-/** Per-station avail via avail-v3. Looks up the station's short name in the
- *  LUC denorm and queries `/api/avail-v3?cells=s:<short_name>`. `liveRefresh`
+/** Per-station avail via `/api/avail`. Looks up the station's short name in the
+ *  LUC denorm and queries `/api/avail?cells=s:<short_name>`. `liveRefresh`
  *  enables a 60s refetch interval (Latest mode). */
 export function useStationAvailability(
   gbfsId: string | null | undefined,
@@ -281,9 +280,9 @@ export function useStationAvailability(
   const binS = binOverrideS ?? pickAvailBinAuto(toS - fromS, viewportPx)
   const binBudget = availBinBudget(fromS, toS, binS)
   return useQuery<StationRangeResponse & { binS: number }>({
-    queryKey: stationAvailV3Key(gbfsId ?? '', fromS, toS, binBudget, pyramid),
+    queryKey: stationAvailKey(gbfsId ?? '', fromS, toS, binBudget, pyramid),
     enabled: !!gbfsId && !!sKey,
-    queryFn: () => stationAvailV3Fn(gbfsId!, sKey!, fromS, toS, binBudget, capacityHint, pyramid),
+    queryFn: () => stationAvailFn(gbfsId!, sKey!, fromS, toS, binBudget, capacityHint, pyramid),
     // Keep stale data ONLY when the station_id hasn't changed (i.e. the user
     // toggled range/bin on the same station). On cross-station nav, drop to
     // `undefined` so the chart shows a spinner instead of the previous
@@ -323,8 +322,8 @@ export async function prefetchStationDetail(
   if (!gbfsId || !sKey) return
   const binBudget = availBinBudget(fromS, toS, binS)
   await qc.prefetchQuery({
-    queryKey: stationAvailV3Key(gbfsId, fromS, toS, binBudget, pyramid),
-    queryFn: () => stationAvailV3Fn(gbfsId, sKey, fromS, toS, binBudget, info?.capacity ?? null, pyramid),
+    queryKey: stationAvailKey(gbfsId, fromS, toS, binBudget, pyramid),
+    queryFn: () => stationAvailFn(gbfsId, sKey, fromS, toS, binBudget, info?.capacity ?? null, pyramid),
   })
 }
 

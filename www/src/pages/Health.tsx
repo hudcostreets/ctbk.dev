@@ -448,8 +448,7 @@ function PyramidsSection({ pyramids, defaultPyramid }: { pyramids: PyramidsHealt
   }
   // Prod-default pyramid full-size; non-default pyramids collapse into
   // <details> — burn-in successors ABOVE the primary (they're what's
-  // coming next), legacy below. Version ordering rides the lexical name
-  // ('avail-v6' < 'avail-v7').
+  // coming next), legacy below, in lexical name order.
   const dflt = defaultPyramid ?? 'avail-v6'
   const primary = pyramids.find((p) => p.name === dflt)
   const successors = pyramids.filter((p) => p.name > dflt).sort((a, b) => b.name.localeCompare(a.name))

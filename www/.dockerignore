@@ -307,9 +307,9 @@
 !src/query/rideAnimation.test.ts
 !src/query/rideAnimation.ts
 !src/query/rides.ts
+!src/query/ridesHooks.ts
 !src/query/ridesMulti.ts
 !src/query/ridesTable.ts
-!src/query/ridesV1.ts
 !src/query/rollups.ts
 !src/query/smg.test.ts
 !src/query/smg.ts
