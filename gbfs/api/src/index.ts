@@ -562,17 +562,13 @@ async function asyncBufferFromR2(
 // avail 1m/2d shard: 5876 GETs → 23, +17% bytes).
 const R2_COALESCE = { maxRunBytes: 32 << 20, maxOverfetchRatio: 0.25 };
 
-/** `/api/avail[/cells]`, and the old `/api/avail-v3[/cells]` it's served under until the FE calling the new path is
- *  live (`specs/deversion-clean-slate.md`). */
-export const AVAIL_ROUTES = new Set(['/api/avail', '/api/avail/cells', '/api/avail-v3', '/api/avail-v3/cells']);
+export const AVAIL_ROUTES = new Set(['/api/avail', '/api/avail/cells']);
 
-/** An avail request's edge-cache URL (before the repair generation is folded in): the canonical path, so the old
- *  path's requests share the new path's entries, and the RESOLVED pyramid, so implicit-default requests rotate to
- *  fresh entries when `DEFAULT_PYRAMID` flips (otherwise the old default's 24h-immutable payloads keep serving under
- *  the unchanged URL). */
+/** An avail request's edge-cache URL (before the repair generation is folded in), with the RESOLVED pyramid, so
+ *  implicit-default requests rotate to fresh entries when `DEFAULT_PYRAMID` flips (otherwise the old default's
+ *  24h-immutable payloads keep serving under the unchanged URL). */
 export function availCacheUrl(url: URL, defaultPyramid: string = DEFAULT_PYRAMID): URL {
 	const cacheUrl = new URL(url.toString());
-	cacheUrl.pathname = url.pathname.endsWith('/cells') ? '/api/avail/cells' : '/api/avail';
 	if (!cacheUrl.searchParams.has('pyramid')) cacheUrl.searchParams.set('pyramid', defaultPyramid);
 	return cacheUrl;
 }
@@ -1258,9 +1254,7 @@ const handlers = {
 		// /api/avail[/cells] — pyrmts-geo serving (unified min-cover ladder,
 		// S2-keyed at levels 10..15; inventory-driven planning). Supports
 		// `cells=`+`cells.exclude=` station-set covers (same contract as
-		// `/api/rides`). See `specs/done/avail-pyramid-v3-s2.md`. `/api/avail-v3`
-		// is the old path, served until the FE that calls `/api/avail` is
-		// live (`specs/deversion-clean-slate.md`).
+		// `/api/rides`). See `specs/done/avail-pyramid-v3-s2.md`.
 		//
 		// Edge cache: mirrors the rides-* / totals pattern — past-only
 		// windows are immutable (min-cover consolidation supersedes tiles
