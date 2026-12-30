@@ -89,7 +89,7 @@ const DEFAULT_TARGET_PX_PER_BIN = 3
 // See `specs/multiscale-timeseries-backend.md` § "Worker query API".
 // -----------------------------------------------------------------------------
 
-export type TotalsKind = 'trips' | 'availability'
+export type TotalsKind = 'trips'
 export type TotalsScope = 'stations' | 'regions' | 'all'
 export type TotalsMetric = 'count' | 'duration_s'
 

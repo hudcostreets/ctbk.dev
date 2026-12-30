@@ -226,7 +226,7 @@ describe('routing: input validation 4xx — no R2 calls', () => {
 		expect(calls).toEqual([]);
 	});
 
-	it('bin= for kind=trips → 400 (only valid for availability)', async () => {
+	it('bin= for kind=trips → 400', async () => {
 		const { status, calls } = await totals({
 			kind: 'trips', from: Y2025, to: FEB1_2025, 'filter.short_name': 'HB101', bin: 3600,
 		});

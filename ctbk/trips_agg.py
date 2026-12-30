@@ -1,7 +1,7 @@
 """Multi-scale sum-monoid aggregator for trips data (v2).
 
-Per `specs/trips-agg.md` — the trips-side analog of `ctbk avail_agg`,
-v2-aligned with calendar-anchored big files + per-station row-group pruning.
+Per `specs/trips-agg.md`: v2-aligned with calendar-anchored big files +
+per-station row-group pruning.
 
 Pyramid:
 
@@ -81,7 +81,7 @@ SORT_COLS = ['short_name', 'dt', 'side', 'region', 'gender', 'user_type', 'ridea
 HOUR_S = 3600
 DAY_S = 86400
 
-# Row-group sizing: ~10 stations per rg (matches `ctbk/avail_agg.py`'s
+# Row-group sizing: ~10 stations per rg (matches `ctbk/avail_raw_day.py`'s
 # `_write_sorted_parquet`). Per-station queries decode 10× the minimum
 # but avoid footer-bloat from 1-rg-per-station.
 STATIONS_PER_RG = 10

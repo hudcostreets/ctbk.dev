@@ -12,10 +12,8 @@
  *                                        (trips + availability). See planQuery() below.
  *   GET /api/totals?kind=&metric=&from=&to=&scope=[&dims=][&filter.short_name=]
  *                  [&filter.region=][&filter.side=]
- *                                      — windowed totals for monoid-aggregable
- *                                        metrics. trips path implemented; availability
- *                                        returns 501 pending histogram-schema EDA.
- *                                        See ./totals.ts.
+ *                                      — windowed trip totals for monoid-aggregable
+ *                                        metrics. See ./totals.ts.
  *   GET /api/rides?station=&from=&to=&page=&pageSize=&sortBy=&sortDir=
  *                  [&counterpart=&side=]
  *                                      — paginated raw-rides table per station
@@ -494,29 +492,17 @@ import {
 	type Side,
 } from './planQuery';
 import { binAndAggregate } from './bin';
-import { rowGroupBatches } from './row_group_batches';
 import { listExpectedShards, type Pyramid } from 'pyrmts';
 import {
-	AVAIL_RAW_PROJECTION,
 	aggregateTotals,
-	availFinalize,
-	availFold,
-	availRawDayKey,
-	daysIn,
-	decadesIn,
 	parseTotalsParams,
-	pickAvailAggTier,
 	pickTripsAggTier,
-	projectionForAvailTotals,
 	tripsAggKeys,
 	tripsTotalsFallbackPaths,
 	type AggTier,
-	type AvailAggTier,
-	type AvailHistRow,
 	type TotalsParams,
 	type TotalsResponse,
 } from './totals';
-import { monthsInDashed } from './planQuery';
 import { R2Store } from '@rdub/file-tree/stores/r2';
 import { createHandlers } from '@rdub/file-tree/server';
 import { computeAndStoreHealthSnapshot, publicHealthSnapshot, readCachedHealthSnapshot, refreshHealthInventory, shouldRefreshHealthInventory } from './health';
@@ -604,9 +590,9 @@ async function readR2Parquet(
 /**
  * Read one parquet from R2, returning ONLY rows where the given id-column
  * matches any of the given filter values. Uses parquet row-group min/max
- * stats on the id-column to skip non-matching row groups (avail-agg sorts
- * by `(station_id, ...)`, trips-agg by `(short_name, ...)`; see
- * specs/multiscale-timeseries-v2.md §Storage layout).
+ * stats on the id-column to skip non-matching row groups (trips-agg sorts
+ * by `(short_name, ...)`; see specs/multiscale-timeseries-v2.md §Storage
+ * layout).
  *
  * Returns `null` if the object doesn't exist. Empty array if it exists but
  * no matching rows.
@@ -676,44 +662,6 @@ async function readR2ParquetStationPruned(
 		}
 	}
 	return out;
-}
-
-/**
- * Read one parquet from R2 into `fold`, without ever holding the whole file
- * as JS objects: station-filtered reads are rg-pruned (few rows); unfiltered
- * reads fold `FOLD_BATCH_ROWS` rows (whole row groups) at a time. A month's
- * `avail/agg/d1` file is ~3.7M rows ≈ 790MB of decoded objects — far past the
- * 128MB isolate cap, which 503'd every unfiltered daily-bin query. Returns
- * false if the object doesn't exist.
- */
-const FOLD_BATCH_ROWS = 50_000;
-async function readAndFold(
-	r2: R2Bucket,
-	key: string,
-	stationFilter: string[] | null,
-	columns: string[],
-	fold: (rows: Record<string, unknown>[]) => void,
-): Promise<boolean> {
-	if (stationFilter) {
-		const rows = await readR2ParquetStationPruned(r2, key, stationFilter, columns);
-		if (rows === null) return false;
-		if (rows.length > 0) fold(rows);
-		return true;
-	}
-	const file = await asyncBufferFromR2(r2, key);
-	if (!file) return false;
-	const { parquetMetadataAsync, parquetReadObjects } = await import('hyparquet');
-	const metadata = await parquetMetadataAsync(file);
-	for (const { rowStart, rowEnd } of rowGroupBatches(metadata.row_groups.map((rg) => Number(rg.num_rows)), FOLD_BATCH_ROWS)) {
-		const rows = await parquetReadObjects({ file, metadata, rowStart, rowEnd, columns, ...R2_COALESCE }) as Record<string, unknown>[];
-		for (const r of rows) {
-			for (const k of Object.keys(r)) {
-				if (typeof r[k] === 'bigint') r[k] = Number(r[k]);
-			}
-		}
-		fold(rows);
-	}
-	return true;
 }
 
 /** Parse and validate `/api/query` params; throws on invalid input. */
@@ -874,242 +822,6 @@ async function executeTotalsQuery(
 	const rows = aggregateTotals(merged, p, synthesizeCount);
 	return { kind: p.kind, metric: p.metric, scope: p.scope, tier: fallback.tier, rows };
 }
-
-/**
- * Convert a stream of per-minute poll rows (`AvailRow[]`) into the long-format
- * histogram rows (`AvailHistRow[]`) that `availFold` consumes. Each input row
- * yields 5 output rows (one per metric); each cell carries `minutes=1`.
- *
- * Used to stitch raw, per-minute data from in-progress periods (today's h1
- * shards + WAL JSONs) into the same `availFold` pipeline that consumes closed-
- * day h1-agg parquets — so the answer for any window is identical regardless
- * of whether the agg file existed.
- */
-function pollRowsToHistRows(rows: AvailRow[]): AvailHistRow[] {
-	const out: AvailHistRow[] = [];
-	for (const r of rows) {
-		out.push({ dt: r.ts, station_id: r.station_id, metric: 'bikes',    state: r.num_bikes_available,  minutes: 1 });
-		out.push({ dt: r.ts, station_id: r.station_id, metric: 'ebikes',   state: r.num_ebikes_available, minutes: 1 });
-		out.push({ dt: r.ts, station_id: r.station_id, metric: 'docks',    state: r.num_docks_available,  minutes: 1 });
-		out.push({ dt: r.ts, station_id: r.station_id, metric: 'disabled', state: r.num_bikes_disabled,   minutes: 1 });
-		out.push({ dt: r.ts, station_id: r.station_id, metric: 'pending',  state: r.num_docks_disabled,   minutes: 1 });
-	}
-	return out;
-}
-
-/** Enumerate UTC days (YYYY-MM-DD) of the calendar month identified by ym
- *  (YYYY-MM). Used by the avail-tier resolver to roll up an in-progress month
- *  from per-day h1 sources. */
-function daysInMonth(ym: string): string[] {
-	const y = parseInt(ym.slice(0, 4), 10);
-	const m = parseInt(ym.slice(5, 7), 10);
-	const days: string[] = [];
-	for (let d = 1; d <= 31; d++) {
-		const dt = new Date(Date.UTC(y, m - 1, d));
-		if (dt.getUTCMonth() !== m - 1) break;  // d overflowed past last day of month
-		days.push(`${y}-${pad2(m)}-${pad2(d)}`);
-	}
-	return days;
-}
-
-/** Enumerate YYYY-MM strings for all 12 calendar months of `year`. */
-function monthsInYear(year: number): string[] {
-	const out: string[] = [];
-	for (let m = 1; m <= 12; m++) out.push(`${year}-${pad2(m)}`);
-	return out;
-}
-
-/**
- * Stitch one in-progress UTC day's per-minute poll data into the running
- * histogram `groups`. Sources (in `getStationDay`'s priority order) are
- * h1 raw shards for closed hours + WAL JSONs for the current incomplete
- * hour — same path that serves `/api/stations/:id/range?date=…` for today.
- *
- * Per-station — relies on `stationFilter` being non-empty. (Multi-station
- * stitch over thousands of stations would require a different approach;
- * the FE only hits this path with a single station_id today.)
- */
-async function stitchInProgressDay(
-	r2: R2Bucket,
-	date: string,
-	stationFilter: string[],
-	p: TotalsParams,
-	groups: Map<string, ReturnType<typeof initGroupsType>>,
-): Promise<void> {
-	const dayResults = await Promise.all(
-		stationFilter.map((sid) => getStationDay(r2, sid, date)),
-	);
-	for (const rows of dayResults) {
-		const hist = pollRowsToHistRows(rows as unknown as AvailRow[]);
-		availFold(hist, p, groups as never);
-	}
-}
-
-/**
- * Resolve one period (raw day / h1 day / d1 month / mo1 decade) into the
- * running histogram `groups`, transparently falling through to finer tiers
- * when the agg file for an in-progress period doesn't exist yet.
- *
- *   raw | period = YYYY-MM-DD: try `gbfs/avail/raw/day/<date>.parquet`
- *       | (per-poll bundle for sub-hour binning). If missing and past:
- *       | fall back to 24 h1 raw shards. If period == today: stitch via
- *       | `stitchInProgressDay`.
- *
- *   h1  | period = YYYY-MM-DD: try `avail/agg/h1/<date>.parquet`. If missing
- *       | and date == today (UTC): stitch raw via `stitchInProgressDay`.
- *       | If missing and date is past: silently skip (true backfill gap).
- *
- *   d1  | period = YYYY-MM: try `avail/agg/d1/<ym>.parquet`. If missing and
- *       | ym is the current calendar month: recurse h1 over each day of the
- *       | month up through today. If missing and past: skip.
- *
- *   mo1 | period = YYYY (decade-aligned, e.g. "2020"): try
- *       | `avail/agg/mo1/<decade>.parquet`. If missing and decade contains
- *       | the current year: recurse d1 over months in the in-progress year.
- *       | If missing and past: skip.
- *
- * Coarser tiers fall through to the next-finer one only when needed; closed
- * past periods read one agg file and stop. The total file count for a typical
- * "last 7d at 1h bins" query is ≤ 7, all h1.
- */
-async function resolveAvailTier(
-	r2: R2Bucket,
-	tier: AvailAggTier,
-	period: string,
-	stationFilter: string[] | null,
-	p: TotalsParams,
-	groups: Map<string, ReturnType<typeof initGroupsType>>,
-	now: Date = new Date(),
-): Promise<void> {
-	if (tier === 'raw') {
-		const today = now.toISOString().slice(0, 10);
-		if (period === today) {
-			if (stationFilter) await stitchInProgressDay(r2, period, stationFilter, p, groups);
-			// else: multi-station stitch would require iterating all stations; deferred.
-			return;
-		}
-		const rawProj = AVAIL_RAW_PROJECTION as string[];
-		const foldPolls = (rows: Record<string, unknown>[]) =>
-			availFold(pollRowsToHistRows(rows as unknown as AvailRow[]), p, groups as never);
-		if (await readAndFold(r2, availRawDayKey(period), stationFilter, rawProj, foldPolls)) return;
-		// /day raw missing for a closed day → backfill gap. Fall back to the
-		// 24 h1 raw shards (built by the per-hour compactor before /day raw
-		// existed). Idempotent vs. /day raw — same poll rows. Unfiltered reads
-		// go one shard at a time (bounded heap); filtered ones are rg-pruned.
-		const hourKeys = Array.from({ length: 24 }, (_, h) => `gbfs/avail/h1/${period}/${pad2(h)}.parquet`);
-		if (stationFilter) {
-			await Promise.all(hourKeys.map((k) => readAndFold(r2, k, stationFilter, rawProj, foldPolls)));
-		} else {
-			for (const k of hourKeys) await readAndFold(r2, k, null, rawProj, foldPolls);
-		}
-		return;
-	}
-
-	const projection = projectionForAvailTotals(p);
-	const key =
-		tier === 'h1'  ? `avail/agg/h1/${period}.parquet` :
-		tier === 'd1'  ? `avail/agg/d1/${period}.parquet` :
-		                 `avail/agg/mo1/${period}.parquet`;
-	const foldHist = (rows: Record<string, unknown>[]) => availFold(rows as unknown as AvailHistRow[], p, groups as never);
-	if (await readAndFold(r2, key, stationFilter, projection, foldHist)) return;
-
-	// Agg file missing. Fall through to finer tier IFF this period is in-progress.
-	const today = now.toISOString().slice(0, 10);
-	const currentYm = today.slice(0, 7);
-	const currentYear = parseInt(today.slice(0, 4), 10);
-
-	if (tier === 'h1') {
-		if (period === today) {
-			if (stationFilter) await stitchInProgressDay(r2, period, stationFilter, p, groups);
-			// else: multi-station stitch would require iterating all stations; deferred.
-		}
-		return;
-	}
-
-	if (tier === 'd1') {
-		if (period !== currentYm) return;  // past month with backfill gap
-		const days = daysInMonth(period).filter((d) => d <= today);
-		await Promise.all(days.map((d) => resolveAvailTier(r2, 'h1', d, stationFilter, p, groups, now)));
-		return;
-	}
-
-	// mo1
-	const decade = parseInt(period, 10);
-	if (currentYear < decade || currentYear >= decade + 10) return;  // past decade
-	// In-progress decade: roll up from d1 for each year in [decade, currentYear].
-	// Closed years (< currentYear) should already be in the missing mo1 file —
-	// but since the file is missing, fall through and read each year's d1.
-	const months: string[] = [];
-	for (let y = decade; y <= currentYear; y++) {
-		for (const ym of monthsInYear(y)) {
-			if (ym <= currentYm) months.push(ym);
-		}
-	}
-	await Promise.all(months.map((ym) => resolveAvailTier(r2, 'd1', ym, stationFilter, p, groups, now)));
-}
-
-/**
- * Execute an `/api/totals` request (availability path).
- *
- * Multi-tier read with transparent stitching for in-progress periods (today,
- * current calendar month, current decade): when the agg file doesn't exist
- * yet, fall through to the next-finer tier — recursively, all the way down
- * to per-minute polls (h1 raw shards + WAL JSONs) for today.
- *
- * Streaming fold avoids holding all parsed rows in JS-object form at once
- * — h1 daily shards can be ~3.5M rows over a 7-day window which OOMs the
- * Worker at the 128MB cap. Per-group histogram state is bounded by
- * (n_stations × n_distinct_states) per metric — typically <5000 entries
- * even at a year-wide query.
- *
- * For station-filtered queries, parquet reads use row-group pruning on the
- * `(station_id, …)`-sorted layout (~1 station per row group → ~few KB
- * decoded per file). Without a station filter, reads are sequential to
- * keep peak heap bounded by one file at a time.
- */
-async function executeAvailTotalsQuery(
-	r2: R2Bucket,
-	p: TotalsParams,
-): Promise<TotalsResponse> {
-	const tier = pickAvailAggTier(p.fromS, p.toS, p.binS);
-	const groups = new Map<string, ReturnType<typeof initGroupsType>>();
-	const stationFilter = p.filterStationId?.length ? p.filterStationId : null;
-	const now = new Date();
-
-	// Periods to resolve, at the picked tier's natural granularity.
-	const periods: string[] =
-		tier === 'raw' ? daysIn(p.fromS, p.toS) :
-		tier === 'h1'  ? daysIn(p.fromS, p.toS) :
-		tier === 'd1'  ? monthsInDashed(p.fromS, p.toS) :
-		                 decadesIn(p.fromS, p.toS);
-
-	if (stationFilter) {
-		// Parallelize station-filtered (rg-pruned) reads.
-		const CONCURRENCY = 6;
-		let next = 0;
-		async function worker() {
-			while (true) {
-				const i = next++;
-				if (i >= periods.length) return;
-				await resolveAvailTier(r2, tier, periods[i], stationFilter, p, groups, now);
-			}
-		}
-		await Promise.all(Array.from({ length: Math.min(CONCURRENCY, periods.length) }, worker));
-	} else {
-		// Sequential: full-file scans need bounded peak heap.
-		for (const period of periods) {
-			await resolveAvailTier(r2, tier, period, null, p, groups, now);
-		}
-	}
-
-	const rows = availFinalize(groups as never, p);
-	return { kind: p.kind, metric: p.metric, scope: p.scope, tier, rows };
-}
-
-// Type-helper for the `groups` map; avoids importing the `AvailAcc` interface
-// (it's an internal type of totals.ts). The actual shape is `Map<string,
-// {key, dimVals, hist}>` — only used as an opaque accumulator here.
-function initGroupsType(): never { throw new Error('not callable'); }
 
 /** Columns to project from parquet for `/api/totals`. Keeps R2 byte-scan
  *  small. `dt` + scope key + dim columns + sum-monoid metric columns. */
@@ -1515,9 +1227,8 @@ const handlers = {
 		// Edge cache: mirrors the rides-* / totals pattern — past-only
 		// windows are immutable (min-cover consolidation supersedes tiles
 		// but never changes the aggregates they roll up to) → 24h; windows
-		// touching now get 60s (cron write slack). This is the default
-		// station-chart path since the `availSrc=v3` flip, so repeat loads
-		// go from ~1.3 s to ~edge-cache-instant.
+		// touching now get 60s (cron write slack). This is the station-chart
+		// path, so repeat loads go from ~1.3 s to ~edge-cache-instant.
 		if (url.pathname === '/api/avail-v3' || url.pathname === '/api/avail-v3/cells') {
 			const cellsRoute = url.pathname.endsWith('/cells');
 			const tStart = performance.now();
@@ -1739,9 +1450,7 @@ const handlers = {
 			}, env);
 		}
 
-		// /api/totals — windowed totals over monoid-aggregable metrics. trips path
-		// only for now; availability returns 501 pending histogram-schema EDA
-		// (see specs/multiscale-timeseries-backend.md § "Open EDA").
+		// /api/totals — windowed trip totals over monoid-aggregable metrics.
 		if (url.pathname === '/api/totals') {
 			let p: TotalsParams;
 			try {
@@ -1750,9 +1459,8 @@ const handlers = {
 				return errorResponse(err.message ?? 'invalid query', 400, env);
 			}
 			// Explicit edge cache: Workers don't auto-cache their generated
-			// responses, but the avail-totals path is expensive (~7s for a
-			// 7-day station query). With a 60s TTL, the first user pays the
-			// cost; everyone else sees ~10ms.
+			// responses. With a 60s TTL, the first user pays the cost;
+			// everyone else sees ~10ms.
 			const cache = caches.default;
 			const cacheKey = new Request(url.toString(), { method: 'GET' });
 			const hit = await cache.match(cacheKey);
@@ -1761,13 +1469,7 @@ const handlers = {
 				headers.set('X-Cache', 'HIT');
 				return new Response(hit.body, { status: hit.status, headers });
 			}
-			// NOTE: the availability arm is legacy/zero-traffic since the FE's
-			// `availSrc=v3` default flip (station charts hit `/api/avail-v3`
-			// directly). Kept serving for stale bundles / external callers;
-			// slated for removal in the phase-3 cleanup once traffic is nil.
-			const result = p.kind === 'availability'
-				? await executeAvailTotalsQuery(env.R2, p)
-				: await executeTotalsQuery(env.R2, p);
+			const result = await executeTotalsQuery(env.R2, p);
 			// Closed-window responses are immutable: underlying parquet shards
 			// for any (from, to) entirely in the past don't change. Cache them
 			// for 24h on both browser and edge — repeat loads / pan-into-window
@@ -2010,7 +1712,7 @@ const handlers = {
 		if (url.pathname.startsWith('/api/files/')) {
 			const handlers = createHandlers(
 				R2Store(env.R2, {
-					prefixes: ['gbfs/', 'avail/', 'avail-v6/', 'smg-v1/', 'rides/', 'stations/', 'normalized/'],
+					prefixes: ['gbfs/', 'avail-v6/', 'smg-v1/', 'rides/', 'stations/', 'normalized/'],
 					publicBaseUrl: env.R2_PUBLIC_BASE_URL,
 					presign: {
 						endpoint: env.R2_S3_ENDPOINT,

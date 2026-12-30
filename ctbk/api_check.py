@@ -278,19 +278,6 @@ def stations_slugs(c: Ctx) -> str:
 	return f'{len(stations)} stations'
 
 
-def totals_avail(c: Ctx) -> str:
-	"""System availability totals over a closed week: non-empty, sampled,
-	bins inside the window."""
-	frm, to = 1789000000, 1789600000
-	rows = c.get('/api/totals', kind='availability', metric='all', scope='all', bin='3600', **{'from': str(frm), 'to': str(to)})['rows']
-	if not rows:
-		raise CheckFailed('no rows')
-	bad = [r['dt'] for r in rows if not (frm * 1000 <= r['dt'] < to * 1000 or frm <= r['dt'] < to) or r.get('sample_count', 0) <= 0]
-	if bad:
-		raise CheckFailed(f'{len(bad)} row(s) out of window or unsampled, e.g. {bad[:3]}')
-	return f'{len(rows)} rows'
-
-
 CHECKS: dict[str, Callable[[Ctx], str]] = {
 	'rides-start-monthly': rides_monthly('start', '2024-01-01', '2025-07-01'),
 	'rides-end-monthly': rides_monthly('end', '2021-01-01', '2023-01-01'),
@@ -304,7 +291,6 @@ CHECKS: dict[str, Callable[[Ctx], str]] = {
 	'smg-hist': smg_hist,
 	'station-info': station_info,
 	'stations-slugs': stations_slugs,
-	'totals-avail': totals_avail,
 }
 
 

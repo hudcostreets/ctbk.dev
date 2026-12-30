@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from ctbk.avail_agg import RAW_COLS, read_raw_day
+from ctbk.avail_raw_day import RAW_COLS, read_raw_day
 
 DATE = '2026-07-15'
 

@@ -4,15 +4,6 @@ import { createContext, ReactNode, useCallback, useContext, useMemo, useState } 
 // typed `useFlag(name)`. Each entry is a literal-tuple so TS infers the
 // value type from `options`.
 export const FLAGS = {
-  availSrc: {
-    // 'v3' = avail-v3 min-cover pyramid via the inventory-driven planner
-    // (pyrmts `ffc72db`); ~1.3s chart XHR vs ~3-5s on the legacy
-    // 'totals' path. 'totals' remains as the escape hatch
-    // (`?availSrc=totals`) until #108 retires the legacy reader.
-    default: 'v3' as const,
-    options: ['totals', 'v3'] as const,
-    description: 'Per-station availability backend',
-  },
   api: {
     default: 'prod' as const,
     options: ['prod', 'dev'] as const,
@@ -56,9 +47,9 @@ const FlagsContext = createContext<FlagsContextType | undefined>(undefined)
 const LS_PREFIX = 'ctbk:flag:'
 const URL_PREFIX = 'flag.'
 
-// Back-compat: bare URL params like `?availSrc=v3` still honored. Drop
+// Back-compat: bare URL params like `?api=dev` still honored. Drop
 // after panel-driven workflow is well-established.
-const BARE_URL_BACK_COMPAT: FlagName[] = ['availSrc', 'api']
+const BARE_URL_BACK_COMPAT: FlagName[] = ['api']
 
 function isDevHost(): boolean {
   if (typeof window === 'undefined') return false

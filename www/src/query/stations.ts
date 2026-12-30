@@ -2,11 +2,11 @@
  * TSQ hooks for the GBFS station API.
  *
  * - `useStationInfo(id)`: one-shot `/info` fetch.
- * - `useStationAvailability(...)`: time-windowed avail data via `/api/totals`,
- *   binned per `binOverrideS` or `pickAvailBinAuto`. Single shape regardless
- *   of window size (the worker handles tier selection: mo1/d1/h1/raw).
+ * - `useStationAvailability(...)`: time-windowed avail data via `/api/avail-v3`
+ *   (the station's `s:<short_name>` row), binned per `binOverrideS` or
+ *   `pickAvailBinAuto`.
  */
-import { keepPreviousData, type QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { type QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useFlag } from '../contexts/FlagsContext'
 import { dbgFetch } from '../lib/dbg'
 import { localToPageHost } from '../lib/apiBase'
@@ -43,10 +43,6 @@ export interface AvailabilityRow {
   is_renting: number
   is_returning: number
   last_reported: number
-  /** Number of source-minute polls aggregated into this row, when row came
-   *  from `/api/totals` (binned). Absent on raw `/range` rows (each row IS
-   *  one minute). Used by the chart's tooltip to label the aggregation. */
-  sample_count?: number
 }
 
 export interface StationRangeResponse {
@@ -74,34 +70,8 @@ export function useStationInfo(id: string | undefined) {
   })
 }
 
-/** One row of binned availability aggregation, returned by
- *  `/api/totals?kind=availability&bin=<seconds>&filter.station_id=<uuid>`.
- *  When the request has `metric=all`, each row also has a `metric` field
- *  identifying which of the 5 metrics (bikes/ebikes/docks/disabled/pending)
- *  this row's stat values belong to. */
-export interface AvailabilityOverviewRow {
-  dt: number               // bin start, unix-s
-  station_id: string
-  metric?: string          // present when request used metric=all
-  sample_count: number     // total minutes-in-state behind the reducer
-  mean?: number            // when agg=mean
-  min?: number             // when agg=min
-  max?: number             // when agg=max
-  p05?: number; p25?: number; p50?: number; p75?: number; p95?: number
-}
-
-export interface AvailabilityOverviewResponse {
-  kind: 'availability'
-  metric: string
-  scope: string
-  tier: string
-  rows: AvailabilityOverviewRow[]
-}
-
 /** Auto-bin picker for the availability chart: `target_bin = span/viewport`,
- *  rounded UP to the nearest "nice" duration in `NICE_BINS`. With the unified
- *  raw tier (sub-hour bins served via `/day raw` bundles + WAL-stitched today)
- *  there's no longer a useRaw fork; sub-hour bins are first-class.
+ *  rounded UP to the nearest "nice" duration in `NICE_BINS`.
  *
  *  No coarse-window tier floor: the avail-v3 ladder's min-cover keeps file
  *  counts bounded at any (span, bin) combination, so the pixel target alone
@@ -129,126 +99,9 @@ export function pickAvailBinAuto(spanS: number, viewportPx: number): number {
   return NICE_BINS.find((n) => n >= target) ?? NICE_BINS[NICE_BINS.length - 1]
 }
 
-/** Reshape `/api/totals?metric=all` rows (one per (dt, station, metric))
- *  into per-bin `AvailabilityRow`s the chart consumes. */
-function totalsRowsToAvailabilityRows(
-  rows: AvailabilityOverviewRow[],
-): AvailabilityRow[] {
-  const byDt = new Map<number, AvailabilityRow>()
-  for (const r of rows) {
-    const key = r.dt
-    let row = byDt.get(key)
-    if (!row) {
-      row = {
-        // Use bin-start dt as the single time field; chart's `polled_at`
-        // is just rendered as the x-axis value, no semantic dependency.
-        polled_at: key,
-        ts: key,
-        station_id: r.station_id,
-        num_bikes_available: 0,
-        num_ebikes_available: 0,
-        num_docks_available: 0,
-        num_bikes_disabled: 0,
-        num_docks_disabled: 0,
-        is_installed: 1,
-        is_renting: 1,
-        is_returning: 1,
-        last_reported: key,
-        sample_count: r.sample_count,
-      }
-      byDt.set(key, row)
-    }
-    // Per-metric `sample_count` is the same per (dt, station) — keep the max
-    // in case a later metric row carries it but an earlier one didn't.
-    if (r.sample_count != null && (row.sample_count == null || r.sample_count > row.sample_count)) {
-      row.sample_count = r.sample_count
-    }
-    const v = r.mean ?? 0
-    switch (r.metric) {
-      case 'bikes':    row.num_bikes_available  = v; break
-      case 'ebikes':   row.num_ebikes_available = v; break
-      case 'docks':    row.num_docks_available  = v; break
-      case 'disabled': row.num_bikes_disabled   = v; break
-      case 'pending':  row.num_docks_disabled   = v; break
-    }
-  }
-  return Array.from(byDt.values()).sort((a, b) => a.polled_at - b.polled_at)
-}
-
-/** Availability hook. Always calls `/api/totals?metric=all` regardless of
- *  window or bin — the unified raw tier serves sub-hour bins via `/day raw`
- *  bundles + WAL stitching for today. No useRaw fork.
- *
- *  `liveRefresh` enables a 60s refetch interval (for "Latest" mode where
- *  newly-arrived polls should appear without a manual reload). Worker
- *  stitches today's WAL into in-progress bins, so a refetch returns rows
- *  through `now`. */
-const stationAvailKey = (gbfsId: string, fromS: number, toS: number, binS: number) =>
-  ['station-avail', gbfsId, fromS, toS, `bin${binS}`] as const
-
-const stationAvailFn = async (
-  gbfsId: string, fromS: number, toS: number, binS: number, capacityHint: number | null,
-): Promise<StationRangeResponse & { binS: number }> => {
-  const url = new URL(`${API_BASE}/api/totals`)
-  url.searchParams.set('kind', 'availability')
-  url.searchParams.set('metric', 'all')
-  url.searchParams.set('scope', 'stations')
-  url.searchParams.set('from', String(fromS))
-  url.searchParams.set('to', String(toS))
-  url.searchParams.set('filter.station_id', gbfsId)
-  url.searchParams.set('agg', 'mean')
-  url.searchParams.set('bin', String(binS))
-  const res = await dbgFetch(url.toString())
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = await res.json() as { rows: AvailabilityOverviewRow[] }
-  return {
-    station_id: gbfsId,
-    from: fromS,
-    to: toS,
-    capacity: capacityHint,
-    last_polled_at: null,
-    rows: totalsRowsToAvailabilityRows(data.rows),
-    binS,
-  }
-}
-
-export function useStationAvailability(
-  gbfsId: string | null | undefined,  // canonical UUID — required for /totals
-  fromS: number,
-  toS: number,
-  viewportPx: number,
-  capacityHint: number | null,
-  /** Manual bin override in seconds. When undefined, falls back to
-   *  `pickAvailBinAuto`'s auto choice. */
-  binOverrideS?: number,
-  liveRefresh: boolean = false,
-) {
-  const binS = binOverrideS ?? pickAvailBinAuto(toS - fromS, viewportPx)
-  return useQuery<StationRangeResponse & { binS: number }>({
-    queryKey: stationAvailKey(gbfsId ?? '', fromS, toS, binS),
-    enabled: !!gbfsId,
-    queryFn: () => stationAvailFn(gbfsId!, fromS, toS, binS, capacityHint),
-    // Keep stale data ONLY when the station_id hasn't changed (i.e. the user
-    // toggled range/bin on the same station). On cross-station nav, drop to
-    // `undefined` so the chart shows a spinner instead of the previous
-    // station's data — which is misleading when the new station has different
-    // capacity / activity profile.
-    placeholderData: (prev, prevQuery) => {
-      if (!prev || !prevQuery) return undefined
-      const prevGbfsId = (prevQuery.queryKey as readonly unknown[])[1]
-      return prevGbfsId === gbfsId ? prev : undefined
-    },
-    refetchInterval: liveRefresh ? 60_000 : false,
-  })
-}
-
 // ─────────────────────────────────────────────────────────────────────
-// avail-v3 path (per-station via station-LUC denorm)
-//
-// See `specs/per-station-luc-v3.md`. Once the avail-v3 backfill on `e`
-// completes with the LUC-anchored builder, these hooks replace
-// `useStationAvailability` / `useAvailabilityOverview` as the per-station
-// query path. The legacy `/api/totals` path is then deleted.
+// Per-station availability via `/api/avail-v3` (station-LUC denorm →
+// `s:<short_name>` identity row). See `specs/per-station-luc-v3.md`.
 // ─────────────────────────────────────────────────────────────────────
 
 interface StationLucEntry {
@@ -265,19 +118,21 @@ export interface StationLuc {
 }
 
 const STATION_LUC_URL = '/assets/station-luc.json' as const
+const stationLucKey = ['station-luc'] as const
+const stationLucFn = async (): Promise<StationLuc> => {
+  const res = await fetch(STATION_LUC_URL)
+  if (!res.ok) throw new Error(`station-luc: HTTP ${res.status}`)
+  return res.json()
+}
 
 /** Fetch the station-LUC denorm once (TSQ infinite-stale). The file is
  *  built by `ctbk station-luc-build` and shipped both as a Git-tracked
  *  static asset and to R2. ~400 KB. */
 export function useStationLuc(): UseQueryResult<StationLuc> {
   return useQuery<StationLuc>({
-    queryKey: ['station-luc'],
+    queryKey: stationLucKey,
     staleTime: Infinity,
-    queryFn: async () => {
-      const res = await fetch(STATION_LUC_URL)
-      if (!res.ok) throw new Error(`station-luc: HTTP ${res.status}`)
-      return res.json()
-    },
+    queryFn: stationLucFn,
   })
 }
 
@@ -369,6 +224,8 @@ export function durationToS(dur: string | undefined): number | null {
 
 const stationAvailV3Key = (gbfsId: string, fromS: number, toS: number, binBudget: number, pyramid: string) =>
   ['station-avail-v5', gbfsId, fromS, toS, `bb${binBudget}`, pyramid] as const
+/** Bins the window asks the planner for, at a `binS`-wide bin. */
+const availBinBudget = (fromS: number, toS: number, binS: number) => Math.max(1, Math.ceil((toS - fromS) / binS))
 
 const stationAvailV3Fn = async (
   gbfsId: string, sKey: string, fromS: number, toS: number, binBudget: number, capacityHint: number | null, pyramid: string,
@@ -406,10 +263,10 @@ const stationAvailV3Fn = async (
   }
 }
 
-/** Per-station avail via avail-v3. Looks up the station's LUC cell from
- *  the denorm and queries `/api/avail-v3?cells=<luc>`. Returns the same
- *  shape as `useStationAvailability` so callers can swap. */
-export function useStationAvailabilityV3(
+/** Per-station avail via avail-v3. Looks up the station's short name in the
+ *  LUC denorm and queries `/api/avail-v3?cells=s:<short_name>`. `liveRefresh`
+ *  enables a 60s refetch interval (Latest mode). */
+export function useStationAvailability(
   gbfsId: string | null | undefined,
   fromS: number,
   toS: number,
@@ -422,11 +279,16 @@ export function useStationAvailabilityV3(
   const sKey = stationKeyForUuid(lucQ.data, gbfsId)
   const pyramid = useFlag('availPyramid')
   const binS = binOverrideS ?? pickAvailBinAuto(toS - fromS, viewportPx)
-  const binBudget = Math.max(1, Math.ceil((toS - fromS) / binS))
+  const binBudget = availBinBudget(fromS, toS, binS)
   return useQuery<StationRangeResponse & { binS: number }>({
     queryKey: stationAvailV3Key(gbfsId ?? '', fromS, toS, binBudget, pyramid),
     enabled: !!gbfsId && !!sKey,
     queryFn: () => stationAvailV3Fn(gbfsId!, sKey!, fromS, toS, binBudget, capacityHint, pyramid),
+    // Keep stale data ONLY when the station_id hasn't changed (i.e. the user
+    // toggled range/bin on the same station). On cross-station nav, drop to
+    // `undefined` so the chart shows a spinner instead of the previous
+    // station's data — which is misleading when the new station has different
+    // capacity / activity profile.
     placeholderData: (prev, prevQuery) => {
       if (!prev || !prevQuery) return undefined
       const prevGbfsId = (prevQuery.queryKey as readonly unknown[])[1]
@@ -436,139 +298,33 @@ export function useStationAvailabilityV3(
   })
 }
 
-export type AvailSource = 'totals' | 'v3'
-
-/** Soft-cutover wrapper. Dispatches between the legacy `/api/totals` path
- *  and the new avail-v3 path based on `source`. Both underlying hooks are
- *  always called (with the inactive one nullified via `gbfsId`); React's
- *  rules-of-hooks require stable call order across renders. The returned
- *  query is whichever one is active. */
-export function useStationAvailabilityRouted(
-  source: AvailSource,
-  gbfsId: string | null | undefined,
-  fromS: number,
-  toS: number,
-  viewportPx: number,
-  capacityHint: number | null,
-  binOverrideS?: number,
-  liveRefresh: boolean = false,
-) {
-  const totalsResult = useStationAvailability(
-    source === 'totals' ? gbfsId : null,
-    fromS, toS, viewportPx, capacityHint, binOverrideS, liveRefresh,
-  )
-  const v3Result = useStationAvailabilityV3(
-    source === 'v3' ? gbfsId : null,
-    fromS, toS, viewportPx, capacityHint, binOverrideS, liveRefresh,
-  )
-  return source === 'v3' ? v3Result : totalsResult
-}
-
 /** Warm the cache for a station-detail navigation. Called from map hover
  *  handlers. Idempotent — repeat calls within the cache window are no-ops.
  *  Chains `info` → `avail` so the avail-query keys match the eventual page
- *  request (`gbfs_station_id` is only known after `/info`). */
+ *  request (`gbfs_station_id` is only known after `/info`); `pyramid` is the
+ *  `availPyramid` flag, part of that key. */
 export async function prefetchStationDetail(
   qc: QueryClient,
   slugOrShortName: string,
   fromS: number,
   toS: number,
   binS: number,
+  pyramid: string,
 ): Promise<void> {
-  const info = await qc.fetchQuery({
-    queryKey: stationInfoKey(slugOrShortName),
-    queryFn: () => stationInfoFn(slugOrShortName),
-  })
-  if (!info?.gbfs_station_id) return
+  const [info, luc] = await Promise.all([
+    qc.fetchQuery({
+      queryKey: stationInfoKey(slugOrShortName),
+      queryFn: () => stationInfoFn(slugOrShortName),
+    }),
+    qc.fetchQuery({ queryKey: stationLucKey, queryFn: stationLucFn, staleTime: Infinity }),
+  ])
+  const gbfsId = info?.gbfs_station_id
+  const sKey = stationKeyForUuid(luc, gbfsId)
+  if (!gbfsId || !sKey) return
+  const binBudget = availBinBudget(fromS, toS, binS)
   await qc.prefetchQuery({
-    queryKey: stationAvailKey(info.gbfs_station_id, fromS, toS, binS),
-    queryFn: () => stationAvailFn(info.gbfs_station_id!, fromS, toS, binS, info.capacity ?? null),
-  })
-}
-
-/** Fetch binned availability aggregation for one station. `gbfsId` is the
- *  GBFS UUID (not slug or short_name). Returns `mean` per `binS`-sized bucket
- *  by default; pass `agg='p50'` etc. for percentile reducers. */
-export function useAvailabilityOverview(
-  gbfsId: string | undefined,
-  fromS: number,
-  toS: number,
-  binS: number,
-  metric: 'bikes' | 'ebikes' | 'docks' | 'disabled' | 'pending' = 'bikes',
-  agg: 'mean' | 'min' | 'max' | 'p05' | 'p25' | 'p50' | 'p75' | 'p95' = 'mean',
-) {
-  return useQuery<AvailabilityOverviewResponse>({
-    queryKey: ['availability-overview', gbfsId, fromS, toS, binS, metric, agg],
-    enabled: !!gbfsId && fromS < toS && binS >= 3600,
-    queryFn: async () => {
-      const url = new URL(`${API_BASE}/api/totals`)
-      url.searchParams.set('kind', 'availability')
-      url.searchParams.set('metric', metric)
-      url.searchParams.set('scope', 'stations')
-      url.searchParams.set('from', String(fromS))
-      url.searchParams.set('to', String(toS))
-      url.searchParams.set('filter.station_id', gbfsId!)
-      url.searchParams.set('agg', agg)
-      url.searchParams.set('bin', String(binS))
-      const res = await dbgFetch(url.toString())
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return res.json()
-    },
-    placeholderData: keepPreviousData,
-  })
-}
-
-/** avail-v3 sibling of `useAvailabilityOverview`. Looks up the station's
- *  LUC cell from the denorm and queries `/api/avail-v3` with the
- *  requested reducer; extracts just the requested metric's column.
- *  Returns the same `AvailabilityOverviewResponse` shape so callers can
- *  swap in place. */
-export function useAvailabilityOverviewV3(
-  gbfsId: string | undefined,
-  fromS: number,
-  toS: number,
-  binS: number,
-  metric: 'bikes' | 'ebikes' | 'docks' | 'disabled' | 'pending' = 'bikes',
-  agg: 'mean' | 'min' | 'max' | 'p05' | 'p25' | 'p50' | 'p75' | 'p95' = 'mean',
-) {
-  const lucQ = useStationLuc()
-  const sKey = stationKeyForUuid(lucQ.data, gbfsId)
-  const pyramid = useFlag('availPyramid')
-  const binBudget = Math.max(1, Math.ceil((toS - fromS) / binS))
-  return useQuery<AvailabilityOverviewResponse>({
-    queryKey: ['availability-overview-v5', gbfsId, fromS, toS, binS, metric, agg, pyramid],
-    enabled: !!gbfsId && !!sKey && fromS < toS && binS >= 3600,
-    queryFn: async () => {
-      const fromIso = new Date(fromS * 1000).toISOString()
-      const toIso   = new Date(toS   * 1000).toISOString()
-      const url = new URL(`${API_BASE}/api/avail-v3`)
-      url.searchParams.set('cells', sKey!)
-      if (pyramid !== 'default') url.searchParams.set('pyramid', pyramid)
-      url.searchParams.set('from', fromIso)
-      url.searchParams.set('to', toIso)
-      url.searchParams.set('bin_budget', String(binBudget))
-      url.searchParams.set('reducer', agg)
-      const res = await dbgFetch(url.toString())
-      if (!res.ok) throw new Error(`avail-v3: HTTP ${res.status}`)
-      const data = await res.json() as AvailV3Response
-      // Map the wide-format avail-v3 records to the tall AvailabilityOverviewRow
-      // shape, extracting just the requested metric's column.
-      const rows: AvailabilityOverviewRow[] = data.records.map((r) => ({
-        dt: Math.floor(r.dt / 1000),
-        station_id: gbfsId!,
-        metric,
-        sample_count: 0,  // avail-v3 doesn't expose the per-bin source-row count
-        [agg]: (r as unknown as Record<string, number>)[metric],
-      }) as AvailabilityOverviewRow)
-      return {
-        kind: 'availability',
-        metric,
-        scope: 'stations',
-        tier: data.plan.outputTier,
-        rows,
-      }
-    },
-    placeholderData: keepPreviousData,
+    queryKey: stationAvailV3Key(gbfsId, fromS, toS, binBudget, pyramid),
+    queryFn: () => stationAvailV3Fn(gbfsId, sKey, fromS, toS, binBudget, info?.capacity ?? null, pyramid),
   })
 }
 

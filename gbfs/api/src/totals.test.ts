@@ -1,19 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-	aggregateAvailTotals,
 	aggregateTotals,
-	availAggKeys,
-	availHistQuantile,
-	daysIn,
 	decadesIn,
-	estimateAvailStationGroups,
-	AVAIL_MAX_STATION_GROUPS,
 	parseTotalsParams,
-	pickAvailAggTier,
 	pickTripsAggTier,
 	tripsAggKeys,
 	tripsTotalsFallbackPaths,
-	type AvailHistRow,
 	type TotalsParams,
 } from './totals';
 
@@ -45,10 +37,8 @@ describe('parseTotalsParams', () => {
 			scope: 'stations',
 			dims: [],
 			filterShortName: undefined,
-			filterStationId: undefined,
 			filterRegion: undefined,
 			filterSide: undefined,
-			availAgg: undefined,
 		});
 	});
 
@@ -68,16 +58,16 @@ describe('parseTotalsParams', () => {
 			scope: 'regions',
 			dims: ['side', 'user_type'],
 			filterShortName: ['A', 'B', 'C'],
-			filterStationId: undefined,
 			filterRegion: ['nyc', 'jc'],
 			filterSide: 'start',
-			availAgg: undefined,
 		});
 	});
 
 	it('throws on invalid kind', () => {
 		expect(() => parseTotalsParams(base({ kind: 'bogus' })))
-			.toThrow(/kind must be/);
+			.toThrow(new Error("kind must be 'trips' (got bogus)"));
+		expect(() => parseTotalsParams(base({ kind: 'availability' })))
+			.toThrow(new Error("kind must be 'trips' (got availability)"));
 	});
 
 	it('throws on invalid metric', () => {
@@ -111,50 +101,16 @@ describe('parseTotalsParams', () => {
 		}))).toThrow(/invalid from\/to/);
 	});
 
-	it('treats availability kind as parseable but allows arbitrary dims (per spec)', () => {
-		// Availability dim allowlist is TBD; for now we don't validate dim
-		// names for availability (the histogram aggregator just ignores
-		// unknown dims at group time).
-		const p = parseTotalsParams(base({ kind: 'availability', metric: 'bikes', dims: 'whatever' }));
-		expect(p.kind).toBe('availability');
-		expect(p.metric).toBe('bikes');
-		expect(p.dims).toEqual(['whatever']);
+	it('rejects agg= and bin=', () => {
+		expect(() => parseTotalsParams(base({ agg: 'mean' })))
+			.toThrow(new Error('agg= is not supported for kind=trips'));
+		expect(() => parseTotalsParams(base({ bin: '3600' })))
+			.toThrow(new Error('bin= is not supported for kind=trips'));
 	});
 
-	it('availability requires a valid AvailMetric', () => {
-		expect(() => parseTotalsParams(base({ kind: 'availability', metric: 'count' })))
-			.toThrow(/metric must be one of/);
-	});
-
-	it('availability defaults metric to "bikes" if omitted', () => {
-		const params = base({ kind: 'availability' });
-		params.delete('metric');
-		const p = parseTotalsParams(params);
-		expect(p.metric).toBe('bikes');
-		expect(p.availAgg).toBe('mean');
-	});
-
-	it('availability accepts agg= reducer', () => {
-		const p = parseTotalsParams(base({ kind: 'availability', metric: 'docks', agg: 'p50' }));
-		expect(p.availAgg).toBe('p50');
-	});
-
-	it('availability rejects unknown agg= reducer', () => {
-		expect(() => parseTotalsParams(base({ kind: 'availability', metric: 'docks', agg: 'median' })))
-			.toThrow(/agg must be one of/);
-	});
-
-	it('rejects agg= for kind=trips', () => {
-		expect(() => parseTotalsParams(base({ kind: 'trips', agg: 'mean' })))
-			.toThrow(/agg= is only valid for kind=availability/);
-	});
-
-	it('parses filter.station_id (UUIDs) for availability', () => {
-		const p = parseTotalsParams(base({
-			kind: 'availability', metric: 'bikes',
-			'filter.station_id': 'uuid-1,uuid-2',
-		}));
-		expect(p.filterStationId).toEqual(['uuid-1', 'uuid-2']);
+	it('rejects metric=all', () => {
+		expect(() => parseTotalsParams(base({ metric: 'all' })))
+			.toThrow(new Error('metric must be one of count|duration_s|duration_s_sq for kind=trips (got all)'));
 	});
 });
 
@@ -239,16 +195,6 @@ describe('decadesIn', () => {
 		// 2019-12-31 → 2020-01-01 should span both decades.
 		const t = Date.UTC(2019, 11, 31, 23, 0, 0) / 1000;
 		expect(decadesIn(t, T['2024-01-01'])).toEqual(['2010', '2020']);
-	});
-});
-
-describe('daysIn', () => {
-	it('single day window includes that day', () => {
-		expect(daysIn(T['2024-01-01'], T['2024-01-01'])).toEqual(['2024-01-01']);
-	});
-
-	it('multi-day window includes all touched days', () => {
-		expect(daysIn(T['2024-01-01'], T['2024-01-02'])).toEqual(['2024-01-01', '2024-01-02']);
 	});
 });
 
@@ -441,439 +387,5 @@ describe('aggregateTotals', () => {
 
 	it('empty input → empty output', () => {
 		expect(aggregateTotals([], baseParams, true)).toEqual([]);
-	});
-});
-
-describe('availability: pickAvailAggTier', () => {
-	it('span >= 1 year → mo1', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2025-01-01'])).toBe('mo1');
-	});
-	it('span >= 1 month → d1', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-02-01'])).toBe('d1');
-	});
-	it('span < 1 month → h1 (no binS)', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'])).toBe('h1');
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-01'] + 3600)).toBe('h1');
-	});
-	it('binS >= 1mo → mo1', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'], 30 * 86400)).toBe('mo1');
-	});
-	it('binS >= 1d → d1', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'], 86400)).toBe('d1');
-	});
-	it('binS >= 1h → h1', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'], 3600)).toBe('h1');
-	});
-	it('binS < 1h → raw (sub-hour bins read /day raw bundle)', () => {
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'], 60)).toBe('raw');
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'], 300)).toBe('raw');
-		expect(pickAvailAggTier(T['2024-01-01'], T['2024-01-08'], 1800)).toBe('raw');
-	});
-});
-
-describe('availability: availAggKeys', () => {
-	it('mo1 → years', () => {
-		expect(availAggKeys('mo1', T['2024-01-01'], T['2025-06-01'])).toEqual([
-			'avail/agg/mo1/2024.parquet',
-			'avail/agg/mo1/2025.parquet',
-		]);
-	});
-	it('d1 → YYYY-MM months', () => {
-		expect(availAggKeys('d1', T['2024-01-01'], T['2024-03-15'])).toEqual([
-			'avail/agg/d1/2024-01.parquet',
-			'avail/agg/d1/2024-02.parquet',
-			'avail/agg/d1/2024-03.parquet',
-		]);
-	});
-	it('h1 → YYYY-MM-DD days', () => {
-		expect(availAggKeys('h1', T['2024-01-01'], T['2024-01-02'])).toEqual([
-			'avail/agg/h1/2024-01-01.parquet',
-			'avail/agg/h1/2024-01-02.parquet',
-		]);
-	});
-});
-
-describe('availHistQuantile', () => {
-	it('single state → returns that state for any p', () => {
-		expect(availHistQuantile([5], [100], 0)).toBe(5);
-		expect(availHistQuantile([5], [100], 0.5)).toBe(5);
-		expect(availHistQuantile([5], [100], 1)).toBe(5);
-	});
-	it('uniform two-state histogram', () => {
-		// 50 minutes at state=2, 50 at state=8 → median is 2 (lower of the
-		// 50th-percentile sample boundary, since linear-interp lands at the
-		// boundary state).
-		const states = [2, 8], weights = [50, 50];
-		expect(availHistQuantile(states, weights, 0)).toBe(2);
-		expect(availHistQuantile(states, weights, 0.49)).toBe(2);
-		expect(availHistQuantile(states, weights, 1)).toBe(8);
-	});
-	it('matches direct quantile from sample-expanded array', () => {
-		// 3 states with different weights — verify against numpy-equivalent.
-		const states = [0, 5, 10], weights = [10, 30, 60];
-		// Expand to 100 samples: [0]*10 + [5]*30 + [10]*60.
-		// p25 → 25th sample (0-indexed: 24) → 5 (since samples 0-9 are 0,
-		// 10-39 are 5, 40-99 are 10).
-		expect(availHistQuantile(states, weights, 0.25)).toBe(5);
-		expect(availHistQuantile(states, weights, 0.5)).toBe(10);
-		expect(availHistQuantile(states, weights, 0.95)).toBe(10);
-	});
-	it('throws on empty', () => {
-		expect(() => availHistQuantile([], [], 0.5)).toThrow();
-	});
-});
-
-describe('aggregateAvailTotals', () => {
-	const T0 = T['2024-01-01'];
-	const baseAvailParams: TotalsParams = {
-		kind: 'availability', metric: 'bikes',
-		fromS: T0, toS: T0 + 86400,
-		scope: 'stations', dims: [],
-		availAgg: 'mean',
-	};
-
-	it('mean: weighted average across (station, state, minutes) histogram', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', state: 0, minutes: 30 },
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', state: 5, minutes: 30 },
-			{ dt: T0 + 3600, station_id: 'S1', metric: 'bikes', state: 5, minutes: 60 },
-			// other-metric row should be ignored
-			{ dt: T0,        station_id: 'S1', metric: 'docks', state: 99, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseAvailParams);
-		// Total bikes minutes for S1: 30 + 30 + 60 = 120.
-		// Weighted state-mean: (0*30 + 5*30 + 5*60)/120 = 450/120 = 3.75
-		expect(out).toEqual([{ station_id: 'S1', sample_count: 120, mean: 3.75 }]);
-	});
-
-	it('hist reducer: returns merged sparse histogram', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 0, minutes: 10 },
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 3, minutes: 5 },
-			{ dt: T0 + 3600, station_id: 'S1', metric: 'bikes', state: 3, minutes: 7 },
-		];
-		const out = aggregateAvailTotals(rows, { ...baseAvailParams, availAgg: 'hist' });
-		expect(out).toEqual([{
-			station_id: 'S1', sample_count: 22,
-			hist: [{ state: 0, minutes: 10 }, { state: 3, minutes: 12 }],
-		}]);
-	});
-
-	it('min/max reducers', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 1, minutes: 20 },
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 8, minutes: 40 },
-		];
-		expect(aggregateAvailTotals(rows, { ...baseAvailParams, availAgg: 'min' }))
-			.toEqual([{ station_id: 'S1', sample_count: 60, min: 1 }]);
-		expect(aggregateAvailTotals(rows, { ...baseAvailParams, availAgg: 'max' }))
-			.toEqual([{ station_id: 'S1', sample_count: 60, max: 8 }]);
-	});
-
-	it('scope=all collapses all stations into one bucket', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 0, minutes: 60 },
-			{ dt: T0, station_id: 'S2', metric: 'bikes', state: 10, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, { ...baseAvailParams, scope: 'all' });
-		// Mean across 60+60 minutes weighted by state: (0*60 + 10*60)/120 = 5
-		expect(out).toEqual([{ sample_count: 120, mean: 5 }]);
-	});
-
-	it('filter.station_id restricts to listed UUIDs', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 5, minutes: 60 },
-			{ dt: T0, station_id: 'S2', metric: 'bikes', state: 9, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, {
-			...baseAvailParams,
-			filterStationId: ['S2'],
-		});
-		expect(out).toEqual([{ station_id: 'S2', sample_count: 60, mean: 9 }]);
-	});
-
-	it('drops rows outside [fromS, toS]', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0 - 60, station_id: 'S1', metric: 'bikes', state: 99, minutes: 1 },
-			{ dt: T0,      station_id: 'S1', metric: 'bikes', state: 5,  minutes: 60 },
-			{ dt: T0 + 86401, station_id: 'S1', metric: 'bikes', state: 88, minutes: 1 },
-		];
-		const out = aggregateAvailTotals(rows, baseAvailParams);
-		expect(out).toEqual([{ station_id: 'S1', sample_count: 60, mean: 5 }]);
-	});
-
-	it('empty input → empty output', () => {
-		expect(aggregateAvailTotals([], baseAvailParams)).toEqual([]);
-	});
-});
-
-describe('aggregateAvailTotals: bin= time-binning', () => {
-	const T0 = T['2024-01-01']; // 00:00 UTC
-	const HOUR = 3600;
-	const DAY = 86400;
-	const baseBinned = (binS: number): TotalsParams => ({
-		kind: 'availability', metric: 'bikes',
-		fromS: T0, toS: T0 + DAY,
-		scope: 'stations', dims: [],
-		availAgg: 'mean',
-		binS,
-	});
-
-	it('bin=3600 produces one row per (hour-bucket, station_id)', () => {
-		// 3 hours of data: H0 mean=3, H1 mean=5, H2 mean=8
-		const rows: AvailHistRow[] = [
-			{ dt: T0,            station_id: 'S1', metric: 'bikes', state: 3, minutes: 60 },
-			{ dt: T0 + HOUR,     station_id: 'S1', metric: 'bikes', state: 5, minutes: 60 },
-			{ dt: T0 + 2 * HOUR, station_id: 'S1', metric: 'bikes', state: 8, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseBinned(HOUR));
-		expect(out).toEqual([
-			{ dt: T0,            station_id: 'S1', sample_count: 60, mean: 3 },
-			{ dt: T0 + HOUR,     station_id: 'S1', sample_count: 60, mean: 5 },
-			{ dt: T0 + 2 * HOUR, station_id: 'S1', sample_count: 60, mean: 8 },
-		]);
-	});
-
-	it('bin=86400 collapses 24 hourly rows into one daily row per station', () => {
-		const rows: AvailHistRow[] = [];
-		// Two stations, 24 hours each with state=h (hour-of-day) for 60 min.
-		for (const sid of ['S1', 'S2']) {
-			for (let h = 0; h < 24; h++) {
-				rows.push({ dt: T0 + h * HOUR, station_id: sid, metric: 'bikes', state: h, minutes: 60 });
-			}
-		}
-		const out = aggregateAvailTotals(rows, baseBinned(DAY));
-		// Mean of states 0..23 weighted equally = 11.5
-		expect(out).toEqual([
-			{ dt: T0, station_id: 'S1', sample_count: 24 * 60, mean: 11.5 },
-			{ dt: T0, station_id: 'S2', sample_count: 24 * 60, mean: 11.5 },
-		]);
-	});
-
-	it('bin floors dt to the bin boundary (off-bucket dt input)', () => {
-		// Input dts are mid-hour (e.g. h1 sources may have dt at hour-start, but
-		// downstream consumers should not assume input is bin-aligned).
-		const rows: AvailHistRow[] = [
-			{ dt: T0 + 100,        station_id: 'S1', metric: 'bikes', state: 1, minutes: 60 },
-			{ dt: T0 + HOUR + 200, station_id: 'S1', metric: 'bikes', state: 9, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseBinned(HOUR));
-		expect(out.map((r) => r.dt)).toEqual([T0, T0 + HOUR]);
-	});
-
-	it('output sorted by (dt, station_id)', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0 + 2 * HOUR, station_id: 'S2', metric: 'bikes', state: 1, minutes: 60 },
-			{ dt: T0,            station_id: 'S2', metric: 'bikes', state: 1, minutes: 60 },
-			{ dt: T0 + 2 * HOUR, station_id: 'S1', metric: 'bikes', state: 1, minutes: 60 },
-			{ dt: T0,            station_id: 'S1', metric: 'bikes', state: 1, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseBinned(HOUR));
-		expect(out.map((r) => [r.dt, r.station_id])).toEqual([
-			[T0,            'S1'],
-			[T0,            'S2'],
-			[T0 + 2 * HOUR, 'S1'],
-			[T0 + 2 * HOUR, 'S2'],
-		]);
-	});
-
-	it('hist reducer with binning: per-bin merged sparse histograms', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', state: 0, minutes: 30 },
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', state: 5, minutes: 30 },
-			{ dt: T0 + HOUR, station_id: 'S1', metric: 'bikes', state: 5, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, { ...baseBinned(HOUR), availAgg: 'hist' });
-		expect(out).toEqual([
-			{ dt: T0, station_id: 'S1', sample_count: 60, hist: [{ state: 0, minutes: 30 }, { state: 5, minutes: 30 }] },
-			{ dt: T0 + HOUR, station_id: 'S1', sample_count: 60, hist: [{ state: 5, minutes: 60 }] },
-		]);
-	});
-
-	it('window filter still applies after binning', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0 - 60,   station_id: 'S1', metric: 'bikes', state: 99, minutes: 1 },
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', state: 5,  minutes: 60 },
-			{ dt: T0 + HOUR, station_id: 'S1', metric: 'bikes', state: 7,  minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseBinned(HOUR));
-		expect(out).toEqual([
-			{ dt: T0,        station_id: 'S1', sample_count: 60, mean: 5 },
-			{ dt: T0 + HOUR, station_id: 'S1', sample_count: 60, mean: 7 },
-		]);
-	});
-});
-
-describe('aggregateAvailTotals: metric=all', () => {
-	const T0 = T['2024-01-01'];
-	const HOUR = 3600;
-	const baseAll = (extra: Partial<TotalsParams> = {}): TotalsParams => ({
-		kind: 'availability', metric: 'all',
-		fromS: T0, toS: T0 + 86400,
-		scope: 'stations', dims: [],
-		availAgg: 'mean',
-		...extra,
-	});
-
-	it('emits one row per (station, metric) when binS undefined', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes',  state: 5, minutes: 60 },
-			{ dt: T0, station_id: 'S1', metric: 'docks',  state: 19, minutes: 60 },
-			{ dt: T0, station_id: 'S1', metric: 'ebikes', state: 2, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseAll());
-		expect(out).toEqual([
-			{ station_id: 'S1', metric: 'bikes',  sample_count: 60, mean: 5 },
-			{ station_id: 'S1', metric: 'docks',  sample_count: 60, mean: 19 },
-			{ station_id: 'S1', metric: 'ebikes', sample_count: 60, mean: 2 },
-		]);
-	});
-
-	it('emits one row per (bin, station, metric) when binned', () => {
-		const rows: AvailHistRow[] = [
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', state: 5,  minutes: 60 },
-			{ dt: T0,        station_id: 'S1', metric: 'docks', state: 19, minutes: 60 },
-			{ dt: T0 + HOUR, station_id: 'S1', metric: 'bikes', state: 8,  minutes: 60 },
-			{ dt: T0 + HOUR, station_id: 'S1', metric: 'docks', state: 16, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseAll({ binS: HOUR }));
-		expect(out).toEqual([
-			{ dt: T0,        station_id: 'S1', metric: 'bikes', sample_count: 60, mean: 5 },
-			{ dt: T0,        station_id: 'S1', metric: 'docks', sample_count: 60, mean: 19 },
-			{ dt: T0 + HOUR, station_id: 'S1', metric: 'bikes', sample_count: 60, mean: 8 },
-			{ dt: T0 + HOUR, station_id: 'S1', metric: 'docks', sample_count: 60, mean: 16 },
-		]);
-	});
-
-	it('does not filter by metric when all selected', () => {
-		// Mix of all 5 metrics; output should retain all of them.
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes',    state: 5, minutes: 60 },
-			{ dt: T0, station_id: 'S1', metric: 'ebikes',   state: 2, minutes: 60 },
-			{ dt: T0, station_id: 'S1', metric: 'docks',    state: 19, minutes: 60 },
-			{ dt: T0, station_id: 'S1', metric: 'disabled', state: 1, minutes: 60 },
-			{ dt: T0, station_id: 'S1', metric: 'pending',  state: 0, minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseAll());
-		expect(out.map((r) => r.metric).sort()).toEqual(
-			['bikes', 'disabled', 'docks', 'ebikes', 'pending']
-		);
-	});
-
-	it('per-metric histograms are independent', () => {
-		// Verify bikes-rows do NOT contribute to docks-row's hist (would be a bug
-		// in group-keying — same group means histograms cross-pollinate).
-		const rows: AvailHistRow[] = [
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 0,  minutes: 30 },
-			{ dt: T0, station_id: 'S1', metric: 'bikes', state: 10, minutes: 30 },
-			{ dt: T0, station_id: 'S1', metric: 'docks', state: 5,  minutes: 60 },
-		];
-		const out = aggregateAvailTotals(rows, baseAll());
-		const bikes = out.find((r) => r.metric === 'bikes');
-		const docks = out.find((r) => r.metric === 'docks');
-		expect(bikes).toEqual({ station_id: 'S1', metric: 'bikes', sample_count: 60, mean: 5 });
-		expect(docks).toEqual({ station_id: 'S1', metric: 'docks', sample_count: 60, mean: 5 });
-	});
-});
-
-describe('parseTotalsParams: metric=all', () => {
-	it('accepts metric=all for kind=availability', () => {
-		const params = new URLSearchParams({
-			kind: 'availability', metric: 'all', scope: 'stations',
-			from: '1700000000', to: '1700086400',
-		});
-		expect(parseTotalsParams(params).metric).toBe('all');
-	});
-
-	it('rejects metric=all for kind=trips', () => {
-		const params = new URLSearchParams({
-			kind: 'trips', metric: 'all', scope: 'stations',
-			from: '1700000000', to: '1700086400',
-		});
-		expect(() => parseTotalsParams(params)).toThrow();
-	});
-});
-
-describe('parseTotalsParams: bin=', () => {
-	const baseParams = (extra: Record<string, string> = {}) =>
-		new URLSearchParams({
-			kind: 'availability',
-			metric: 'bikes',
-			scope: 'stations',
-			from: '1700000000',
-			to: '1700086400',
-			...extra,
-		});
-
-	it('accepts bin=3600 (1 hour)', () => {
-		const p = parseTotalsParams(baseParams({ bin: '3600' }));
-		expect(p.binS).toBe(3600);
-	});
-
-	it('accepts bin=86400 (1 day)', () => {
-		const p = parseTotalsParams(baseParams({ bin: '86400' }));
-		expect(p.binS).toBe(86400);
-	});
-
-	it('accepts sub-hour bin (routes to raw tier downstream)', () => {
-		const sid = { 'filter.station_id': '00284700-9d22-42ce-8485-113fed9879c1' };
-		expect(parseTotalsParams(baseParams({ bin: '60', ...sid })).binS).toBe(60);
-		expect(parseTotalsParams(baseParams({ bin: '300', ...sid })).binS).toBe(300);
-	});
-
-	it('caps unfiltered scope=stations output (station × bin × metric groups)', () => {
-		const week = { from: '1700000000', to: String(1700000000 + 7 * 86400) };
-		const quarter = { from: '1700000000', to: String(1700000000 + 92 * 86400) };
-		expect(estimateAvailStationGroups(1700000000, 1700000000 + 92 * 86400, 86400, false)).toBe(2600 * 93);
-		expect(parseTotalsParams(baseParams({ bin: '86400', ...quarter })).binS).toBe(86400);
-		expect(() => parseTotalsParams(baseParams({ bin: '3600', ...week }))).toThrow(
-			`too many output rows (~439400 station×bin groups > ${AVAIL_MAX_STATION_GROUPS}): add filter.station_id, use scope=all, a coarser bin, or a shorter range`);
-		expect(() => parseTotalsParams(baseParams({ bin: '86400', metric: 'all', ...quarter }))).toThrow(
-			`too many output rows (~1209000 station×bin×metric groups > ${AVAIL_MAX_STATION_GROUPS}): add filter.station_id, use scope=all, a coarser bin, or a shorter range`);
-		// Filtered or aggregated scopes are bounded by the filter / scope, not capped.
-		expect(parseTotalsParams(baseParams({ bin: '3600', 'filter.station_id': 'x', ...week })).binS).toBe(3600);
-		expect(parseTotalsParams(baseParams({ bin: '3600', scope: 'all', ...week })).binS).toBe(3600);
-	});
-
-	it('rejects non-positive bin', () => {
-		expect(() => parseTotalsParams(baseParams({ bin: '0' }))).toThrow(/positive/);
-		expect(() => parseTotalsParams(baseParams({ bin: '-3600' }))).toThrow(/positive/);
-	});
-
-	it('rejects non-integer bin', () => {
-		expect(() => parseTotalsParams(baseParams({ bin: 'abc' }))).toThrow(/positive/);
-	});
-
-	it('rejects bin= for kind=trips', () => {
-		const params = new URLSearchParams({
-			kind: 'trips', scope: 'stations',
-			from: '1700000000', to: '1700086400', bin: '3600',
-		});
-		expect(() => parseTotalsParams(params)).toThrow(/only valid for kind=availability/);
-	});
-
-	it('omitted bin → binS undefined (whole-window aggregation)', () => {
-		const p = parseTotalsParams(baseParams());
-		expect(p.binS).toBeUndefined();
-	});
-});
-
-describe('pickAvailAggTier with binS', () => {
-	it('binS ≥ MONTH_S → mo1', () => {
-		expect(pickAvailAggTier(0, 86400, 30 * 86400)).toBe('mo1');
-	});
-	it('binS ≥ DAY_S < MONTH_S → d1', () => {
-		expect(pickAvailAggTier(0, 86400, 86400)).toBe('d1');
-	});
-	it('binS < DAY_S → h1', () => {
-		expect(pickAvailAggTier(0, 86400, 3600)).toBe('h1');
-	});
-	it('binS=undefined → falls back to span-based picker', () => {
-		expect(pickAvailAggTier(0, 86400)).toBe('h1'); // small window
-		expect(pickAvailAggTier(0, 365 * 86400)).toBe('mo1'); // big window
-	});
-	it('binS overrides span: small bin + big window → h1', () => {
-		// The user explicitly asked for hourly; honor it even if window is huge.
-		expect(pickAvailAggTier(0, 365 * 86400, 3600)).toBe('h1');
 	});
 });

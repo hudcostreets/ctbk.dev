@@ -7,7 +7,7 @@
 
 Wraps `/api/totals` param assembly, station resolution, and `wrangler`
 deploy/tail/smoke operations, so common debug invocations are one short
-command instead of `python3 -c '...epoch...' && curl '...&filter.station_id=...'`.
+command instead of `python3 -c '...epoch...' && curl '...&filter.short_name=...'`.
 """
 import json
 import os
@@ -34,15 +34,7 @@ def now_s() -> int:
 
 
 _REL_RE = re.compile(r'^([-+])(\d+)([smhdw])$')
-_BIN_RE = re.compile(r'^(\d+)\s*(s|sec|secs?|m|min|mins?|h|hr|hrs?|d|day|days?|w|wk|wks?)$')
 _UNIT_S = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 7 * 86400}
-_BIN_S = {
-    's': 1, 'sec': 1, 'secs': 1,
-    'm': 60, 'min': 60, 'mins': 60,
-    'h': 3600, 'hr': 3600, 'hrs': 3600,
-    'd': 86400, 'day': 86400, 'days': 86400,
-    'w': 604800, 'wk': 604800, 'wks': 604800,
-}
 
 
 def parse_time(s: str) -> int:
@@ -64,17 +56,6 @@ def parse_time(s: str) -> int:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp())
-
-
-def parse_bin(s: str) -> int:
-    """`'5m'` / `'1h'` / `'300'` → seconds."""
-    s = s.strip().lower()
-    if s.isdigit():
-        return int(s)
-    m = _BIN_RE.match(s)
-    if not m:
-        raise click.BadParameter(f"can't parse bin: {s!r}")
-    return int(m.group(1)) * _BIN_S[m.group(2)]
 
 
 def fmt_dt(s: int) -> str:
@@ -112,71 +93,46 @@ def cli(ctx, local, url):
 
 
 @cli.command()
-@click.option('-a', '--agg', default='mean', show_default=True, help='Availability agg: mean|p10|p50|p90|...')
-@click.option('-b', '--bin', 'bin_', help="Bin size: '5m', '1h', '1d', or seconds.")
 @click.option('-d', '--dims', help='Comma-separated dim columns.')
 @click.option('-f', '--from', 'from_', default='-1d', show_default=True, help="Start: 'now', '-7d', ISO, or epoch.")
-@click.option('-k', '--kind', type=click.Choice(['trips', 'availability']), default='availability', show_default=True)
-@click.option('-m', '--metric', help="Default: 'count' (trips) / 'bikes' (avail). Use 'all' for all avail metrics.")
+@click.option('-m', '--metric', type=click.Choice(['count', 'duration_s', 'duration_s_sq']), default='count', show_default=True)
 @click.option('-o', '--output', type=click.Path(dir_okay=False), help='Write full JSON response to FILE.')
 @click.option('-P', '--print-json', is_flag=True, help='Print full JSON response to stdout.')
 @click.option('-r', '--region', help='filter.region (comma-separated).')
 @click.option('-s', '--scope', type=click.Choice(['stations', 'regions', 'all']), default='stations', show_default=True)
-@click.option('-S', '--station', help='Slug / short_name / UUID. Resolved to filter.station_id.')
 @click.option('-t', '--to', default='now', show_default=True, help="End: 'now', '+1h', ISO, or epoch.")
 @click.option('-v', '--verbose', is_flag=True, help='Print full URL.')
 @click.option('--short-name', help='filter.short_name (comma-separated, raw).')
 @click.option('--side', type=click.Choice(['start', 'end']), help='filter.side.')
-@click.option('--station-id', help='filter.station_id (UUID, comma-separated, raw).')
 @click.pass_context
-def totals(ctx, agg, bin_, dims, from_, kind, metric, output, print_json,
-           region, scope, station, to, verbose, short_name, side, station_id):
-    """Hit `/api/totals`."""
+def totals(ctx, dims, from_, metric, output, print_json,
+           region, scope, to, verbose, short_name, side):
+    """Hit `/api/totals` (`kind=trips`)."""
     base = ctx.obj['url']
     from_s = parse_time(from_)
     to_s = parse_time(to)
-    bin_s = parse_bin(bin_) if bin_ else None
-
-    if station:
-        if station_id:
-            raise click.UsageError('-S/--station and --station-id are mutually exclusive')
-        info = resolve_station(base, station, verbose)
-        station_id = info.get('gbfs_station_id')
-        if not station_id:
-            raise click.ClickException(f"station has no gbfs_station_id: {info}")
-        if verbose:
-            err(f'  → station_id={station_id}  short_name={info.get("short_name")}  name={info.get("name")!r}')
-
-    if metric is None:
-        metric = 'count' if kind == 'trips' else 'bikes'
 
     params: dict = {
-        'kind': kind,
+        'kind': 'trips',
         'metric': metric,
         'scope': scope,
         'from': from_s,
         'to': to_s,
     }
-    if bin_s is not None:
-        params['bin'] = bin_s
-    if kind == 'availability':
-        params['agg'] = agg
     if dims:
         params['dims'] = dims
     if region:
         params['filter.region'] = region
     if short_name:
         params['filter.short_name'] = short_name
-    if station_id:
-        params['filter.station_id'] = station_id
     if side:
         params['filter.side'] = side
 
     url = f'{base}/api/totals'
+    url = f'{base}/api/totals'
     if verbose:
         err(f'GET {url}?{urlencode(params)}')
-        err(f'  window: {fmt_dt(from_s)} → {fmt_dt(to_s)} ({(to_s - from_s) / 86400:.2f}d)'
-            + (f', bin={bin_s}s' if bin_s else ''))
+        err(f'  window: {fmt_dt(from_s)} → {fmt_dt(to_s)} ({(to_s - from_s) / 86400:.2f}d)')
 
     r, dt = get_with_timing(url, params)
     cache = r.headers.get('X-Cache', 'MISS')
@@ -234,67 +190,15 @@ def tail(extra):
     subprocess.run(cmd, cwd=API_DIR, check=False)
 
 
-# Default avail-totals smoke matrix. Each entry: (label, from_offset_s, bin_s).
-_AVAIL_MATRIX = [
-    ('1d   × 5m   (raw)', -86400,        300),
-    ('1d   × 1h   (h1) ', -86400,        3600),
-    ('7d   × 5m   (raw)', -7 * 86400,    300),
-    ('7d   × 30m  (raw)', -7 * 86400,    1800),
-    ('14d  × 30m  (raw)', -14 * 86400,   1800),
-    ('14d  × 1h   (h1) ', -14 * 86400,   3600),
-]
-
-
 @cli.command()
-@click.option('-S', '--station', help='Slug / short_name / UUID for /api/totals avail-matrix.')
-@click.option('-s', '--short-name', default='HB101', show_default=True, help='Used by smoke.sh for /api/stations/* probes.')
-@click.option('-T', '--no-totals', is_flag=True, help='Skip /api/totals avail-matrix.')
-@click.option('-X', '--no-stations', is_flag=True, help='Skip smoke.sh /api/stations/* probes.')
+@click.option('-s', '--short-name', default='HB101', show_default=True, help='Station for the /api/stations/* probes.')
 @click.pass_context
-def smoke(ctx, station, short_name, no_totals, no_stations):
-    """Latency matrix: smoke.sh + /api/totals avail-matrix."""
+def smoke(ctx, short_name):
+    """Latency of the `/api/stations/*` probes (`smoke.sh`)."""
     base = ctx.obj['url']
-
-    if not no_stations:
-        err(f'=== /api/stations/{short_name}/* (smoke.sh against {base}) ===')
-        env = {**os.environ, 'API': base, 'STATION': short_name}
-        subprocess.run(['./smoke.sh'], cwd=API_DIR, env=env, check=False)
-
-    if no_totals:
-        return
-    if not station:
-        err('skipping /api/totals matrix (-S/--station required for avail-matrix)')
-        return
-
-    info = resolve_station(base, station, verbose=False)
-    sid = info.get('gbfs_station_id')
-    if not sid:
-        raise click.ClickException(f'station has no gbfs_station_id: {info}')
-    err(f'\n=== /api/totals avail-matrix  station={info.get("short_name")} ({sid}) ===')
-
-    now = now_s()
-    fail = 0
-    for label, off, bin_s in _AVAIL_MATRIX:
-        params = {
-            'kind': 'availability', 'metric': 'all', 'scope': 'stations', 'agg': 'mean',
-            'from': now + off, 'to': now,
-            'filter.station_id': sid, 'bin': bin_s,
-        }
-        r, dt = get_with_timing(f'{base}/api/totals', params)
-        ok = r.status_code == 200
-        tag = 'OK  ' if ok else 'FAIL'
-        if not ok:
-            fail += 1
-        rows = ''
-        if ok:
-            try:
-                rows = f'rows={len(r.json().get("rows", []))}'
-            except Exception:
-                pass
-        print(f'  {tag} {label}  HTTP {r.status_code}  {dt:6.2f}s  {len(r.content):>10,}B  {rows}')
-
-    if fail:
-        sys.exit(1)
+    err(f'=== /api/stations/{short_name}/* (smoke.sh against {base}) ===')
+    env = {**os.environ, 'API': base, 'STATION': short_name}
+    subprocess.run(['./smoke.sh'], cwd=API_DIR, env=env, check=False)
 
 
 if __name__ == '__main__':

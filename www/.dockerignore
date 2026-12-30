@@ -161,7 +161,6 @@
 !src/components/MonthRangePicker.tsx
 !src/components/MultiSelectBar.tsx
 !src/components/OgCapture.tsx
-!src/components/OverviewAvailabilityChart.tsx
 !src/components/PageSectionSpy.tsx
 !src/components/PipelineContext.tsx
 !src/components/PipelineDiagram.tsx

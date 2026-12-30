@@ -25,8 +25,7 @@ import { useStationTrips } from '../hooks/useStationTrips'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   pickAvailBinAuto, prefetchStationDetail,
-  useStationClosures, useStationInfo, useStationAvailabilityRouted,
-  type AvailSource,
+  useStationClosures, useStationInfo, useStationAvailability,
 } from '../query/stations'
 import { useRollupQuery, type Side } from '../query/rollups'
 import {
@@ -192,7 +191,7 @@ function StationDetailPage() {
   // render in the edges as the user drags.
   //
   // Buffer factor: 0.5 for raw /range (≤24h) — generous, since we want
-  // smooth drag-pan in minute-resolution data. 0.1 for binned /totals
+  // smooth drag-pan in minute-resolution data. 0.1 for binned windows
   // (>24h) — the edge cache (60s TTL) handles refetches across drag, and
   // a generous buffer would tip us into reading more h1 daily shards than
   // the Worker can chew through in time. Default 7d view → ~7.7d buffered
@@ -204,12 +203,12 @@ function StationDetailPage() {
     return [Math.max(GENESIS_S, f), t]
   }, [fromS, toS])
 
-  // Availability hook: always calls `/api/totals?metric=all&bin=…`. Worker
-  // routes the request through the right tier (mo1/d1/h1/raw) for the chosen
-  // bin. `liveRefresh` flips on a 60s TSQ refetch interval in Latest mode so
-  // newly-polled values bubble in without a manual reload — for windows up to
-  // `LIVE_REFRESH_MAX_MS` only: a new minute barely moves a wider chart, and
-  // refetching (and redrawing) a year of bins every minute stalls phones.
+  // Availability hook: `/api/avail-v3` for the station's row, at the chosen
+  // (or auto-picked) bin. `liveRefresh` flips on a 60s TSQ refetch interval
+  // in Latest mode so newly-polled values bubble in without a manual reload —
+  // for windows up to `LIVE_REFRESH_MAX_MS` only: a new minute barely moves a
+  // wider chart, and refetching (and redrawing) a year of bins every minute
+  // stalls phones.
   //
   // `availViewportPx` is the *chart container's* width, observed via
   // `ResizeObserver` on `chartContainerRef`. Used by `pickAvailBinAuto` to
@@ -229,14 +228,7 @@ function StationDetailPage() {
     ro.observe(chartContainerRef.current)
     return () => ro.disconnect()
   }, [])
-  // Per-station avail backend. Sourced from FlagsContext: `totals`
-  // default (legacy `/api/totals` — fresh-to-minute via v1 cascade),
-  // `v3` for the LUC-anchored S2 pyramid layout (#106) with mixed-tier
-  // tail coverage. Open the flags panel (cmd+shift+f) to flip; URL
-  // override remains `?flag.availSrc=v3` (or back-compat `?availSrc=v3`).
-  const availSrc: AvailSource = useFlag('availSrc')
-  const rangeQuery = useStationAvailabilityRouted(
-    availSrc,
+  const rangeQuery = useStationAvailability(
     info?.gbfs_station_id, bufFromS, bufToS, availViewportPx, info?.capacity ?? null,
     binMs > 0 ? Math.floor(binMs / 1000) : undefined,
     isLatestMode && rangeDuration <= LIVE_REFRESH_MAX_MS,
@@ -262,12 +254,13 @@ function StationDetailPage() {
   // page's query keys exactly — the click navigates and `useStationAvailability`
   // there hits the warmed cache for an instant render.
   const queryClient = useQueryClient()
+  const availPyramid = useFlag('availPyramid')
   const onMarkerHover = useCallback((id: string) => {
     const binS = binMs > 0
       ? Math.floor(binMs / 1000)
       : pickAvailBinAuto(bufToS - bufFromS, availViewportPx)
-    void prefetchStationDetail(queryClient, id, bufFromS, bufToS, binS)
-  }, [queryClient, bufFromS, bufToS, binMs, availViewportPx])
+    void prefetchStationDetail(queryClient, id, bufFromS, bufToS, binS, availPyramid)
+  }, [queryClient, bufFromS, bufToS, binMs, availViewportPx, availPyramid])
 
   // Monthly trip history from the rides pyramid (by LUC cell).
   const { rows: tripsRows } = useStationTrips(info?.short_name)
@@ -369,8 +362,7 @@ function StationDetailPage() {
   const rollupNoData = rollupError?.startsWith('HTTP 404') ?? false
 
   // Live refresh in Latest mode is handled via TSQ refetchInterval inside
-  // useStationAvailability (see hook). The worker stitches today's WAL into
-  // the in-progress bin so each refetch returns rows through `now`.
+  // useStationAvailability (see hook).
 
   // Load manifest once; default mapMonth to latestMonth
   useEffect(() => {
@@ -650,11 +642,6 @@ function StationDetailPage() {
             <Typography>No data yet for today.</Typography>
           )}
         </Box>
-
-        {/* OverviewAvailabilityChart was a separate "Mean bikes — daily bins"
-          * plot showing the full station history. It's been folded into the
-          * main chart's controls (Range + Bin selectors above) — pick e.g.
-          * Range=1y, Bin=1d to reproduce that view. Removed 2026-05-01. */}
 
         {/* Station-minute states (`smg-v1`): the same window as the chart
           * above (`r`), its own auto bin; drag-pan moves both. */}
@@ -984,8 +971,8 @@ function StationDetailPage() {
   )
 }
 
-/** Earliest UTC date for which any avail-agg shard exists (also the floor
- *  of any GBFS-availability query — older data simply doesn't exist). The
+/** Earliest UTC date of GBFS availability data (also the floor of any
+ *  GBFS-availability query — older data simply doesn't exist). The
  *  compactor + backfill cover data from 2026-04-07 onward. */
 const GENESIS_S = Math.floor(new Date('2026-04-07T00:00:00Z').getTime() / 1000)
 /** Widest window that refetches every minute in Latest mode. */

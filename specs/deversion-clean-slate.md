@@ -60,8 +60,8 @@ lsf R:ctbk/ --dirs-only` at execution time.
    strings (`serveAvailV3`→`serveAvail`, path `/api/avail-v3`→`/api/avail`),
    `RECONCILE_PYRAMIDS`, og/reconcile prefixes.
 4. **FE**: `API_BASE` route paths, `availPyramid` flag (drop `avail-v5/v6`
-   options), cache keys (`station-avail-v5`→…), `availSrc` legacy escape hatch
-   (retire `totals`?), comments.
+   options), cache keys (`station-avail-v5`→…), comments. (The `availSrc`
+   escape hatch to the `totals` path is gone, 2026-12-29.)
 5. **configs/pyramids/*.yaml**, **`ctbk gbfs` CLI** subcommands/flags that name
    versions, **engine** (`ctbk_engine_src` factory names), **gbfs-compact.yml**
    fill steps, **docs/specs** (CLAUDE.md, pipeline.md, prior specs).

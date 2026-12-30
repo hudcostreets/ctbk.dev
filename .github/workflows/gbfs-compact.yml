@@ -66,16 +66,6 @@ jobs:
           echo "days: ${DAYS:-none pending}"
           echo "days=$DAYS" >> "$GITHUB_OUTPUT"
           echo "last=${DAYS##* }" >> "$GITHUB_OUTPUT"
-          # A month's last day closes its /d1; Dec 31 also closes the year's /mo1.
-          YMS= YEARS=
-          for d in $DAYS; do
-            case $(date -u -d "$d +1 day" +%m-%d) in
-              01-01) YMS="$YMS ${d:0:7}"; YEARS="$YEARS ${d:0:4}" ;;
-              *-01) YMS="$YMS ${d:0:7}" ;;
-            esac
-          done
-          echo "yms=${YMS# }" >> "$GITHUB_OUTPUT"
-          echo "years=${YEARS# }" >> "$GITHUB_OUTPUT"
 
       - name: Compact WAL → parquet
         if: steps.date.outputs.days != ''
@@ -139,16 +129,6 @@ jobs:
           CTBK_REGISTRY_SECRET: ${{ secrets.CTBK_REGISTRY_SECRET }}
         run: .github/scripts/hccs-aws.sh ctbk gbfs engine submit -C smg-v1 -p smg-v1 -x ctbk_engine_src:smg_daily -f -W -w 1h
 
-      - name: Build /h1 avail-agg for the days
-        if: steps.date.outputs.days != ''
-        env:
-          DAYS: ${{ steps.date.outputs.days }}
-        run: |
-          for d in $DAYS; do
-            python3 -c "from ctbk.avail_agg import AvailAggH1Day; AvailAggH1Day('$d').create()"
-            aws s3 cp "r2/ctbk/avail/agg/h1/$d.parquet" "s3://ctbk/avail/agg/h1/$d.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
-          done
-
       # Last per-day output: its presence is what marks a day done for `pending-days`.
       - name: Build /day raw bundle for the days
         if: steps.date.outputs.days != ''
@@ -158,26 +138,6 @@ jobs:
           for d in $DAYS; do
             python3 -c "from ctbk.avail_raw_day import AvailRawDay; AvailRawDay('$d').create()"
             aws s3 cp "r2/ctbk/gbfs/avail/raw/day/$d.parquet" "s3://ctbk/gbfs/avail/raw/day/$d.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
-          done
-
-      - name: Build /d1 avail-agg for closed months
-        if: steps.date.outputs.yms != ''
-        env:
-          YMS: ${{ steps.date.outputs.yms }}
-        run: |
-          for ym in $YMS; do
-            python3 -c "from ctbk.avail_agg import AvailAggD1Month; AvailAggD1Month('$ym').create()"
-            aws s3 cp "r2/ctbk/avail/agg/d1/$ym.parquet" "s3://ctbk/avail/agg/d1/$ym.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
-          done
-
-      - name: Build /mo1 avail-agg for closed years
-        if: steps.date.outputs.years != ''
-        env:
-          YEARS: ${{ steps.date.outputs.years }}
-        run: |
-          for y in $YEARS; do
-            python3 -c "from ctbk.avail_agg import AvailAggMo1Year; AvailAggMo1Year($y).create()"
-            aws s3 cp "r2/ctbk/avail/agg/mo1/$y.parquet" "s3://ctbk/avail/agg/mo1/$y.parquet" --endpoint-url "$AWS_ENDPOINT_URL"
           done
 
       # Raw JSON retention (`ctbk/gbfs_raw_gc.py`): delete the minute JSONs

@@ -91,8 +91,8 @@ Consumed by `StationDetail`'s availability chart (`uPlot`) via `useStationRange`
 
 See `specs/multiscale-timeseries-backend.md` for the rollup-pyramid design
 (minute → 5-min → hour → day → month tiers for both trips and availability). The **rides**
-pyramid is shipped in prod (`/api/rides`); the **availability** pyramid is being brought
-up alongside the R2-only migration (`avail/n1/...` + `avail/agg/{tier}/...`).
+pyramid is shipped in prod (`/api/rides`); so is the **availability** pyramid (`avail-v6/`,
+served by `/api/avail-v3`).
 
 ## Dependency Graph
 

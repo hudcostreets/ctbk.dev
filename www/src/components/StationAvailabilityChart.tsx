@@ -13,9 +13,6 @@ export interface AvailabilityRow {
   num_docks_available: number
   num_bikes_disabled: number
   num_docks_disabled: number
-  /** Number of minute-polls behind this row. Present when row came from
-   *  `/api/totals` (binned, mean values), absent for raw 1-minute polls. */
-  sample_count?: number
 }
 
 interface Props {
@@ -35,9 +32,9 @@ interface Props {
    *  of `rows` — a drag past the loaded rows shows blank until the release
    *  refetches. Absent → the first row. */
   clampMinS?: number
-  /** When `rows` are pre-binned aggregates from `/api/totals` (not raw
-   *  1-min polls), bin width in seconds. Used to label the tooltip with
-   *  the bin's time range. Absent → tooltip uses point timestamp. */
+  /** When `rows` are pre-binned aggregates (not raw 1-min polls), bin width
+   *  in seconds. Used to label the tooltip with the bin's time range.
+   *  Absent → tooltip uses point timestamp. */
   binS?: number
 }
 
@@ -60,8 +57,6 @@ interface TooltipState {
   disabled: number
   pending: number
   raw_sum: number
-  /** Number of source-minute polls behind this row, when binned. */
-  sample_count?: number
 }
 
 /** Smooth a row to sum to capacity:
@@ -208,7 +203,6 @@ export default function StationAvailabilityChart({ rows, capacity, height = 400,
               top: cy,
               ts: rows[idx].polled_at,
               ...s,
-              sample_count: rows[idx].sample_count,
             })
           },
         ],
@@ -368,11 +362,6 @@ export default function StationAvailabilityChart({ rows, capacity, height = 400,
           <div style={{ fontWeight: 600, marginBottom: 2 }}>
             {formatTooltipTitle(tooltip.ts, binS)}
           </div>
-          {binS != null && tooltip.sample_count != null && (
-            <div style={{ fontSize: 11, opacity: 0.7, marginBottom: 4 }}>
-              mean over {tooltip.sample_count} {tooltip.sample_count === 1 ? 'minute' : 'minutes'}
-            </div>
-          )}
           {/* Order matches the stacked-area plot read top-to-bottom: pending
             * is on top of the stack, classic on the bottom. Always render all
             * 5 rows so the tooltip's vertical extent doesn't jitter as the
