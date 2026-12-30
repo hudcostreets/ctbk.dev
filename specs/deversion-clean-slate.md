@@ -20,6 +20,34 @@ Explicit owner decisions (2026-09-11):
   of the RAC→HCCS flag-day. Runs on the survivor account (HCCS) once cutover is
   done.
 
+## Status (2026-12-30)
+
+Owner go-ahead to start: 2026-12-30.
+
+**Already done:** rides is `rides-start` / `rides-end` (R2 `rides/start/`, `rides/end/`) behind `/api/rides`. The losers are purged: `avail-v2…v5`, `rides-v3`, `rides-v5` and `avail-geo` are gone from both the registry and R2 (RAC's copies too, 2026-11-23).
+
+**Left** (registry: `avail-v6` 376 rows, `smg-v1` 1,588, `rides-start` / `rides-end` 307 each; R2 top level checked the same day):
+
+| what | now | → | size |
+|---|---|---|---|
+| avail endpoint | `/api/avail-v3[/cells]` | `/api/avail[/cells]` | code |
+| smg pyramid | `smg-v1` (config, R2 prefix, registry) | `smg` | 1,602 objects, 41.6 GB; 1,588 registry rows; ~2.5M index rows |
+| avail pyramid | `avail-v6` | `avail` | 15,880 objects, 70 GB, of which 376 are registered; ~1.7M index rows |
+| Lambda | `ctbk-avail-cascade-v5`, rule `ctbk-avail-cascade-v6-tick` | `ctbk-avail-cascade`, `ctbk-avail-cascade-tick` | Pulumi replace |
+| empty bitmaps | `empty-v1p/` (current), `empty-v1/` (1 object) | `empty/`; delete `empty-v1/` | 1,630 objects, 0.04 GB |
+| identifiers, files, prose | `serveAvailV3`, `rides_v1.ts`, `useRidesV1`, `test_rides_v5_golden.py`, `avail-v3`/`v5` history in comments, … | unversioned | code |
+
+**Keep:** `poller-v11` and `gbfs/probe/v11/` name the GBFS 1.1 feed, an external spec version rather than an attempt count. Also `list_objects_v2` and other third-party names, and `specs/done/` (dated records).
+
+### Phases
+Each phase is one deployable unit; the data phases need sign-off (D1 writes, R2 copies and deletes, infra).
+1. **Code only.** Serve `/api/avail[/cells]`, keeping `/api/avail-v3` as an alias until the www deploy that switches the FE is live; drop the alias in a follow-up. Rename identifiers and files, and rewrite or drop comments that cite dead versions. Drop the FE flag's `avail-v6` option; `default` and the `?pyramid=` pin stay, dormant. The perf dataset's `route` label changes with the path, so the Analytics Engine series restarts under `/api/avail`.
+2. **`smg-v1` → `smg`.** Server-side R2 copy of the registered shards to `smg/`. Rewrite the registry rows (`pyramid`, `key`) and watermarks. Index the new keys and prune the old ones' rows: about 2.5M rows written plus 2.5M deleted, ≈ $5–10 (D1 bills $1 per million rows written). Rename the config, `ctbk_engine_src.smg_daily`'s prefix, the `gbfs-compact.yml` fill step and the FE's `pyramid=smg-v1`. Run between daily fills (00:15Z), then delete `smg-v1/`.
+3. **`avail-v6` → `avail`.** As in phase 2, with the Lambda tick rule disabled during cutover. Copy only what serving and the cascade read: the 376 registered shards plus the open periods' lower-rung tiles that the extension fill reads. Settle that set first. The other ~15.5k objects are the unregistered-scaffold leak; delete them rather than copy. Index rows ≈ 1.7M (≈ $3.5–7). Also: the `AVAIL_DAY_RUNG` regexes and the policy fixture, `DEFAULT_PYRAMID`, the EventBridge input, and `deploy-image.py`'s `CONFIGS`.
+4. **Lambda names.** A new function and rule under clean names, then delete the old ones (a tick or two of gap). Update `LAMBDA_FUNC`, `deploy-image.py`'s `FUNC` and the docs.
+5. **`empty-v1p` → `empty`.** Copy 1,630 small objects and delete `empty-v1/`. Update `ctbk/gbfs_empty.py`, `/api/empty` and the FE.
+6. **Gate.** A test fails on `-v<N>` tokens outside an allowlist (GBFS `v11`, third-party names, `specs/done/`).
+
 ## Target names (survivor ← current SOTA)
 
 | kind            | current                     | → clean      |
