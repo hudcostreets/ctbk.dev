@@ -41,6 +41,8 @@ Remaining, after a soak:
 - **`rg_manifest`**, superseded by the row-group index (`59d544d4`; [`done/rg-manifest.md`](done/rg-manifest.md)): its three D1 tables, the `manifest_*` registry ops (`gbfs/api/src/index.ts`), `rg_manifest.ts` (move `pruneRgRuns` / `storageBuffer` first: `tl.ts` imports them) and `ctbk gbfs manifest`.
 - **From [`done/r2-layout.md`](done/r2-layout.md):** the `avail/agg/{h1,d1,mo1}` readers in `gbfs/api/src/totals.ts`, the `gbfs/avail/agg=*` cascade (`gbfs/cascade/wrangler.toml` still runs it every minute), and whatever data those prefixes hold.
 
+- **Superseded `avail-v6` tiles (~100k)**, which the GC would have deleted but which has been off since the 2026-07-28 D1 split (from [`done/cron-r2-d1-ops.md`](done/cron-r2-d1-ops.md)). `D1GcRegistry` reads and deletes over D1 REST, the path that diverged then. A proxy-backed `GcRegistry` (`rows` / `delete_keys` ops on the api's registry proxy) would make re-enabling the GC safe. Deleting the tiles needs sign-off.
+
 ## Perf note (from the 2026-08-15 backtest)
 
 Current engine throughput ≈ 1M source-rows/s single-job end-to-end (6mo = 123.5M rows in 124.5s). Monthly incremental work is startup-dominated (~1-3 min Batch spinup vs ~1 min compute) — already at the practical floor. Full-history from-scratch (~10-15 min extrapolated) could hit ~2-4 min with a `-V 64`-style fan-out if bulk rebuilds (re-keys, schema changes) ever matter; one flag, not a redesign. The cascade structure (each tier derived from the finer one, fill mode proportional to new data) is already algorithmically optimal — no OoM gains available.

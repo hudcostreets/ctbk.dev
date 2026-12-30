@@ -53,7 +53,13 @@ Done (`6ab0e179`, `8ce8a8c9`, `f6f8155a`; deployed):
 - Deployed 2026-12-25 02:13 UTC: `lambda-image.yml` run 51707469002 (`deploy`), `ctbk-avail-lambda:f6f8155a` (`@sha256:b68f3c91…`). Rollback: `deploy-image.py -c -i 688066488567.dkr.ecr.us-east-1.amazonaws.com/ctbk-avail-lambda@sha256:09fb47b9e958c2580c69403c6f2fd0170e2cba1779982181bccb3677084807f3` (`rac-09fb47b9`, copied into HCCS ECR 2026-09-25).
 - Acceptance, first hour: the windowed ticks LIST nothing ("discovery: 12–14 of ~350 expected shards buildable in the last 1:00:00") and take 0.5–3.8 s warm, against ~30 s before (p50 35.7 s over the prior 3 h, ~29 s of it listing 102k keys). The 03:04 slot tick LISTed in full (102,241 keys, 29 s; 38.8 s total) and found only the 3h tiles that had become buildable at 03:00, so the windowed ticks had missed nothing. No errors; new tiles registered and served as before.
 
-Remaining:
+Measured and closed (2026-12-29, `scripts/cf-usage.py`):
+- **Class A:** LIST fell from ~48.5k to ~7.6k a day, and Class A as a whole from ~77k to ~23k (see `done/cron-r2-d1-ops.md`), consistent with the Lambda's LISTs going from ~29k to ~2.5k.
+- **Lambda** (`ctbk-avail-cascade-v5`, 12-22 – 12-30): p50 tick 31.3 s → 3.7 s. Cold starts are back to 0.7–1.2 s: after the first start on the new image hit the 10 s init limit (02:14:58) and the next took 4.25 s, the only outlier was 2.7 s (12-26 23:59). No invocation errored. The daily ~00:05 fills still take 83–120 s (269 s / 6.7 GB on 12-29); 12-21 had a 212 s / 6.8 GB one before the image.
+- **Change 3** landed in `b1e6e842`: `ctbk-engine:b1e6e842` (pyrmts `bd92455`, which includes `3611dde`), pushed 12-27, is the `pyrmts-engine` job definition's revision 11.
+- **Change 5**, dropped: `gbfs/api` is at dist `7b19869`, which has the `810bd16` torn-read fix; `gbfs/cascade` and `www` stay at `55825c1`, and neither calls `fetchShardData`.
+
+Remaining as of 2026-12-24:
 - The bucket's daily Class A over a full day (expected ~29k → ~2.5k/day), with `specs/cron-r2-d1-ops.md`'s comparison (~2026-12-27).
 - Cold starts: the first on the new image hit Lambda's 10 s init limit (`Status: timeout`; Lambda re-ran init inside the invoke, and the tick succeeded). The old image's took 0.5–1.1 s. Check the next ones: a first pull of a new image is often slow; if they stay slow, the new code does more at import.
 - Change 3: the engine base image `pyrmts-engine:3611dde`, the derived image, and a job-def revision.

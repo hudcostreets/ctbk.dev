@@ -90,6 +90,24 @@ Expected saving: about $6–9 a month in R2 Class A, plus ctbk's share of the D1
 - **HEAD 404s (~7k).** The `avail-v6` tip, about 2 tiles a minute that the cascade hasn't written yet, contributes ~2.9k. The feed minute that just ended, which lands a median 62 s in, contributes ~2.9k. Missing feed minutes contribute ~0.4k (the primary misses ~80 a day), and the hourly `smg-v1` / rides candidates ~0.9k. Getting under 5k would mean delaying fresh data for the 5-minute `feed-stale` critical alert, or tying the reconcile to the cascade's schedule. These are Class B, so they cost about $0.08 a month.
 - **D1 (~9M)**: what's left is mostly `stations` `MAX(updated_at)` (~4M), `rg_manifest` (~2.4M) and the hourly `pyramidCover` (~2.1M).
 
+### Measured (2026-12-29): closed
+
+Per UTC day, bucket `ctbk` and D1 `ctbk-gbfs` (`scripts/cf-usage.py r2-daily` / `d1-daily`). The cron cuts deployed 12-24 22:30 UTC and pyrmts' tick discovery 12-25 02:13 UTC, so 12-25 is the first full day after both; their effects can't be told apart by day.
+
+| | before (12-20 – 12-24) | after (12-25 – 12-29) | expected after both |
+|---|---|---|---|
+| Class A | 75k – 81k | 22k – 27k | ~23k (target <30k) |
+| LIST | 49k – 54k | 7.5k – 9.9k | ~7k |
+| PUT | ~27k | 15k – 18k | ~16k |
+| HEAD 404s | 69k – 72k | 10.2k – 11.0k | ~7k (target <5k) |
+| D1 rows read | 134M – 156M | 11M – 19M (40M on 12-27) | ~9M (target <20M) |
+
+- **HEAD 404s, an accepted miss:** about 6.5k of the ~10.5k a day are `avail-v6/*` tiles that windowed discovery HEADs before the cascade builds them. They're Class B, well inside the free 10M a month.
+- **12-27's 40M D1 rows:** ~25M were row-group index lookups (`pyramid_rg_files` ⋈ `pyramid_row_groups`, ~4.6k–8k rows a call), new with `59d544d4`; the rest was that index's backfill. Other days are 11M–19M.
+- **Tick discovery ([`pyrmts-bump-pyarrow-range.md`](pyrmts-bump-pyarrow-range.md)):** the Lambda's p50 tick fell from 31.3 s to 3.7 s; p95 stays ~40 s because the hourly :04 tick still lists everything.
+
+The GC item below moved to [`gc-legacy-pyramids.md`](../gc-legacy-pyramids.md); the pyrmts tick discovery shipped.
+
 ### Remaining
 
 - **The cascade Lambda's per-tick LIST (~29k Class A a day).** This needs pyrmts: `run_extension_fill` should discover each tick's gaps from a trailing window and run the full-prefix fsck hourly or daily. Spec: `~/c/pyrmts/specs/tick-discovery-without-full-list.md`. It would also cut the Lambda's p50 tick from ~30 s to a few seconds, ~85% of its GB-s (1.23M GB-s over 14 days at 10 GB). Memory stays at 10 GB: peak use is 8.3 GB (p99 5.4 GB) on heavy-fill ticks.

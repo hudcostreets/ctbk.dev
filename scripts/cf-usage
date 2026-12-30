@@ -35,7 +35,7 @@ import requests
 
 
 GQL = 'https://api.cloudflare.com/client/v4/graphql'
-ACCOUNT_DEFAULT = '0dcad5654e9744de6616f74b8df4af63'
+ACCOUNT_DEFAULT = '2363642879f18d37d52dca114059937e'
 err = partial(print, file=sys.stderr)
 
 
