@@ -47,7 +47,7 @@ import { fetchSegmentIndexed, rgIndex } from './rg_index';
 import {
 	buildVocabGraph,
 	filterCellsAndRes,
-	planGeoQueryFromInventory,
+	planGeoQueryFromIndex,
 	s2Index,
 	vocabCover,
 	type BBox,
@@ -61,6 +61,11 @@ import stationVocab from '../../../configs/pyramids/station-vocab.json';
 // on keys: the Lambda cascade churns many small sub-shards, so an unbounded
 // window is far more likely to blow up on shard count than on bin count.
 const AVAIL_LIMITS: PlanLimits = { maxOutputBins: 8192, maxAtoms: 8192, maxKeys: 256 };
+// Finer tiers listed per D1 round when the walk falls through the output
+// tier. pyrmts' default (1) costs a sequential query per tier a gap reaches
+// (13 for a 1-year window over the 15-tier ladder); 12 plans the same in 2
+// rounds, reading a few hundred more index rows.
+const AVAIL_LIST_TIERS_PER_ROUND = 12;
 
 const METRICS = ['bikes', 'ebikes', 'docks', 'disabled', 'pending'] as const;
 type Metric = typeof METRICS[number];
@@ -599,11 +604,13 @@ async function serveGeoReduced(
 	// keys like `avail-v3/15m/1h/2026-07-09T23.parquet`. See pyrmts
 	// `specs/done/inventory-driven-read-walk.md`.
 	//
-	// The windowed listShards is a per-request D1 query (pushdown WHERE on
-	// the (pyramid, tier, period_start) index); D1 errors propagate as
-	// 500s — an empty inventory would silently serve empty charts.
-	const registeredShards = await shardIndex(db).listShards(pyramidName, { range: { from, to } });
-
+	// `planGeoQueryFromIndex` lists only the rows the plan can consult: the
+	// output tier over the window, then each finer tier only over the gaps
+	// the coarser ones leave, every call bounded by tier and at both period
+	// ends (D1 index `(pyramid, tier, period_end)`). Plans equal those from
+	// the whole inventory. `AVAIL_LIST_TIERS_PER_ROUND` trades D1 round trips
+	// for rows read. D1 errors propagate as 500s — an empty inventory would
+	// silently serve empty charts.
 	// `outputCells: {res, cells}` path bypasses `pickResolution`. See
 	// `pyrmts/specs/done/plan-geo-query-precomputed-cover.md`.
 	// `limits` bounds plan cost (pyrmts `PlanLimits`); avail is Lambda-fed
@@ -612,9 +619,10 @@ async function serveGeoReduced(
 	// enumerate thousands of sub-shards and exhaust the isolate.
 	let plan: GeoQueryPlan;
 	try {
-		plan = userCells !== null
-			? planGeoQueryFromInventory(pyramid, { range: { from, to }, binBudget, outputCells: { res: userOutputRes!, cells: userCells }, watermarks, earliestPerShard, limits: AVAIL_LIMITS }, registeredShards)
-			: planGeoQueryFromInventory(pyramid, { range: { from, to }, binBudget, bbox: bbox!, cellBudget, watermarks, earliestPerShard, limits: AVAIL_LIMITS }, registeredShards);
+		const input = userCells !== null
+			? { range: { from, to }, binBudget, outputCells: { res: userOutputRes!, cells: userCells }, watermarks, earliestPerShard, limits: AVAIL_LIMITS }
+			: { range: { from, to }, binBudget, bbox: bbox!, cellBudget, watermarks, earliestPerShard, limits: AVAIL_LIMITS };
+		plan = await planGeoQueryFromIndex(pyramid, input, shardIndex(db), pyramidName, { tiersPerRound: AVAIL_LIST_TIERS_PER_ROUND });
 	} catch (err) {
 		if (err instanceof PlanLimitError) {
 			return errorResponse(413, `plan too large: ${err.limit} ${err.requested} > ${err.allowed}`, cors);
