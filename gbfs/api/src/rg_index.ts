@@ -6,7 +6,7 @@
  *  proxy's `rgi_*` ops (`ctbk gbfs rgi`) create, fill, prune and report them, through this worker's D1 binding. */
 import { fetchShardData, fillFromStorage, type IndexedFile, type Row, type RowGroupIndex, type RowGroupQuery, type Storage } from 'pyrmts';
 import { D1RowGroupIndex } from 'pyrmts-cfw';
-import { acquireFooterSlot } from './fetch_guard';
+import { acquireFooterSlot, FOOTER_SLOT_EXEMPT_BYTES } from './fetch_guard';
 
 /** Shards under this many row groups aren't indexed: their sub-MB footers parse in tens of ms on the footer path,
  *  and the sub-day `avail-v6` tiles among them are superseded within hours by the next rung up, so their index rows
@@ -123,6 +123,8 @@ export interface IndexedSegmentRead {
 	waitUntil: (p: Promise<unknown>) => void;
 	/** Accumulates where the read's time went, for the response's `Server-Timing`. */
 	stats?: IndexedReadStats;
+	/** Footer-path objects at most this size skip the footer slot (default `FOOTER_SLOT_EXEMPT_BYTES`). */
+	slotExemptBytes?: number;
 }
 
 /** Wall-clock ms per phase of indexed segment reads, summed over a request's segments (they run concurrently, so a
@@ -130,20 +132,23 @@ export interface IndexedSegmentRead {
 export interface IndexedReadStats {
 	lookupMs: number;
 	hits: number;
+	/** Footer-path keys that took `fetch_guard`'s slot, and those small enough to skip it. */
 	footers: number;
-	/** Waiting for `fetch_guard`'s footer slot. */
+	smallFooters: number;
+	/** Waiting for the footer slot. */
 	slotWaitMs: number;
-	/** Footer-path reads, slot held. */
+	/** Footer-path reads, from the `head` on. */
 	footerMs: number;
 }
 
-export const newIndexedReadStats = (): IndexedReadStats => ({ lookupMs: 0, hits: 0, footers: 0, slotWaitMs: 0, footerMs: 0 });
+export const newIndexedReadStats = (): IndexedReadStats => ({ lookupMs: 0, hits: 0, footers: 0, smallFooters: 0, slotWaitMs: 0, footerMs: 0 });
 
 /** Read one plan segment's shards through the row-group index. One D1 lookup covers the segment's keys. A hit reads
  *  only its candidate row groups, with no `head` and no footer, each range `If-Match` on the indexed etag. A miss,
- *  or a hit whose read fails (a shard rewritten since it was indexed), takes pyrmts' footer path holding
- *  `fetch_guard`'s slot (one big footer parse per isolate at a time), and refills the index via `waitUntil`. */
-export async function fetchSegmentIndexed({ index, storage, keys, query, waitUntil, stats }: IndexedSegmentRead): Promise<Row[]> {
+ *  or a hit whose read fails (a shard rewritten since it was indexed), takes pyrmts' footer path, holding
+ *  `fetch_guard`'s slot (one big footer parse per isolate at a time) unless the object is at most
+ *  `FOOTER_SLOT_EXEMPT_BYTES`, and refills the index via `waitUntil`. */
+export async function fetchSegmentIndexed({ index, storage, keys, query, waitUntil, stats, slotExemptBytes = FOOTER_SLOT_EXEMPT_BYTES }: IndexedSegmentRead): Promise<Row[]> {
 	let hits: Map<string, IndexedFile>;
 	const tLookup = performance.now();
 	try {
@@ -162,18 +167,38 @@ export async function fetchSegmentIndexed({ index, storage, keys, query, waitUnt
 	});
 	const opts = { ...query, waitUntil };
 	const footerPath = async (key: string): Promise<Row[]> => {
-		const tWait = performance.now();
-		const release = await acquireFooterSlot();
-		const tHeld = performance.now();
+		const tHead = performance.now();
+		// pyrmts' cold path starts with this `head`; hand it the result instead of a second round trip. Only once: a
+		// read that conflicts (the shard was rewritten mid-read) re-`head`s for the new version.
+		let first: Awaited<ReturnType<Storage['head']>> | undefined = await storage.head(key);
+		// A missing object parses nothing either.
+		const small = first === null || first.size <= slotExemptBytes;
+		const headed: Storage = {
+			...storage,
+			head: async (k) => {
+				if (k !== key || first === undefined) return storage.head(k);
+				const h = first;
+				first = undefined;
+				return h;
+			},
+		};
+		let slotWaitMs = 0;
+		let release = () => {};
+		if (!small) {
+			const tWait = performance.now();
+			release = await acquireFooterSlot();
+			slotWaitMs = performance.now() - tWait;
+		}
 		if (stats) {
-			stats.footers += 1;
-			stats.slotWaitMs += tHeld - tWait;
+			if (small) stats.smallFooters += 1;
+			else stats.footers += 1;
+			stats.slotWaitMs += slotWaitMs;
 		}
 		try {
-			return await fetchShardData(storage, key, { ...opts, rowGroupIndex: known(undefined) });
+			return await fetchShardData(headed, key, { ...opts, rowGroupIndex: known(undefined) });
 		} finally {
 			release();
-			if (stats) stats.footerMs += performance.now() - tHeld;
+			if (stats) stats.footerMs += performance.now() - tHead - slotWaitMs;
 		}
 	};
 	const noHead: Storage = { ...storage, head: async () => { throw new IndexReadFailed(); } };

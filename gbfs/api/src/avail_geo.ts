@@ -589,14 +589,17 @@ async function serveGeoReduced(
 	// `pyramid-cascade`-emitted manifest watermark (latest complete shard
 	// end), then walks finer tiers to fill the post-watermark tail.
 	// Empty `watermarks` = trust all shards (legacy behavior pre-manifest).
-	const watermarks = await timer.time('wm', () => loadWatermarks(db, pyramidName));
-
+	//
 	// Per-(tier, cadence) earliest gating: forward-rolling /1m partials
 	// (#130) only have coverage from the cascade's first write onward.
 	// pyrmts #135 (`earliestPerShard`) gates per-entry without cross-
 	// tier propagation, so old queries fall through cleanly to /2m+
 	// canonical. Source from D1 `MIN(period_start) GROUP BY tier, cadence`.
-	const earliestPerShard = await timer.time('earliest', () => loadEarliestPerShard(db, pyramidName));
+	// Independent D1 reads (each cached per isolate): one round trip, not two.
+	const [watermarks, earliestPerShard] = await timer.time('meta', () => Promise.all([
+		loadWatermarks(db, pyramidName),
+		loadEarliestPerShard(db, pyramidName),
+	]));
 
 	// pickTier doesn't know about `earliestPerShard` — it picks the
 	// finest tier that fits the bin budget without considering whether
@@ -702,7 +705,7 @@ async function serveGeoReduced(
 		}
 		// Summed over concurrent segments.
 		timer.add('rgi', stats.lookupMs, `${stats.hits} hit`);
-		timer.add('slot', stats.slotWaitMs, `${stats.footers} footer`);
+		timer.add('slot', stats.slotWaitMs, `${stats.footers} footer, ${stats.smallFooters} small`);
 		timer.add('footer', stats.footerMs);
 	} else {
 		shardRows = await timer.time('fetch', () => Promise.all(

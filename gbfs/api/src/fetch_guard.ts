@@ -23,6 +23,12 @@
 // again.
 export const FOOTER_FETCH_MAX_INFLIGHT = 1;
 
+/** Objects at most this size read their footer without the slot: a footer can't outgrow its file, and the parses
+ *  that OOMed were 7-8MB footers of the big rides shards. The tip tiles of a station's avail chart (sub-day
+ *  `avail-v6` tiles, never in the row-group index) are well under it, so a request's few read concurrently instead of
+ *  queueing behind each other's footers. */
+export const FOOTER_SLOT_EXEMPT_BYTES = 4 * 1024 * 1024;
+
 /** A held slot older than this is presumed leaked and reclaimed. A request
  *  the runtime cancels mid-parse (client disconnect, limits) never resumes,
  *  so its `finally { release() }` never runs; with an isolate-wide count the
