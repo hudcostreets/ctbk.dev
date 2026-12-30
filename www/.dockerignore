@@ -312,6 +312,7 @@
 !src/query/ridesTable.ts
 !src/query/ridesV1.ts
 !src/query/rollups.ts
+!src/query/smg.test.ts
 !src/query/smg.ts
 !src/query/smgGrid.test.ts
 !src/query/smgGrid.ts

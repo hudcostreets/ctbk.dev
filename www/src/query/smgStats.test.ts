@@ -65,6 +65,16 @@ describe('etDowHour', () => {
     // 2026-01-05 (Mon, EST): 05:00Z = 00:00 EST.
     expect(etDowHour(Date.UTC(2026, 0, 5, 5) / 1000)).toEqual([0, 0])
   })
+
+  it('spring-forward Sunday 2026-03-08: 01:59 EST, then 03:00 EDT', () => {
+    const switchS = Date.UTC(2026, 2, 8, 7) / 1000
+    expect([switchS - 60, switchS, switchS + 59 * 60].map(etDowHour)).toEqual([[6, 1], [6, 3], [6, 3]])
+  })
+
+  it('fall-back Sunday 2026-11-01: the 01:00 hour twice', () => {
+    const switchS = Date.UTC(2026, 10, 1, 6) / 1000
+    expect([switchS - 60, switchS, switchS + 60 * 60].map(etDowHour)).toEqual([[6, 1], [6, 1], [6, 2]])
+  })
 })
 
 describe('smgByEtHour', () => {

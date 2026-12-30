@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { boolParam, useUrlState } from 'use-prms'
 import SmgChart from './SmgChart'
 import SmgLegend from './SmgLegend'
-import { useSmgHist, type SmgSelection } from '../query/smg'
+import { smgEmptyNote, useSmgHist, type SmgSelection } from '../query/smg'
 import { formatDuration } from '../time-range'
 import { Tip } from './Tip'
 import css from './SmgPanel.module.css'
@@ -106,7 +106,7 @@ export default function SmgPanel({ sel, fromS, toS, onPan, clampMinS, clampMaxS,
           />
         )}
         {bins.length === 0 && !q.isFetching && !q.isError && sel && (
-          <span className={css.status}>no station-state data in this window</span>
+          <span className={css.status}>{smgEmptyNote(toS, 'no station-state data in this window')}</span>
         )}
       </div>
     </div>

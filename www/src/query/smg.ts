@@ -15,7 +15,23 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { dbgFetch } from '../lib/dbg'
 import { API_BASE, durationToS } from './stations'
 
-const { ceil, max } = Math
+const { ceil, floor, max } = Math
+
+/** Request-edge step for live windows: the API worker's cache-key granularity. */
+const EDGE_STEP_S = 300
+
+/** `smg-v1` is classified once a day, about a day behind (the newest bins end
+ *  at the previous UTC midnight), so a window ending within this of now can be
+ *  empty for that reason alone. */
+const SMG_LAG_S = 36 * 3600
+
+/** Text for an empty station-state window: why it's empty when the window
+ *  reaches into the not-yet-classified day, else `fallback`. */
+export function smgEmptyNote(toS: number, fallback: string, nowS = Date.now() / 1000): string {
+  return toS > nowS - SMG_LAG_S
+    ? "station states are classified once a day, so the latest day isn't in yet; widen the window to see recent days"
+    : fallback
+}
 
 /** First day the `smg-v1` cover starts (source parquets go back to
  *  2026-04-07; the pyramid's genesis matches avail-v6's). */
@@ -194,10 +210,15 @@ export function useSmgHist(
 ): UseQueryResult<SmgResult> {
   const binS = binOverrideS ?? pickSmgBinAuto(toS - fromS, viewportPx)
   const key = sel ? selKey(sel) : ''
+  // Widen to whole 5-minute steps: a live window's edges otherwise move every
+  // minute, and each new URL misses the API's edge cache (the worker already
+  // floors a live `to` to the last 5-minute boundary).
+  const qFromS = floor(fromS / EDGE_STEP_S) * EDGE_STEP_S
+  const qToS = ceil(toS / EDGE_STEP_S) * EDGE_STEP_S
   return useQuery<SmgResult>({
-    queryKey: ['smg-hist', key, fromS, toS, binS],
+    queryKey: ['smg-hist', key, qFromS, qToS, binS],
     enabled: sel !== null && fromS < toS,
-    queryFn: () => fetchSmgHist(sel!, fromS, toS, binS),
+    queryFn: () => fetchSmgHist(sel!, qFromS, qToS, binS),
     // Keep the previous window on screen while a range/bin change loads,
     // but only for the same selection — another station's partition is
     // misleading as a placeholder.

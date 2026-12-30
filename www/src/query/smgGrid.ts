@@ -19,11 +19,25 @@ const etParts = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
 })
 
+/** ET `[day, minute of day]` at the start of each UTC hour seen so far. ET's
+ *  offsets are whole hours and its DST switches land on UTC hour boundaries,
+ *  so one `formatToParts` per UTC hour serves every minute in it (a year of
+ *  5-minute bins: 6.6k calls instead of 77k). */
+const hourStarts = new Map<number, [string, number]>()
+const HOUR_CACHE_MAX = 200_000
+
 /** ET `[YYYY-MM-DD, minute of day]` of a unix-seconds instant. */
 export function etDayMinute(tS: number): [string, number] {
-  const p: Record<string, string> = {}
-  for (const x of etParts.formatToParts(new Date(tS * 1000))) p[x.type] = x.value
-  return [`${p.year}-${p.month}-${p.day}`, Number(p.hour) * 60 + Number(p.minute)]
+  const h = Math.floor(tS / 3600)
+  let start = hourStarts.get(h)
+  if (!start) {
+    const p: Record<string, string> = {}
+    for (const x of etParts.formatToParts(new Date(h * 3600_000))) p[x.type] = x.value
+    start = [`${p.year}-${p.month}-${p.day}`, Number(p.hour) * 60 + Number(p.minute)]
+    if (hourStarts.size >= HOUR_CACHE_MAX) hourStarts.clear()
+    hourStarts.set(h, start)
+  }
+  return [start[0], start[1] + Math.floor((tS - h * 3600) / 60)]
 }
 
 /** Start (unix s) of the ET calendar day containing `tS` (midnight is never
@@ -32,6 +46,14 @@ export function etDayStartS(tS: number): number {
   const t = Math.floor(tS / 60) * 60
   return t - etDayMinute(t)[1] * 60
 }
+
+const DAY_S = 86400
+/** Slot width by window span, keeping the grid near 10k cells at most: 5
+ *  minutes up to 5 weeks, 15 minutes up to 15 weeks, hourly beyond. (A year
+ *  of 5-minute slots was 77k cells, a 238 KB response and a 1–1.7 s stall on
+ *  a mid-range phone.) */
+export const gridSlotS = (spanS: number): number =>
+  spanS <= 35 * DAY_S ? 300 : spanS <= 105 * DAY_S ? 900 : 3600
 
 /** Rows newest-first; `binS` must divide a day. */
 export function smgGrid(bins: readonly SmgBin[], binS: number, ff: boolean): GridRow[] {

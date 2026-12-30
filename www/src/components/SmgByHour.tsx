@@ -14,7 +14,7 @@ import { Plot } from '../chart/Plot'
 import { boolParam, useUrlState } from 'use-prms'
 import { useTheme } from '../contexts/ThemeContext'
 import { DAY_LABEL, DAYS, daysParam, WEEKDAYS, WEEKEND, type Day } from '../lib/hourDays'
-import { SMG_STATES, useSmgHist, type SmgSelection } from '../query/smg'
+import { SMG_STATES, smgEmptyNote, useSmgHist, type SmgSelection } from '../query/smg'
 import { smgByEtHour, type Dow } from '../query/smgStats'
 import { MultiSelect } from 'tk-multi-select'
 import { brushedState, etHoursOf, isShown, useBrush } from './smgBrush'
@@ -126,7 +126,7 @@ export default function SmgByHour({ sel, fromS, toS }: { sel: SmgSelection | nul
             onUnhover={() => clearBrush('hod')}
             externalActiveTrace={extState}
           />
-        : !q.isFetching && <span className={css.status}>no station-state data for these days</span>}
+        : !q.isFetching && <span className={css.status}>{q.data?.bins.length ? 'no station-state data for these days' : smgEmptyNote(toS, 'no station-state data in this window')}</span>}
     </div>
   )
 }

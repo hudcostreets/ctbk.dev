@@ -1,20 +1,19 @@
 /**
  * Day × time-of-day grid of a station's `smg-v1` states: one row per ET day
- * (newest first, like `/health/feed`), one column per 5-minute slot, each
- * cell a tiny stack of that slot's state minutes (same order + fills as the
- * states chart). Unlike % rollups it shows how problem states actually
+ * (newest first, like `/health/feed`), one column per slot (5 minutes, or
+ * coarser on long windows), each cell a tiny stack of that slot's state
+ * minutes (same order + fills as the states chart). Unlike % rollups it shows how problem states actually
  * interleave with OK over time. Single-station pages; follows the page window.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { boolParam, useUrlState } from 'use-prms'
 import { useTheme } from '../contexts/ThemeContext'
 import { SMG_STATES, useSmgHist, type SmgSelection } from '../query/smg'
-import { etDayMinute, etDayStartS, smgGrid, type GridRow } from '../query/smgGrid'
+import { etDayMinute, etDayStartS, gridSlotS, smgGrid, type GridRow } from '../query/smgGrid'
 import { brushedState, isShown, useBrush } from './smgBrush'
 import { canvasFill, inkOn, swatchStyle } from './smgStyle'
 import css from './SmgPanel.module.css'
 
-const SLOT_S = 300
 const ROW_H = 14
 const ROW_GAP = 2
 const ROW_PITCH = ROW_H + ROW_GAP
@@ -68,8 +67,9 @@ export default function SmgGrid({ sel, fromS, toS }: { sel: SmgSelection | null;
   const { actualTheme } = useTheme()
   const dark = actualTheme === 'dark'
   // From ET midnight of the window's first day, so the oldest row is whole.
-  const q = useSmgHist(sel, etDayStartS(fromS), Math.ceil(toS / SLOT_S) * SLOT_S, 0, SLOT_S)
-  const binS = q.data?.binS ?? SLOT_S
+  const slotS = gridSlotS(toS - fromS)
+  const q = useSmgHist(sel, etDayStartS(fromS), Math.ceil(toS / slotS) * slotS, 0, slotS)
+  const binS = q.data?.binS ?? slotS
   const rows = useMemo(() => (q.data ? smgGrid(q.data.bins, binS, ff) : []), [q.data, binS, ff])
 
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -252,7 +252,7 @@ export default function SmgGrid({ sel, fromS, toS }: { sel: SmgSelection | null;
   return (
     <div className={css.panel} data-smg data-testid="smg-grid">
       <div className={css.toolbar}>
-        <span className={css.status}>Eastern time · {Math.round(binS / 60)}-minute slots · newest day first</span>
+        <span className={css.status}>Eastern time · {binS >= 3600 ? 'hourly' : `${Math.round(binS / 60)}-minute`} slots · newest day first</span>
         {q.isFetching && <span className={css.status}>loading…</span>}
         {q.isError && <span className={css.error}>states fetch failed</span>}
       </div>

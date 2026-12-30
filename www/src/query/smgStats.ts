@@ -75,15 +75,27 @@ const etParts = new Intl.DateTimeFormat('en-US', {
 })
 const WEEKDAY_IDX: Record<string, Dow> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }
 
+/** ET (day of week, hour) per UTC hour seen so far: both are constant within
+ *  a UTC hour (ET's offsets are whole hours), so one `formatToParts` per hour
+ *  serves every bin in it. */
+const byUtcHour = new Map<number, [Dow, number]>()
+const HOUR_CACHE_MAX = 200_000
+
 /** Eastern-time (day of week, hour of day) of a unix-seconds instant. */
 export function etDowHour(tS: number): [Dow, number] {
+  const h = Math.floor(tS / 3600)
+  const hit = byUtcHour.get(h)
+  if (hit) return hit
   let dow: Dow = 0
   let hour = 0
-  for (const p of etParts.formatToParts(new Date(tS * 1000))) {
+  for (const p of etParts.formatToParts(new Date(h * 3600_000))) {
     if (p.type === 'weekday') dow = WEEKDAY_IDX[p.value]
     else if (p.type === 'hour') hour = Number(p.value)
   }
-  return [dow, hour]
+  if (byUtcHour.size >= HOUR_CACHE_MAX) byUtcHour.clear()
+  const out: [Dow, number] = [dow, hour]
+  byUtcHour.set(h, out)
+  return out
 }
 
 /** Per ET hour of day (24 rows), each state's station-minutes summed over
