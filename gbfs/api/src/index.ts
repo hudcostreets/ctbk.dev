@@ -1275,9 +1275,12 @@ const handlers = {
 			// without ever serving pre-repair content past the journal prune.
 			const cacheUrl = new URL(url.toString());
 			if (!cacheUrl.searchParams.has('pyramid')) cacheUrl.searchParams.set('pyramid', DEFAULT_PYRAMID);
+			const t0 = performance.now();
 			cacheUrl.searchParams.set('gen', await repairGeneration(env.R2, cacheUrl.searchParams.get('pyramid')!));
+			const tGen = performance.now() - t0;
 			const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
 			const hit = await cache.match(cacheKey);
+			const tMatch = performance.now() - t0 - tGen;
 			if (hit) {
 				const headers = new Headers(hit.headers);
 				headers.set('X-Cache', 'HIT');
@@ -1315,7 +1318,9 @@ const handlers = {
 				// since X-Cache distinguishes. Expose-Headers is required
 				// for the cross-origin FE to read any of these.
 				headers.set('X-Pyramid', cacheUrl.searchParams.get('pyramid')!);
-				headers.set('Server-Timing', `worker;dur=${Math.round(performance.now() - tStart)}`);
+				// The handler's phases (`serveGeoReduced`'s `PhaseTimer`) follow the total.
+				const phases = resp.headers.get('Server-Timing');
+				headers.set('Server-Timing', [`worker;dur=${Math.round(performance.now() - tStart)}`, `gen;dur=${Math.round(tGen)}`, `cache;dur=${Math.round(tMatch)}`, phases].filter(Boolean).join(', '));
 				headers.set('Access-Control-Expose-Headers', 'X-Cache, X-Pyramid, Server-Timing');
 				resp = new Response(resp.body, { status: resp.status, headers });
 				ctx.waitUntil(cache.put(cacheKey, resp.clone()));

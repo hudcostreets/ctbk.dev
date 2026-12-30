@@ -43,7 +43,7 @@ import { r2Storage } from 'pyrmts-cfw';
 import { shardIndex, WATERMARK_TTL_MS } from './shard_index';
 import { retryingStorage } from './r2_retry';
 import { busyResponse, FetchBusyError } from './fetch_guard';
-import { fetchSegmentIndexed, rgIndex } from './rg_index';
+import { fetchSegmentIndexed, newIndexedReadStats, rgIndex } from './rg_index';
 import {
 	buildVocabGraph,
 	filterCellsAndRes,
@@ -61,11 +61,6 @@ import stationVocab from '../../../configs/pyramids/station-vocab.json';
 // on keys: the Lambda cascade churns many small sub-shards, so an unbounded
 // window is far more likely to blow up on shard count than on bin count.
 const AVAIL_LIMITS: PlanLimits = { maxOutputBins: 8192, maxAtoms: 8192, maxKeys: 256 };
-// Finer tiers listed per D1 round when the walk falls through the output
-// tier. pyrmts' default (1) costs a sequential query per tier a gap reaches
-// (13 for a 1-year window over the 15-tier ladder); 12 plans the same in 2
-// rounds, reading a few hundred more index rows.
-const AVAIL_LIST_TIERS_PER_ROUND = 12;
 
 const METRICS = ['bikes', 'ebikes', 'docks', 'disabled', 'pending'] as const;
 type Metric = typeof METRICS[number];
@@ -115,6 +110,14 @@ export const TIERS: Tier[] = [
 	{ name: '3d',  bin: '3d',    shards: ['12d', '24d', '48d', '96d', '192d', '384d', '768d', '1536d', '3072d'] },
 	{ name: '7d',  bin: '7d',    shards: ['28d', '56d', '112d', '224d', '448d', '896d', '1792d', '3584d', '7168d'] },
 ];
+
+// Finer tiers listed per D1 round when the walk falls through the output
+// tier, which pyrmts lists alone first. Its default (1) costs a sequential
+// round per tier a gap reaches (up to 15 on this ladder); every finer tier at
+// once (the ladder's length − 1) makes every plan 2 rounds. Listing a tier
+// the walk turns out not to need reads its rows over the window, a few dozen
+// under the `(pyramid, tier, period_end)` index and the min-cover GC.
+const AVAIL_LIST_TIERS_PER_ROUND = TIERS.length - 1;
 
 /** Serveable pyramids: `?pyramid=` values → (D1 registry name, key
  *  template, key style). All share the TIERS ladder + genesis; any other
@@ -478,6 +481,26 @@ function errorResponse(status: number, message: string, cors: string | null): Re
  *   - No I/E sign-flip arithmetic here (avail uses the histogram monoid;
  *     subtraction is ill-defined). The lineage walk just drops rows under
  *     exclude ancestors, keeping rows under include ancestors. */
+/** `Server-Timing` entries (`name;dur=<ms>[;desc="…"]`) for one request's phases; the api wrapper prepends the
+ *  request's total (`worker`). Workers advance the clock only across I/O, so a phase's time is its I/O wait. */
+class PhaseTimer {
+	private readonly entries: string[] = [];
+	async time<T>(name: string, f: () => Promise<T>): Promise<T> {
+		const t = performance.now();
+		try {
+			return await f();
+		} finally {
+			this.add(name, performance.now() - t);
+		}
+	}
+	add(name: string, ms: number, desc?: string): void {
+		this.entries.push(`${name};dur=${Math.round(ms)}${desc === undefined ? '' : `;desc="${desc}"`}`);
+	}
+	header(): string {
+		return this.entries.join(', ');
+	}
+}
+
 async function serveGeoReduced(
 	pyramid: GeoPyramid,
 	bucket: R2Bucket,
@@ -490,6 +513,7 @@ async function serveGeoReduced(
 	defer: (p: Promise<unknown>) => void = () => {},
 ): Promise<Response> {
 	const url = new URL(request.url);
+	const timer = new PhaseTimer();
 	const from = parseInstant(url.searchParams.get('from'));
 	const to = parseInstant(url.searchParams.get('to'));
 	if (from === null || to === null) {
@@ -565,14 +589,14 @@ async function serveGeoReduced(
 	// `pyramid-cascade`-emitted manifest watermark (latest complete shard
 	// end), then walks finer tiers to fill the post-watermark tail.
 	// Empty `watermarks` = trust all shards (legacy behavior pre-manifest).
-	const watermarks = await loadWatermarks(db, pyramidName);
+	const watermarks = await timer.time('wm', () => loadWatermarks(db, pyramidName));
 
 	// Per-(tier, cadence) earliest gating: forward-rolling /1m partials
 	// (#130) only have coverage from the cascade's first write onward.
 	// pyrmts #135 (`earliestPerShard`) gates per-entry without cross-
 	// tier propagation, so old queries fall through cleanly to /2m+
 	// canonical. Source from D1 `MIN(period_start) GROUP BY tier, cadence`.
-	const earliestPerShard = await loadEarliestPerShard(db, pyramidName);
+	const earliestPerShard = await timer.time('earliest', () => loadEarliestPerShard(db, pyramidName));
 
 	// pickTier doesn't know about `earliestPerShard` — it picks the
 	// finest tier that fits the bin budget without considering whether
@@ -622,7 +646,7 @@ async function serveGeoReduced(
 		const input = userCells !== null
 			? { range: { from, to }, binBudget, outputCells: { res: userOutputRes!, cells: userCells }, watermarks, earliestPerShard, limits: AVAIL_LIMITS }
 			: { range: { from, to }, binBudget, bbox: bbox!, cellBudget, watermarks, earliestPerShard, limits: AVAIL_LIMITS };
-		plan = await planGeoQueryFromIndex(pyramid, input, shardIndex(db), pyramidName, { tiersPerRound: AVAIL_LIST_TIERS_PER_ROUND });
+		plan = await timer.time('plan', () => planGeoQueryFromIndex(pyramid, input, shardIndex(db), pyramidName, { tiersPerRound: AVAIL_LIST_TIERS_PER_ROUND }));
 	} catch (err) {
 		if (err instanceof PlanLimitError) {
 			return errorResponse(413, `plan too large: ${err.limit} ${err.requested} > ${err.allowed}`, cors);
@@ -662,26 +686,32 @@ async function serveGeoReduced(
 	if (indexEligible) {
 		const index = rgIndex(db);
 		const storage = retryingStorage(r2Storage(bucket));
+		const stats = newIndexedReadStats();
 		try {
-			shardRows = await Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
+			shardRows = await timer.time('fetch', () => Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
 				index,
 				storage,
 				keys: seg.keys,
 				query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: cellCol, values: userCells! }] },
 				waitUntil: defer,
-			})));
+				stats,
+			}))));
 		} catch (err) {
 			if (err instanceof FetchBusyError) return busyResponse(cors);
 			throw err;
 		}
+		// Summed over concurrent segments.
+		timer.add('rgi', stats.lookupMs, `${stats.hits} hit`);
+		timer.add('slot', stats.slotWaitMs, `${stats.footers} footer`);
+		timer.add('footer', stats.footerMs);
 	} else {
-		shardRows = await Promise.all(
+		shardRows = await timer.time('fetch', () => Promise.all(
 			plan.segments.map((seg) => pyramid.storage.fetchSegment(seg, {
 				binCol: pyramid.binCol,
 				range: { from: seg.from, to: seg.to },
 				filters: allFilters.length ? allFilters : undefined,
 			})),
-		);
+		));
 	}
 
 	// Filter to keep only rows the cover claims. Three paths:
@@ -704,7 +734,7 @@ async function serveGeoReduced(
 	const stitched = stitch({ pyramid, plan, shardRows: filtered });
 	const reduced = reduceRows(stitched, reducer);
 
-	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Server-Timing': timer.header() };
 	if (cors) headers['Access-Control-Allow-Origin'] = cors;
 	return new Response(JSON.stringify({
 		records: reduced,

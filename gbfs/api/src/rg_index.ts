@@ -121,20 +121,38 @@ export interface IndexedSegmentRead {
 	query: RowGroupQuery;
 	/** `ctx.waitUntil`: index fills outlive the response. */
 	waitUntil: (p: Promise<unknown>) => void;
+	/** Accumulates where the read's time went, for the response's `Server-Timing`. */
+	stats?: IndexedReadStats;
 }
+
+/** Wall-clock ms per phase of indexed segment reads, summed over a request's segments (they run concurrently, so a
+ *  sum can exceed the request's wall time); key counts by path. */
+export interface IndexedReadStats {
+	lookupMs: number;
+	hits: number;
+	footers: number;
+	/** Waiting for `fetch_guard`'s footer slot. */
+	slotWaitMs: number;
+	/** Footer-path reads, slot held. */
+	footerMs: number;
+}
+
+export const newIndexedReadStats = (): IndexedReadStats => ({ lookupMs: 0, hits: 0, footers: 0, slotWaitMs: 0, footerMs: 0 });
 
 /** Read one plan segment's shards through the row-group index. One D1 lookup covers the segment's keys. A hit reads
  *  only its candidate row groups, with no `head` and no footer, each range `If-Match` on the indexed etag. A miss,
  *  or a hit whose read fails (a shard rewritten since it was indexed), takes pyrmts' footer path holding
  *  `fetch_guard`'s slot (one big footer parse per isolate at a time), and refills the index via `waitUntil`. */
-export async function fetchSegmentIndexed({ index, storage, keys, query, waitUntil }: IndexedSegmentRead): Promise<Row[]> {
+export async function fetchSegmentIndexed({ index, storage, keys, query, waitUntil, stats }: IndexedSegmentRead): Promise<Row[]> {
 	let hits: Map<string, IndexedFile>;
+	const tLookup = performance.now();
 	try {
 		hits = await index.lookup(keys, query);
 	} catch (e) {
 		index.onError?.(e, 'lookup', keys);
 		hits = new Map();
 	}
+	if (stats) stats.lookupMs += performance.now() - tLookup;
 	// The lookup is done: pyrmts' own `lookup` call gets this key's hit (or none); fills and drops go to the index.
 	const known = (hit: IndexedFile | undefined): RowGroupIndex => ({
 		lookup: async (ks) => new Map(hit === undefined ? [] : ks.map((k) => [k, hit])),
@@ -144,17 +162,25 @@ export async function fetchSegmentIndexed({ index, storage, keys, query, waitUnt
 	});
 	const opts = { ...query, waitUntil };
 	const footerPath = async (key: string): Promise<Row[]> => {
+		const tWait = performance.now();
 		const release = await acquireFooterSlot();
+		const tHeld = performance.now();
+		if (stats) {
+			stats.footers += 1;
+			stats.slotWaitMs += tHeld - tWait;
+		}
 		try {
 			return await fetchShardData(storage, key, { ...opts, rowGroupIndex: known(undefined) });
 		} finally {
 			release();
+			if (stats) stats.footerMs += performance.now() - tHeld;
 		}
 	};
 	const noHead: Storage = { ...storage, head: async () => { throw new IndexReadFailed(); } };
 	const perKey = await Promise.all(keys.map(async (key) => {
 		const hit = hits.get(key);
 		if (hit === undefined) return footerPath(key);
+		if (stats) stats.hits += 1;
 		try {
 			return await fetchShardData(noHead, key, { ...opts, rowGroupIndex: known(hit) });
 		} catch (e) {
