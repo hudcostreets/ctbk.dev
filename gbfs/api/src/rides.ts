@@ -59,7 +59,7 @@ import {
 	type GeoQueryPlan,
 	type SpatialSet,
 } from 'pyrmts-geo';
-import { loadV5Vocab, v5BBoxCover } from './avail_geo';
+import { loadStationVocab, vocabBBoxCover } from './avail_geo';
 import { loadCanonMap, selectLeaves } from './canon';
 import { extraStationsKey, ridesPyramidBase } from './serve_config';
 
@@ -333,8 +333,8 @@ export function ridesPyramid(bucket: R2Bucket, variant: RidesVariant, anchor: An
 
 /** Translate a raw-S2 user cover (include/exclude, `minimalCover`
  *  output) to the positive-only vocab cover of the stations it selects. */
-async function v5UserCover(bucket: R2Bucket, include: string[], exclude: string[], extrasKey?: string): Promise<string[]> {
-	const { graph, stations } = await loadV5Vocab(bucket, extrasKey);
+async function vocabUserCover(bucket: R2Bucket, include: string[], exclude: string[], extrasKey?: string): Promise<string[]> {
+	const { graph, stations } = await loadStationVocab(bucket, extrasKey);
 	const set: SpatialSet = { include, exclude };
 	const wanted = stations
 		.filter((s) => {
@@ -407,14 +407,14 @@ export async function serveRides(
 		// Station-key covers (`s:` / `c:`) pass through (station-detail path);
 		// raw S2 covers translate via the registry.
 		const explicit = userCells.every((c) => c.startsWith('s:') || c.startsWith('c:'));
-		include = explicit ? userCells : await v5UserCover(bucket, userCells, exclude, extrasKey);
+		include = explicit ? userCells : await vocabUserCover(bucket, userCells, exclude, extrasKey);
 		// Explicit ids under `raw=1` are raw reported ids, taken verbatim (the
 		// audit view); everything else resolves station leaves per `canon.ts`.
 		if (variant.canonicalized && !(explicit && raw)) {
 			include = selectLeaves(include, await loadCanonMap(bucket), raw ? 'raw' : 'canonical');
 		}
 	} else if (bbox !== null) {
-		include = await v5BBoxCover(bucket, bbox, extrasKey);
+		include = await vocabBBoxCover(bucket, bbox, extrasKey);
 		if (variant.canonicalized) {
 			include = selectLeaves(include, await loadCanonMap(bucket), raw ? 'raw' : 'canonical');
 		}

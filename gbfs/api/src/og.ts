@@ -2,7 +2,7 @@
  * Dynamic og:image renderer — `/og/s/<slug>.png`.
  *
  * Per-station 1200×630 share cards: station header + a 7-day hourly
- * availability sparkline read live from avail-v3. Rendered with satori
+ * availability sparkline read live from `/api/avail`. Rendered with satori
  * (HTML/CSS-subset → SVG) + resvg-wasm (SVG → PNG) — the vercel/og
  * stack, both Workers-compatible. Edge-cached 1d by the route wrapper
  * in `index.ts`, so render cost (~200-500 ms incl. the avail read) is
@@ -25,8 +25,8 @@ import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import yogaWasm from './assets/yoga.wasm';
 import resvgWasm from './assets/resvg.wasm';
 import interSemiBold from './assets/Inter-SemiBold.ttf';
-import { serveAvailV3 } from './avail_geo';
-import { RIDES, serveRides } from './rides_v1';
+import { serveAvail } from './avail_geo';
+import { RIDES, serveRides } from './rides';
 import { stationLucKey } from './serve_config';
 
 // Both wasm modules must init exactly once per isolate.
@@ -99,8 +99,8 @@ async function lucEntryFor(r2: R2Bucket, shortName: string): Promise<LucEntry | 
  *  so a single anchor + a `count`-summing reducer suffice (no `end` query,
  *  no gender/user-type/bike-type breakdown). Supersedes the retired
  *  per-station `ymdgtb` JSON + `ymdgtb-index.json` md5 path. */
-const V5_FROM = '2013-06-01T00:00:00Z';
-const V5_BIN_BUDGET = 200;
+const RIDES_FROM = '2013-06-01T00:00:00Z';
+const RIDES_BIN_BUDGET = 200;
 
 interface TripsSummary {
 	/** (ym, rides) pairs, chronological — start-side counts. */
@@ -119,7 +119,7 @@ async function tripsSummary(r2: R2Bucket, db: D1Database, entry: LucEntry): Prom
 	// suffices (the `cells=` predicate does the real work).
 	const bbox = [entry.lat - 0.02, entry.lng - 0.02, entry.lat + 0.02, entry.lng + 0.02].join(',');
 	const url = `https://internal/api/rides?anchor=start&cells=${encodeURIComponent(entry.cell)}` +
-		`&bbox=${bbox}&from=${V5_FROM}&to=${to}&bin_budget=${V5_BIN_BUDGET}`;
+		`&bbox=${bbox}&from=${RIDES_FROM}&to=${to}&bin_budget=${RIDES_BIN_BUDGET}`;
 	const resp = await serveRides(RIDES, r2, db, new Request(url), '*', false);
 	if (!resp.ok) return null;
 	const data = await resp.json() as { records: Array<{ dt: number; count: number }> };
@@ -151,9 +151,9 @@ async function availSummary(
 ): Promise<AvailSummary | null> {
 	const to = new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000);
 	const from = new Date(to.getTime() - 30 * 86_400_000);
-	const url = `https://internal/api/avail-v3?cells=${cell}` +
+	const url = `https://internal/api/avail?cells=${cell}` +
 		`&from=${from.toISOString()}&to=${to.toISOString()}&bin_budget=5&reducer=hist`;
-	const resp = await serveAvailV3(r2, db, new Request(url), '*');
+	const resp = await serveAvail(r2, db, new Request(url), '*');
 	if (!resp.ok) return null;
 	const data = await resp.json() as { records: Array<Record<string, unknown>> };
 	const merged = new Map<number, number>();
@@ -171,7 +171,7 @@ async function availSummary(
 	return { avgBikes: sum / total, pctEmpty: (merged.get(0) ?? 0) / total };
 }
 
-// ─── Availability series (via the avail-v3 route, hourly, 7d) ──────
+// ─── Availability series (via the `/api/avail` route, hourly, 7d) ──
 
 interface SparkPoint { bikes: number | null; docks: number | null }
 
@@ -182,11 +182,11 @@ async function availSeries(
 ): Promise<{ points: SparkPoint[]; from: Date; to: Date } | null> {
 	const to = new Date(Math.floor(Date.now() / 3600_000) * 3600_000);
 	const from = new Date(to.getTime() - 7 * 86400_000);
-	// Reuse the full avail-v3 serving path (inventory planner, LUC cell
+	// Reuse the full `/api/avail` serving path (inventory planner, LUC cell
 	// query) by synthesizing an internal request — one code path to trust.
-	const url = `https://internal/api/avail-v3?cells=${cell}` +
+	const url = `https://internal/api/avail?cells=${cell}` +
 		`&from=${from.toISOString()}&to=${to.toISOString()}&bin_budget=168&reducer=mean`;
-	const resp = await serveAvailV3(r2, db, new Request(url), '*');
+	const resp = await serveAvail(r2, db, new Request(url), '*');
 	if (!resp.ok) return null;
 	const data = await resp.json() as { records: Array<Record<string, number>> };
 	if (!data.records?.length) return null;

@@ -35,7 +35,7 @@ No shared date/time-range, and two different range *types*:
 
 The four vizzes and their inputs:
 
-1. **Rides** — three implementations: system (`Home`, `useRidesV1`, region cell-covers, no station filter); multi-station (`StationRidesPanel` → `useMultiStationRides`, `cells=s:<sn>` identity keys); per-station monthly (`StationDetail`, `useStationTrips` / `RollupTripsChart`).
+1. **Rides** — three implementations: system (`Home`, `useRides`, region cell-covers, no station filter); multi-station (`StationRidesPanel` → `useMultiStationRides`, `cells=s:<sn>` identity keys); per-station monthly (`StationDetail`, `useStationTrips` / `RollupTripsChart`).
 2. **Map** — `StationMap.tsx`, geometry from static `/assets/station-urls.json` (per-month `stations[ym].json` + `pairs[ym].json`), not the API. Already accepts `stationColors` (per-station fill override) and `pinnedIds`/`onTogglePin` (multi-select rings).
 3. **Availability (avail-v3)** — `StationAvailabilityChart` (`/s/:id` only), per-station GBFS UUID, `useStationAvailability`.
 4. **Station-states (SMG)** — `SmgPanel` → `SmgChart`, `/api/avail-v3?pyramid=smg-v1&reducer=hist`. Selection is `bbox=` (system) **or** `cells=s:<sn>,…` (station/set), via `smgCellsFor(shortNames)`. Rendered in all three pages.
@@ -57,7 +57,7 @@ The range-type mismatch (`DateRange` vs `TimeRange`) is the one real modeling de
 
 Each viz reads `(sel, range)` and nothing else identity-wise:
 
-- **Rides**: empty `sel` → system `useRidesV1` (region cell-covers). Non-empty `sel` → `useMultiStationRides` (`cells=s:<sn>`). Same chart component, two data sources behind one hook keyed on `sel`.
+- **Rides**: empty `sel` → system `useRides` (region cell-covers). Non-empty `sel` → `useMultiStationRides` (`cells=s:<sn>`). Same chart component, two data sources behind one hook keyed on `sel`.
 - **Map**: always shows all stations; `sel` drives which are ringed/emphasized and how the rest are colored (the lens, below). Clicking toggles set membership.
 - **Availability**: empty `sel` → system availability overview; non-empty → the union/mean over the set. (Currently per-station only; a set view is new but the API supports `cells=`.)
 - **Station-states**: `smgCellsFor(sel)` (or `bbox` when empty). Already set-aware.

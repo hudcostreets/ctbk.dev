@@ -74,7 +74,7 @@ row per canonical class present in a shard* — **is built, tested, and shipped*
   declared input → DVX dep (shard-scoped invalidation).
 - **Serve selection is ctbk-side** (not a pyrmts change): pyrmts's row-matching
   is cover-agnostic; canonical-default vs `?raw=1` audit is chosen in *our*
-  `vocabCover` call (`rides_v1.ts`/`avail_geo.ts`) feeding `planGeoQuery`.
+  `vocabCover` call (`rides.ts`/`avail_geo.ts`) feeding `planGeoQuery`.
 - **Reactive driver** (engine): `pyrmts-engine canonicalize -r <from>/<to>
   [-m <local-map>] [-j N] <config>` — loads the declared `identityRollup.map`
   and runs `canonicalize_shards` **directly** (reads existing shards, re-derives
@@ -109,7 +109,7 @@ re-key exists.
    emits `s:<raw reported id>` leaves (the canonical map now only resolves which
    station's coarse S2 cells a raw id sits under, not the leaf key).
    `test_rides_source.py` asserts the row key = raw id; the golden fixtures
-   (`test_rides_v5_golden.py`) key on raw leaves.
+   (`test_rides_golden.py`) key on raw leaves.
 2. **Vocab.** The one-vocab framing here (raw + canonical `s:` ids as vocab
    members) is satisfied without a `vocab.py` change: `build_vocab` stays
    S2-cell-only (identity-agnostic geometry), raw `s:` leaves are emitted at
@@ -129,7 +129,7 @@ re-key exists.
    activity — deferred to the P3 build integration (the reactive
    `pyrmts-engine canonicalize` pass), since there is no built pyramid to
    invalidate until the re-key.
-4. **api worker.** `gbfs/api/src/rides_v1.ts` (+ `avail_geo.ts`): resolve `s:`
+4. **api worker.** `gbfs/api/src/rides.ts` (+ `avail_geo.ts`): resolve `s:`
    station queries to the **canonical** row by default, off the same shard; add a
    param (e.g. `?raw=1`) that resolves to the **raw** rows for the audit view.
    No new D1 registration — canonical + raw live in the same shard rows, so

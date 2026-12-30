@@ -2,7 +2,7 @@
 content-invalidation knob (treat shards older than T as missing) and
 its interaction with the expected-set diff.
 
-Regression context (2026-07-16): the avail-v3 LUC re-key rebuilt shards
+Regression context (2026-07-16): the LUC re-key rebuilt shards
 via the block engine + fsck-fill, but fsck's HEAD-skip idempotency
 meant stale-content shards (built against the OLD station-luc denorm,
 e.g. `/1m@2d` lambda rungs) were skipped — the pyramid kept serving

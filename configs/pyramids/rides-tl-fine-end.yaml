@@ -40,7 +40,7 @@ dims:
 metrics:
   - { name: count, monoid: sum }
 
-# ≈1k bins per max shard (the rides-v2 sizing rule); powers-of-2 day
+# ≈1k bins per max shard; powers-of-2 day
 # rungs so monthly extension fills consolidate tip dust the same way the
 # avail ladders do.
 tiers:

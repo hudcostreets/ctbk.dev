@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { binLabel, perfDataPoint, requestColo, spanSeconds } from './perf';
 
-const avail = new URL('https://x/api/avail-v3?cells=8c&from=2025-12-26T00:00:00.000Z&to=2026-12-26T16:00:00.000Z&bin_budget=480');
+const avail = new URL('https://x/api/avail?cells=8c&from=2025-12-26T00:00:00.000Z&to=2026-12-26T16:00:00.000Z&bin_budget=480');
 
 describe('spanSeconds', () => {
 	it('is `to` − `from` in seconds', () => {
@@ -25,10 +25,10 @@ describe('binLabel', () => {
 
 describe('perfDataPoint', () => {
 	it('lays out a miss', () => {
-		expect(perfDataPoint({ route: '/api/avail-v3/cells', colo: 'EWR', status: 200, cache: 'miss', ms: 8047.26, url: avail, deployEnv: 'prod' })).toEqual({
-			blobs: ['/api/avail-v3/cells', 'EWR', '200', 'miss', 'budget=480', '', 'prod'],
+		expect(perfDataPoint({ route: '/api/avail/cells', colo: 'EWR', status: 200, cache: 'miss', ms: 8047.26, url: avail, deployEnv: 'prod' })).toEqual({
+			blobs: ['/api/avail/cells', 'EWR', '200', 'miss', 'budget=480', '', 'prod'],
 			doubles: [8047.3, 31593600],
-			indexes: ['/api/avail-v3/cells'],
+			indexes: ['/api/avail/cells'],
 		});
 	});
 	it('truncates an error message to 200 chars', () => {

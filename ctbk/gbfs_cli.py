@@ -1043,7 +1043,7 @@ def gbfs_api_compare(
 @option('-n', '--num-stations', type=int, default=8, show_default=True, help='Deterministic sample of unmerged stations.')
 @option('-p', '--num-repairs', type=int, default=6, show_default=True, help='With -x: repaired pairs to print (baseline vs candidate raw totals).')
 @option('-r', '--range', 'range_', default='2013-06-01T00:00:00Z/2026-09-01T00:00:00Z', show_default=True, help='`FROM/TO` UTC ISO.')
-@option('-R', '--baseline-route', default='/api/rides', show_default=True, help='Baseline route (`/api/rides-v5` for the original re-key gate; retired).')
+@option('-R', '--baseline-route', default='/api/rides', show_default=True, help='Baseline route.')
 @option('-x', '--expect-diff', 'repairs_path', default=None, help='`station-trailing-zero-repairs.json`: stations a repair touches (each pair\'s ids + before/after canonicals, plus every station whose cluster differs between the live id-map and -M) may differ from baseline.')
 def gbfs_rides_rekey_check(
 	anchors: tuple[str, ...],
@@ -1272,7 +1272,7 @@ def gbfs_invalidate(
 	err(f'{journal_key(pyramid)}: appended [{interval[0].isoformat()}, {interval[1].isoformat()}) — {n} entries pending repair')
 
 
-# ─── rides-v5 monthly cadence (specs/rides-v5.md §monthly cadence) ─────
+# ─── rides monthly cadence (specs/done/rides-v5.md §monthly cadence) ───
 
 RIDES_ANCHOR_SPECS = (
 	('rides-start', 'rides/start', 'ctbk_engine_src:rides_start'),

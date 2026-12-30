@@ -200,7 +200,7 @@ export interface HealthSnapshot {
 	feed: FeedHealth;
 	compactions: CompactionHealth;
 	pyramids: PyramidsHealth;
-	/** The pyramid `/api/avail-v3` serves when no `?pyramid=` is given —
+	/** The pyramid `/api/avail` serves when no `?pyramid=` is given —
 	 *  the FE renders it full-size and collapses the rest. */
 	defaultPyramid?: string;
 	tripdata: TripdataHealth | null;
@@ -547,7 +547,7 @@ export async function getPyramidsHealth(db: D1Database, r2?: HealthR2): Promise<
 	}
 
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
-	const { RIDES_TIERS, RIDES_GENESIS } = await import('./rides_v1');
+	const { RIDES_TIERS, RIDES_GENESIS } = await import('./rides');
 	const out: PyramidsHealth = [];
 	for (const { name, keyPrefix, rides } of healthPyramids()) {
 		const cover = await pyramidCover(

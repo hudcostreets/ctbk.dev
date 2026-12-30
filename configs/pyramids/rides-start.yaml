@@ -1,13 +1,12 @@
-# ctbk rides pyramid, `start` anchor (`specs/rides-v5.md`): engine
+# ctbk rides pyramid, `start` anchor (`specs/done/rides-v5.md`): engine
 # raw-ingest from `normalized/<YYYYMM>.parquet` via `MonthlyRidesSource`,
 # station-identity keys (frozen ragged vocabulary + `s:<short_name>` —
-# same graph as avail-v5/v6), fixed-duration pow-2 day shard ladder plus
-# a materialized calendar family (`specs/rides-v5.md` RESOLVED DESIGN;
+# same graph as the avail pyramid), fixed-duration pow-2 day shard ladder plus
+# a materialized calendar family (`specs/done/rides-v5.md` RESOLVED DESIGN;
 # pyrmts `specs/calendar-units.md`). Genesis 2013-06-01.
 #
-# Sum monoids: wide columns `{count,duration}_{n,sum,sumsq}` —
-# byte-compatible with rides-v3's `MONOID_COLS`; `count`'s value ≡ 1 per
-# ride, `duration` = ride seconds.
+# Sum monoids: wide columns `{count,duration}_{n,sum,sumsq}`; `count`'s
+# value ≡ 1 per ride, `duration` = ride seconds.
 
 storage:
   type: s3
@@ -42,7 +41,7 @@ metrics:
   - { name: count,    monoid: sum }
   - { name: duration, monoid: sum }
 
-# ≈1k bins per max shard (the rides-v2 sizing rule); powers-of-2 day
+# ≈1k bins per max shard; powers-of-2 day
 # rungs so monthly extension fills consolidate tip dust the same way the
 # avail ladders do.
 tiers:

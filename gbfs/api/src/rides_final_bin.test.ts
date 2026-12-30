@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedShard } from 'pyrmts';
 import { planGeoQueryFromInventory } from 'pyrmts-geo';
-import { RIDES, ridesPyramid } from './rides_v1';
+import { RIDES, ridesPyramid } from './rides';
 
 /** The live `rides-start` `1mo`-tier inventory (D1 `pyramid_shards`,
  *  2026-09-26): one closed 16y/8y/2y shard per era + per-month shards for

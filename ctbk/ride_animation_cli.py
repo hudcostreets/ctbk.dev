@@ -24,7 +24,7 @@ def rides_anim() -> None:
 @option('-d', '--date', 'ym', required=True, help='One source-start month, YYYYMM.')
 @option('-i', '--input-dir', type=ClickPath(path_type=Path), default=None, help='Prefer local consolidated files; missing files use projected R2 reads.')
 @option('-k', '--prefix', default='rides-anim-candidate/v1', show_default=True)
-@option('-o', '--output', type=ClickPath(path_type=Path), default=Path('tmp/rides-anim-v1'), show_default=True)
+@option('-o', '--output', type=ClickPath(path_type=Path), default=Path('tmp/rides-anim'), show_default=True)
 @option('-u', '--upload', is_flag=True, help='Publish validated content-addressed files and merge the candidate index.')
 def create(
     ym: str,

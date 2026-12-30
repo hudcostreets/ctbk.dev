@@ -14,7 +14,7 @@ import { D1ShardIndex } from 'pyrmts-cfw';
 import { RowsRead, type QueryRows } from 'tk-cfw';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TIERS, AVAIL_GENESIS } from './avail_geo';
-import { RIDES_TIERS, RIDES_GENESIS } from './rides_v1';
+import { RIDES_TIERS, RIDES_GENESIS } from './rides';
 import { getHealthSnapshot, HEALTH_SNAPSHOT_KEY, type HealthSnapshot } from './health';
 import worker, { TICK_BUDGET } from './index';
 

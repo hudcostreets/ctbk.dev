@@ -179,7 +179,7 @@ class MonthlyRidesSource(TiledSource):
         if unknown := set(self._metrics) - set(METRICS):
             raise ValueError(f'unknown metrics {sorted(unknown)!r} (want ⊆ {list(METRICS)!r})')
         self.identity_only = identity_only
-        # v3 canonicalization semantics (`canon.get(sid, sid)`): the
+        # Canonicalization semantics (`canon.get(sid, sid)`): the
         # id-map wins, else the sid ITSELF is the candidate short_name —
         # modern rides carry short_names ('JC149') directly as station
         # ids, absent from the legacy id-map.
@@ -306,7 +306,7 @@ class MonthlyRidesSource(TiledSource):
         grouped = pl.concat(frames).group_by([*self._dims, 'dt']).agg(*aggs)
         # Native sum-monoid long form: `metric` holds the state-column
         # name, `state` is null, `count` the value. `count`'s n/sum/sumsq
-        # are all the ride count (value ≡ 1), kept for v3 schema symmetry.
+        # are all the ride count (value ≡ 1), kept for schema symmetry with `duration`.
         # long_schema column order: dims, binCol, metric, state, count
         # (concat with `empty_long` frames is order-sensitive).
         # Cast to match `empty_long`'s dtypes (metric Enum): a window

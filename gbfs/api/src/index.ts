@@ -509,8 +509,8 @@ import { computeAndStoreHealthSnapshot, publicHealthSnapshot, readCachedHealthSn
 import { coverageKey, coverageRange, defaultCoverageRange, isDay, type CoverageDay } from './coverage';
 import { EMPTY_VOCAB_KEY, makeVocab, readSeries, type Bin, type OpenShard, type ShardBytes, type Vocab } from './empty';
 import { runAlerts } from './alerts';
-import { DEFAULT_PYRAMID, repairGeneration, serveAvailV3, serveAvailV3Cells } from './avail_geo';
-import { RIDES, serveRides } from './rides_v1';
+import { DEFAULT_PYRAMID, repairGeneration, serveAvail, serveAvailCells } from './avail_geo';
+import { RIDES, serveRides } from './rides';
 import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
 import { createRgIndexTables, fillRgIndexKey, putRgIndexFill, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
@@ -559,8 +559,23 @@ async function asyncBufferFromR2(
 // projected whole-file read into a whole-file GET (2-col read of a 75MB rides
 // shard: 1.5MB → 75MB). 0.25 bounds bytes at ≤1.33× the selected chunks while
 // matching or beating the old GET count on real shards (e.g. 4 of 7 cols of an
-// avail-v5 1m/2d shard: 5876 GETs → 23, +17% bytes).
+// avail 1m/2d shard: 5876 GETs → 23, +17% bytes).
 const R2_COALESCE = { maxRunBytes: 32 << 20, maxOverfetchRatio: 0.25 };
+
+/** `/api/avail[/cells]`, and the old `/api/avail-v3[/cells]` it's served under until the FE calling the new path is
+ *  live (`specs/deversion-clean-slate.md`). */
+export const AVAIL_ROUTES = new Set(['/api/avail', '/api/avail/cells', '/api/avail-v3', '/api/avail-v3/cells']);
+
+/** An avail request's edge-cache URL (before the repair generation is folded in): the canonical path, so the old
+ *  path's requests share the new path's entries, and the RESOLVED pyramid, so implicit-default requests rotate to
+ *  fresh entries when `DEFAULT_PYRAMID` flips (otherwise the old default's 24h-immutable payloads keep serving under
+ *  the unchanged URL). */
+export function availCacheUrl(url: URL, defaultPyramid: string = DEFAULT_PYRAMID): URL {
+	const cacheUrl = new URL(url.toString());
+	cacheUrl.pathname = url.pathname.endsWith('/cells') ? '/api/avail/cells' : '/api/avail';
+	if (!cacheUrl.searchParams.has('pyramid')) cacheUrl.searchParams.set('pyramid', defaultPyramid);
+	return cacheUrl;
+}
 
 /**
  * Read one parquet from R2, returning rows as plain objects. Returns `null` if
@@ -944,7 +959,7 @@ const slotKey = (tier: string, shardDur: string, periodStart: number) => `${tier
  *  month) is HEADed once an hour, not every minute. */
 async function reconcileRegistry(env: Env, hourly: boolean): Promise<void> {
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
-	const { RIDES_TIERS, RIDES_GENESIS } = await import('./rides_v1');
+	const { RIDES_TIERS, RIDES_GENESIS } = await import('./rides');
 	const now = new Date();
 	const due = now.getTime();
 	for (const { name: pyramid, prefix, rides, everyMinute } of reconcilePyramids()) {
@@ -1240,23 +1255,25 @@ const handlers = {
 			}
 		}
 
-		// /api/avail-v3[/cells] — pyrmts-geo serving (avail-v3/<tier> paths,
-		// unified min-cover ladder, S2-keyed at levels 10..15; inventory-
-		// driven planning). Supports `cells=`+`cells.exclude=` station-set
-		// covers (same contract as `/api/rides`). See
-		// `specs/avail-pyramid-v3-s2.md`.
+		// /api/avail[/cells] — pyrmts-geo serving (unified min-cover ladder,
+		// S2-keyed at levels 10..15; inventory-driven planning). Supports
+		// `cells=`+`cells.exclude=` station-set covers (same contract as
+		// `/api/rides`). See `specs/done/avail-pyramid-v3-s2.md`. `/api/avail-v3`
+		// is the old path, served until the FE that calls `/api/avail` is
+		// live (`specs/deversion-clean-slate.md`).
 		//
 		// Edge cache: mirrors the rides-* / totals pattern — past-only
 		// windows are immutable (min-cover consolidation supersedes tiles
 		// but never changes the aggregates they roll up to) → 24h; windows
 		// touching now get 60s (cron write slack). This is the station-chart
 		// path, so repeat loads go from ~1.3 s to ~edge-cache-instant.
-		if (url.pathname === '/api/avail-v3' || url.pathname === '/api/avail-v3/cells') {
-			const cellsRoute = url.pathname.endsWith('/cells');
+		if (AVAIL_ROUTES.has(url.pathname)) {
+			const route = url.pathname;
+			const cellsRoute = route.endsWith('/cells');
 			const tStart = performance.now();
 			const colo = requestColo(request);
 			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
-				route: `/api/avail-v3${cellsRoute ? '/cells' : ''}`, colo, status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+				route, colo, status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
 			}));
 			const cache = caches.default;
 			// Round a now-touching `to` DOWN to the last closed 5-min
@@ -1274,15 +1291,11 @@ const handlers = {
 					request = new Request(url.toString(), request);
 				}
 			}
-			// Fold the RESOLVED pyramid into the cache key: implicit-default
-			// requests then rotate to fresh entries when `DEFAULT_PYRAMID`
-			// flips (otherwise the old default's 24h-immutable payloads keep
-			// serving under the unchanged URL key). Likewise the repair
-			// generation (invalidation-journal mtime): shard repairs rotate
-			// affected entries, so past-only windows can stay 24h-immutable
-			// without ever serving pre-repair content past the journal prune.
-			const cacheUrl = new URL(url.toString());
-			if (!cacheUrl.searchParams.has('pyramid')) cacheUrl.searchParams.set('pyramid', DEFAULT_PYRAMID);
+			// Fold the repair generation (invalidation-journal mtime) into the
+			// cache key too: shard repairs rotate affected entries, so
+			// past-only windows can stay 24h-immutable without ever serving
+			// pre-repair content past the journal prune.
+			const cacheUrl = availCacheUrl(url);
 			const t0 = performance.now();
 			cacheUrl.searchParams.set('gen', await repairGeneration(env.R2, cacheUrl.searchParams.get('pyramid')!));
 			const tGen = performance.now() - t0;
@@ -1298,10 +1311,10 @@ const handlers = {
 			let resp: Response;
 			try {
 				resp = cellsRoute
-					? await serveAvailV3Cells(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p))
-					: await serveAvailV3(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p));
+					? await serveAvailCells(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p))
+					: await serveAvail(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p));
 			} catch (err: any) {
-				const msg = err.message ?? `avail-v3${cellsRoute ? '/cells' : ''} error`;
+				const msg = err.message ?? `${route} error`;
 				perf(500, 'error', msg);
 				return errorResponse(msg, 500, env);
 			}
@@ -1339,7 +1352,7 @@ const handlers = {
 		// /api/rides[/cells] — pyrmts-geo serving of the re-keyed rides pyramids
 		// `rides/{start,end}/…` (raw-id leaves + materialized `c:` rollups;
 		// canonical by default, `?raw=1` audit — `specs/rides-rekey.md`,
-		// `rides_v1.ts`).
+		// `rides.ts`).
 		const ridesMatch = url.pathname.match(/^\/api\/rides(\/cells)?$/);
 		if (ridesMatch) {
 			const variant = RIDES;
@@ -1370,7 +1383,7 @@ const handlers = {
 			}
 			let resp: Response;
 			try {
-				// Inventory-driven (D1 `pyramid_shards`) — see rides_v1.ts.
+				// Inventory-driven (D1 `pyramid_shards`) — see rides.ts.
 				resp = await serveRides(variant, env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', cellsRoute, (p) => ctx.waitUntil(p));
 			} catch (err: any) {
 				const msg = err.message ?? `${variant.prefix} error`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from 'pyrmts';
-import { reduceRows } from './rides_v1';
+import { reduceRows } from './rides';
 
 describe('reduceRows', () => {
 	const baseRow = (m: { count: [number, number, number]; duration: [number, number, number] }): Row => ({

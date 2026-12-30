@@ -1,5 +1,5 @@
 /**
- * One `ctbk_perf` (Workers Analytics Engine) point per request on the data routes (`/api/avail-v3`, `/api/rides`,
+ * One `ctbk_perf` (Workers Analytics Engine) point per request on the data routes (`/api/avail`, `/api/rides`,
  * `/api/tl`): edge-cache hits and thrown errors as well as misses, so user-facing latency, cache hit rate and failures
  * are all queryable (`tmp/perf/ae_sql.py`-style SQL over the dataset).
  *

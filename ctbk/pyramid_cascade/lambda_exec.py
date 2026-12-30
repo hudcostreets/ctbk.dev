@@ -111,7 +111,7 @@ def check_chains(yaml_text: str) -> None:
     """Rows key by the frozen ragged vocabulary + `s:<short_name>`
     identity keys (`specs/done/drop-luc-station-keys.md`), declared as
     `chains: vocab`. A config without it predates that keying (the
-    retired avail-v3 LUC chains); refuse it rather than write vocab-keyed
+    retired LUC chains); refuse it rather than write vocab-keyed
     rows under its prefix."""
     mode = _yaml.safe_load(yaml_text).get('chains')
     if mode != 'vocab':

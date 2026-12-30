@@ -12,7 +12,7 @@ Two things, both hermetic:
    built rides shard keyed by raw `s:` leaves gains one `c:<canonical>` row per
    (bin, canonical, dims), summed from its constituent leaves; raw leaves and
    s2 cells pass through untouched. This is the identity-fold the golden
-   `test_golden_raw_leaves_unfolded` defers to (`test_rides_v5_golden.py`).
+   `test_golden_raw_leaves_unfolded` defers to (`test_rides_golden.py`).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import pytest
 from pyrmts import parse_pyramid_yaml, pyramid_from_config, recanonicalize_table, MemStorage
 
 from ctbk.pyramid_cascade.rides_assets import cluster_canonicalize_map
-from ctbk.pyramid_cascade.tests.test_rides_v5_golden import YAML
+from ctbk.pyramid_cascade.tests.test_rides_golden import YAML
 
 
 def test_cluster_map_keeps_self_member_and_drops_singletons():
@@ -45,7 +45,7 @@ def test_cluster_map_keeps_self_member_and_drops_singletons():
 # ─── The rollup over a built shard ──────────────────────────────────────
 # One bin (dt=0); a built rides shard is one wide row per (cell, dims) with the
 # sum-monoid state. `cA` is station A's coarse s2 cell (pass-through). The raw
-# leaves mirror the golden START-June counts (`test_rides_v5_golden`): s:1 = the
+# leaves mirror the golden START-June counts (`test_rides_golden`): s:1 = the
 # two classic rides, s:L = the legacy-alias electric ride, s:2 = the two B rides.
 SHARD_ROWS: list[tuple] = [
     # (cell, gender, user_type, bike_type, n, dur_sum, dur_sumsq)

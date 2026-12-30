@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { v5BBoxCover } from './avail_geo';
+import { vocabBBoxCover } from './avail_geo';
 import { loadCanonMap } from './canon';
 import { getPyramidTips, WATCHED_PYRAMIDS } from './health';
-import { RIDES } from './rides_v1';
+import { RIDES } from './rides';
 import { configureServe, extraStationsKey, ridesPyramidName } from './serve_config';
 
 function mockBucket(objs: Record<string, unknown>): R2Bucket {
@@ -54,9 +54,9 @@ describe('serve_config', () => {
 	it('the station registry is read from the configured key', async () => {
 		const bucket = mockBucket({ 'station-luc.abc123.json': LUC });
 		configureServe({ STATION_LUC_KEY: 'station-luc.abc123.json' });
-		expect(await v5BBoxCover(bucket, MIDTOWN)).toEqual(['89c259']);
+		expect(await vocabBBoxCover(bucket, MIDTOWN)).toEqual(['89c259']);
 		configureServe({});
-		await expect(v5BBoxCover(bucket, MIDTOWN)).rejects.toThrow('station-luc.json not found on R2');
+		await expect(vocabBBoxCover(bucket, MIDTOWN)).rejects.toThrow('station-luc.json not found on R2');
 	});
 
 	it('pyramid tips stay keyed by role but query the configured registry', async () => {

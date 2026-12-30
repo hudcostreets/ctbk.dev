@@ -32,7 +32,7 @@ Plus utility / legacy stages:
 ## Per-Station Trips (`ymdgtb`)
 
 `/s/:slug` renders a monthly trips chart filtered to a single station. By default this
-is served by the rides pyramid (`/api/rides-v3`); the per-station JSONs below are the
+is served by the rides pyramid (`/api/rides`); the per-station JSONs below are the
 `?tsrc=legacy` fallback. They are (re)built each month by the `station-trips-json` stage
 (`ctbk update` runs `station-trips-json -a -d`), a whole-history rebuild from the
 `ymrgtb{s,e}_cd` aggregates — running `agg` with a per-station group key:
@@ -92,7 +92,7 @@ Consumed by `StationDetail`'s availability chart (`uPlot`) via `useStationRange`
 See `specs/multiscale-timeseries-backend.md` for the rollup-pyramid design
 (minute → 5-min → hour → day → month tiers for both trips and availability). The **rides**
 pyramid is shipped in prod (`/api/rides`); so is the **availability** pyramid (`avail-v6/`,
-served by `/api/avail-v3`).
+served by `/api/avail`).
 
 ## Dependency Graph
 

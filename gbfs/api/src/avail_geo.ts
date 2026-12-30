@@ -9,7 +9,7 @@
  *                 1d, 3d, 7d (capped at /7d; the prior 1mo/3mo/1y tiers
  *                 dropped because the avail dataset is only ~2 months
  *                 old — re-add to YAML + here when data outgrows the cap)
- *   Levels:  S2 [10..15] — matches `rides-v3`, so FE covers computed
+ *   Levels:  S2 [10..15] — matches the rides pyramid, so FE covers computed
  *            via `s2Index.minimalCover` are reusable across both pyramids.
  *
  *   Row schema:
@@ -22,7 +22,7 @@
  *     pending : STRING       JSON
  *
  * Endpoints (mounted from `index.ts`):
- *   GET /api/avail-v3[/cells]?from=&to=&bbox=&bin_budget=&cell_budget=&reducer=
+ *   GET /api/avail[/cells]?from=&to=&bbox=&bin_budget=&cell_budget=&reducer=
  *                            [&cells=…&cells.exclude=…]
  *
  * Server-side reducer dispatch: when `?reducer=mean|p50|min|max|...` (default
@@ -173,7 +173,7 @@ export async function repairGeneration(bucket: R2Bucket, pyramid: string): Promi
 }
 const RESOLUTIONS = [15, 14, 13, 12, 11, 10];
 
-/** avail-v3 genesis: earliest 5-min-aligned UTC timestamp intersecting any
+/** Availability genesis: earliest 5-min-aligned UTC timestamp intersecting any
  *  materialized shard. Used by the /health min-cover computation. Keep in
  *  sync with `AVAIL_GENESIS` in `ctbk/pyramid_cascade/lite.py`, so cover
  *  math agrees on the closed-history region. */
@@ -197,13 +197,13 @@ function makeBaseProps(bucket: R2Bucket, keyTemplate: string, metrics: readonly 
 
 /** Rollup pyramid — empty `dims` so `stitch` collapses cells, leaving
  *  one row per (dt) summed across the bbox/cells covering set. */
-export function availV3Pyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[]): GeoPyramid {
+export function availPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[]): GeoPyramid {
 	return { ...makeBaseProps(bucket, keyTemplate, metrics), dims: [] };
 }
 
 /** Per-cell pyramid — adds `s2_cell` to dims so stitch preserves
  *  cell-level breakdown. */
-export function availV3CellsPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[]): GeoPyramid {
+export function availCellsPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[]): GeoPyramid {
 	return { ...makeBaseProps(bucket, keyTemplate, metrics), dims: [{ name: 's2_cell', type: 'string' }] };
 }
 
@@ -313,9 +313,7 @@ function parseInstant(s: string | null): Date | null {
 
 // ─── ShardIndex-driven per-(tier, cadence) watermarks ─────────────────
 //
-// Watermarks live in D1 (`pyramid_watermarks` table). Backfilled from the
-// legacy `avail-v3/_manifest.json` once at adoption; subsequent updates
-// come from `pyramid-cascade` (canonical shards) and the /5m sub-shard
+// Watermarks live in D1 (`pyramid_watermarks` table). Updates come from `pyramid-cascade` (canonical shards) and the /5m sub-shard
 // CFW (partials, ctbk task #130) via `D1ShardIndex.recordShard`.
 //
 // `shardIndex` caches the D1 read per isolate with a 60s TTL + in-flight
@@ -385,19 +383,19 @@ async function loadEarliestPerShard(db: D1Database, pyramidName: string): Promis
 
 // ─── vocab covers (bbox → frozen-vocabulary terms) ───────────
 //
-// v5 rows live only at the frozen station-cell vocabulary + `s:<name>`
-// identity keys (drop-LUC). `v5BBoxCover` maps a bbox to the exact
+// Rows live only at the frozen station-cell vocabulary + `s:<name>`
+// identity keys (drop-LUC). `vocabBBoxCover` maps a bbox to the exact
 // positive-only cover: registry stations inside the bbox → `vocabCover`
 // (pyrmts-geo ± DP, complement branch disabled — avail's histogram path
 // does no sign-flip arithmetic). Graph + registry cached per isolate
 // with a TTL (registry churns rarely); failures aren't cached.
 
-export interface V5Vocab {
+export interface StationVocab {
 	graph: ReturnType<typeof buildVocabGraph>;
 	stations: { key: string; lat: number; lng: number }[];
 }
-const _v5Vocab = new Map<string, { value: Promise<V5Vocab>; ts: number }>();
-const V5_VOCAB_TTL_MS = 10 * 60_000;
+const _stationVocab = new Map<string, { value: Promise<StationVocab>; ts: number }>();
+const STATION_VOCAB_TTL_MS = 10 * 60_000;
 
 type LucEntries = Record<string, { cell: string; lat: number; lng: number }>;
 
@@ -406,13 +404,13 @@ type LucEntries = Record<string, { cell: string; lat: number; lng: number }>;
  *  shape; rides passes `rides-extra-stations.json`, the canonicals the
  *  registry lacks but the rides build places in vocab cells). Cached per
  *  `extrasKey`. */
-export function loadV5Vocab(bucket: R2Bucket, extrasKey?: string): Promise<V5Vocab> {
+export function loadStationVocab(bucket: R2Bucket, extrasKey?: string): Promise<StationVocab> {
 	const now = Date.now();
 	const lucKey = stationLucKey();
 	const ck = `${lucKey}|${extrasKey ?? ''}`;
-	const hit = _v5Vocab.get(ck);
-	if (hit && now - hit.ts < V5_VOCAB_TTL_MS) return hit.value;
-	const value = (async (): Promise<V5Vocab> => {
+	const hit = _stationVocab.get(ck);
+	if (hit && now - hit.ts < STATION_VOCAB_TTL_MS) return hit.value;
+	const value = (async (): Promise<StationVocab> => {
 		const obj = await bucket.get(lucKey);
 		if (!obj) throw new Error(`${lucKey} not found on R2`);
 		const entries: LucEntries = { ...(await obj.json<{ by_short_name: LucEntries }>()).by_short_name };
@@ -425,7 +423,7 @@ export function loadV5Vocab(bucket: R2Bucket, extrasKey?: string): Promise<V5Voc
 			}
 		}
 		const leaves: { key: string; cell: string }[] = [];
-		const stations: V5Vocab['stations'] = [];
+		const stations: StationVocab['stations'] = [];
 		for (const [sn, e] of Object.entries(entries)) {
 			leaves.push({ key: `s:${sn}`, cell: e.cell });
 			stations.push({ key: `s:${sn}`, lat: e.lat, lng: e.lng });
@@ -433,13 +431,13 @@ export function loadV5Vocab(bucket: R2Bucket, extrasKey?: string): Promise<V5Voc
 		const graph = buildVocabGraph(s2Index, (stationVocab as { cells: string[] }).cells, leaves);
 		return { graph, stations };
 	})();
-	_v5Vocab.set(ck, { value, ts: now });
-	value.catch(() => { _v5Vocab.delete(ck); });
+	_stationVocab.set(ck, { value, ts: now });
+	value.catch(() => { _stationVocab.delete(ck); });
 	return value;
 }
 
-export async function v5BBoxCover(bucket: R2Bucket, bbox: BBox, extrasKey?: string): Promise<string[]> {
-	const { graph, stations } = await loadV5Vocab(bucket, extrasKey);
+export async function vocabBBoxCover(bucket: R2Bucket, bbox: BBox, extrasKey?: string): Promise<string[]> {
+	const { graph, stations } = await loadStationVocab(bucket, extrasKey);
 	const wanted = stations
 		.filter((s) => s.lat >= bbox.minLat && s.lat <= bbox.maxLat && s.lng >= bbox.minLng && s.lng <= bbox.maxLng)
 		.map((s) => s.key);
@@ -542,7 +540,7 @@ async function serveGeoReduced(
 		return errorResponse(400, 'either `bbox` or `cells` is required', cors);
 	}
 
-	// Vocab-keyed pyramids (v5) store rows only at their frozen
+	// Vocab-keyed pyramids store rows only at their frozen
 	// vocabulary (S2 cells + `s:<short_name>` identity keys), so a raw
 	// `minimalCover` bbox cover emits cells that match no rows — a
 	// silent undercount. Convert the bbox to a vocab cover
@@ -552,7 +550,7 @@ async function serveGeoReduced(
 	// match stored keys exactly. Keyed on the registry's `vocab` flag,
 	// NOT on default-ness — the default has flipped before.
 	if (bbox !== null && PYRAMIDS[pyramidName]?.vocab) {
-		const include = await v5BBoxCover(bucket, bbox);
+		const include = await vocabBBoxCover(bucket, bbox);
 		if (include.length === 0) {
 			const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 			if (cors) headers['Access-Control-Allow-Origin'] = cors;
@@ -628,7 +626,7 @@ async function serveGeoReduced(
 	// advancing does NOT imply older tiles at that rung still exist (they
 	// get consolidated into coarser rungs; "last constituents" never
 	// materialize at all). Watermark-synthesized plans 404'd on phantom
-	// keys like `avail-v3/15m/1h/2026-07-09T23.parquet`. See pyrmts
+	// keys like `<prefix>/15m/1h/2026-07-09T23.parquet`. See pyrmts
 	// `specs/done/inventory-driven-read-walk.md`.
 	//
 	// `planGeoQueryFromIndex` lists only the rows the plan can consult: the
@@ -676,7 +674,7 @@ async function serveGeoReduced(
 	// row group's cell range is exact for any vocab term (`s:` keys AND
 	// vocab cells; rows exist only at vocab terms, so a non-vocab token
 	// matches nothing on either path). Excludes stay on the legacy path
-	// (query-time subtraction; rare). Non-vocab pyramids (avail-v3) keep
+	// (query-time subtraction; rare). Non-vocab pyramids keep
 	// the legacy path: their S2 cover cells match rows by containment,
 	// not equality, so per-token membership would undercount.
 	const indexEligible = userCells !== null
@@ -767,16 +765,16 @@ function pyramidParam(request: Request): ServedPyramid | null {
 	return PYRAMIDS[v] ?? null;
 }
 
-/** HTTP handler for `/api/avail-v3` — v3 rollup over bbox (S2-keyed). */
-export async function serveAvailV3(bucket: R2Bucket, db: D1Database, request: Request, corsOrigin: string, defer: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
+/** HTTP handler for `/api/avail`: a rollup over the bbox (S2-keyed). */
+export async function serveAvail(bucket: R2Bucket, db: D1Database, request: Request, corsOrigin: string, defer: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
 	const p = pyramidParam(request);
 	if (p === null) return errorResponse(400, 'unknown pyramid', corsOrigin || null);
-	return serveGeoReduced(availV3Pyramid(bucket, p.keyTemplate, p.metrics), bucket, db, request, corsOrigin || null, p.name, defer);
+	return serveGeoReduced(availPyramid(bucket, p.keyTemplate, p.metrics), bucket, db, request, corsOrigin || null, p.name, defer);
 }
 
-/** HTTP handler for `/api/avail-v3/cells` — v3 per-cell rows preserved. */
-export async function serveAvailV3Cells(bucket: R2Bucket, db: D1Database, request: Request, corsOrigin: string, defer: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
+/** HTTP handler for `/api/avail/cells`: per-cell rows preserved. */
+export async function serveAvailCells(bucket: R2Bucket, db: D1Database, request: Request, corsOrigin: string, defer: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
 	const p = pyramidParam(request);
 	if (p === null) return errorResponse(400, 'unknown pyramid', corsOrigin || null);
-	return serveGeoReduced(availV3CellsPyramid(bucket, p.keyTemplate, p.metrics), bucket, db, request, corsOrigin || null, p.name, defer);
+	return serveGeoReduced(availCellsPyramid(bucket, p.keyTemplate, p.metrics), bucket, db, request, corsOrigin || null, p.name, defer);
 }

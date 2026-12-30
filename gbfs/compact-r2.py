@@ -179,7 +179,7 @@ def compact(date_str: str):
             s['polled_at'] = polled_at
             # Poller v2 (2026-08-04+) records per-type counts as a dict;
             # serialize deterministically — a dict-valued column would make
-            # parquet schema inference vary by day (nulls pre-v2, per-station
+            # parquet schema inference vary by day (nulls before the 2026-08-04 poller cutover, per-station
             # key variance after).
             vt = s.get('vehicle_types_available')
             if vt is not None:

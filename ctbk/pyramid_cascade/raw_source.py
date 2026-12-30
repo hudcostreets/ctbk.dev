@@ -64,7 +64,7 @@ class DailyStatusSource(TiledSource):
         )
         # One snapshot per (station, LU minute): max-`ts` wins ("state as
         # of end of bin", `specs/lu-attribution.md` § binning model). This
-        # also collapses the pre-v2 poller's exact-duplicate re-records
+        # also collapses the pre-2026-08-04 poller's exact-duplicate re-records
         # (same LU under consecutive poll-minute keys — byte-identical, so
         # which copy survives is immaterial).
         df = (

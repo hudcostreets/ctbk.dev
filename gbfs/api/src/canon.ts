@@ -20,7 +20,7 @@
  * Either way, a leaf whose id is an *alias* folded into a different
  * canonical is dropped: its rides are already counted under that canonical
  * (in its `c:` row, and in the S2 cells at the canonical's location), so
- * keeping it would double-count inside a region cover. Under `rides-v5`
+ * keeping it would double-count inside a region cover. Before `c:` rollups,
  * such leaves matched no rows at all, so dropping them is behavior-neutral.
  */
 

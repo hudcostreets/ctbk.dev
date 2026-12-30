@@ -12,9 +12,9 @@
 
 ## rides-v3 GC (after 202608 auto-month is green)
 
-- `ctbk/rides_v1.py` wholesale (v3 is its only remaining variant) + `rides-v3-extend`, `rides-v1-build` CLI regs, `import ctbk` wiring, `s2cell`/`pyrmts` deps it alone pulls.
-- Worker: `serveRidesV3*`, `VARIANTS`, the parquet-path serve stack in `rides_v1.ts` that v5's inventory-driven path doesn't share; route regex → `rides-v5` only.
-- FE: `Pyramid` type → `'v5'` only; drop the toggle + `useRegionCoversV3`'s v3 branch (v5 still uses the covers — rename).
+- `ctbk/rides.py` wholesale (v3 is its only remaining variant) + `rides-v3-extend`, `rides-v1-build` CLI regs, `import ctbk` wiring, `s2cell`/`pyrmts` deps it alone pulls.
+- Worker: `serveRidesV3*`, `VARIANTS`, the parquet-path serve stack in `rides.ts` that v5's inventory-driven path doesn't share; route regex → `rides-v5` only.
+- FE: `Pyramid` type → `'v5'` only; drop the toggle + `useRegionCovers`'s v3 branch (v5 still uses the covers — rename).
 - Data: `rides-v3/` R2 prefix (`ctbk gbfs r2 rm -p`); ~size TBD at GC time. No D1 rows (predates registry).
 - Acceptance tooling that references v3 (`rides-v5-accept` compares v5 vs v3): retire or repoint at normalized-source ground truth only.
 
