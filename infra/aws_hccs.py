@@ -106,6 +106,11 @@ def provision() -> None:
             'R2_ACCESS_KEY_ID': config.require_secret('lambda_r2_access_key_id'),
             'R2_SECRET_ACCESS_KEY': config.require_secret('lambda_r2_secret_access_key'),
             'CLOUDFLARE_API_TOKEN': config.require_secret('lambda_cloudflare_api_token'),
+            # The GC reads and deletes registry rows through the api
+            # worker's D1 binding (`ProxyGcRegistry`); without these the
+            # tick has no GC registry, and no sweep runs.
+            'CTBK_REGISTRY_URL': 'https://ctbk-gbfs-api.hccs-ctbk.workers.dev',
+            'CTBK_REGISTRY_SECRET': config.require_secret('lambda_ctbk_registry_secret'),
         }},
         opts=_imp(LAMBDA, ignore_changes=['image_uri', 'description'],
                   additional_secret_outputs=['environment']),
