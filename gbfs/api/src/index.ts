@@ -515,6 +515,7 @@ import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
 import { createRgIndexTables, fillRgIndexKey, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
 import { dropPyramidRows } from './registry_drop';
+import { GcRequestError, gcCoverKeys, gcDelete, gcRows } from './registry_gc';
 import { serveTl } from './tl';
 import { perfDataPoint, requestColo, type PerfCache } from './perf';
 import { DEFAULT_ROWS_BUDGET, meterCronRowsRead, meterRowsRead } from 'tk-cfw';
@@ -1055,7 +1056,7 @@ const handlers = {
 			const auth = request.headers.get('Authorization') ?? '';
 			if (auth !== `Bearer ${env.REGISTRY_SECRET}`) return errorResponse('unauthorized', 403, env);
 			try {
-				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; rows?: {
+				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: unknown; rows?: {
 					pyramid: string; tier: string; shard_dur: string;
 					period_start: number; period_end: number; key: string; written_at: number;
 				}[] }>();
@@ -1095,6 +1096,18 @@ const handlers = {
 					console.log(`registry: drop ${JSON.stringify(res)}`);
 					return jsonResponse(res, env);
 				}
+				// Min-cover GC ops (`registry_gc.ts`; `ProxyGcRegistry`, `ctbk gbfs gc`).
+				if (body.op === 'gc_rows') {
+					return jsonResponse(await gcRows(env.DB, body.pyramid, { after: body.after, limit: body.limit }), env);
+				}
+				if (body.op === 'gc_delete') {
+					const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
+					const cover = gcCoverKeys(String(body.pyramid ?? ''), TIERS, AVAIL_GENESIS, new Date());
+					const res = await gcDelete(env.DB, body.pyramid, body.rows, { cover, dryRun: body.dry_run });
+					console.log(`registry: gc_delete pyramid=${res.pyramid} deleted=${res.deleted.length} missing=${res.missing.length} `
+						+ `refused=${JSON.stringify(res.refused)}${res.dryRun ? ' (dry run)' : ''}`);
+					return jsonResponse(res, env);
+				}
 				// Row-group index ops (`rg_index.ts`; `ctbk gbfs rgi`).
 				if (body.op === 'rgi_schema') {
 					return jsonResponse({ statements: await createRgIndexTables(env.DB) }, env);
@@ -1118,6 +1131,7 @@ const handlers = {
 				}
 				return errorResponse(`unknown op ${body.op}`, 400, env);
 			} catch (err: any) {
+				if (err instanceof GcRequestError) return errorResponse(err.message, 400, env);
 				return errorResponse(err.message ?? 'registry proxy failed', 500, env);
 			}
 		}
