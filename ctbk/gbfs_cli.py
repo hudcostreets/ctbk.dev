@@ -1605,16 +1605,16 @@ def gbfs_engine_canonicalize(
 
 
 # Real prefixes `engine wipe -R` may delete: pyramids built but not yet
-# serving prod (the `rides/` re-key, read only by the dev worker until the
-# P4 cutover — drop them from this set then).
-WIPEABLE_REAL_CONFIGS = {'rides-start', 'rides-end'}
+# serving prod. Empty while every built pyramid serves; add a new one here
+# for its pre-cutover rebuilds, and drop it again at cutover.
+WIPEABLE_REAL_CONFIGS: set[str] = set()
 
 
 @gbfs_engine.command('wipe', help='Delete a pyramid prefix\'s shards + manifest (keeping `config.yaml`), so a following `engine submit -f` rebuilds everything — `-f` only fills gaps, so a source-logic change needs this first. D1 registry rows are left as-is (re-registered with fresh `written_at` by `gbfs lambda reconcile` after the rebuild).')
 @option('-C', '--config', 'config_name', required=True, help='Pyramid config basename under configs/pyramids/ (required: no default for a delete).')
 @option('-n', '--dry-run', is_flag=True, help='Print what would be deleted; delete nothing.')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
-@option('-R', '--real', is_flag=True, help=f'Wipe the config\'s own prefix; only for not-yet-serving pyramids ({", ".join(sorted(WIPEABLE_REAL_CONFIGS))}).')
+@option('-R', '--real', is_flag=True, help=f'Wipe the config\'s own prefix; only for not-yet-serving pyramids ({", ".join(sorted(WIPEABLE_REAL_CONFIGS)) or "none at present"}).')
 def gbfs_engine_wipe(
 	config_name: str,
 	dry_run: bool,
