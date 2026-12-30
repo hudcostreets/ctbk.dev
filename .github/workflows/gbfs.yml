@@ -8,7 +8,6 @@ on:
       - 'gbfs/loader/**'
       - 'gbfs/api/**'
       - 'gbfs/compactor/**'
-      - 'gbfs/cascade/**'
       - 'gbfs/fetcher/**'
       - 'gbfs/clock/**'
       - 'gbfs/lib/**'
@@ -23,7 +22,7 @@ on:
         description: 'Worker to deploy (default: all)'
         required: false
         type: choice
-        options: [all, fetcher, worker, poller-v11, loader, api, compactor, cascade, clock]
+        options: [all, fetcher, worker, poller-v11, loader, api, compactor, clock]
         default: all
       force:
         description: 'Skip the compare-and-swap check (prod is ahead of git / unstamped)'
@@ -40,7 +39,6 @@ jobs:
       loader: ${{ steps.filter.outputs.loader }}
       api: ${{ steps.filter.outputs.api }}
       compactor: ${{ steps.filter.outputs.compactor }}
-      cascade: ${{ steps.filter.outputs.cascade }}
       fetcher: ${{ steps.filter.outputs.fetcher }}
       clock: ${{ steps.filter.outputs.clock }}
     steps:
@@ -68,9 +66,6 @@ jobs:
               - 'www/src/lib/healthCard.ts'
             compactor:
               - 'gbfs/compactor/**'
-            cascade:
-              - 'gbfs/cascade/**'
-              - 'gbfs/lib/**'
             clock:
               - 'gbfs/clock/**'
               - '.github/workflows/**'
@@ -133,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worker: [fetcher, worker, poller-v11, loader, api, compactor, cascade, clock]
+        worker: [fetcher, worker, poller-v11, loader, api, compactor, clock]
     steps:
       - name: Check if this worker should deploy
         id: should
@@ -147,7 +142,6 @@ jobs:
               loader)    deploy="${{ needs.detect-changes.outputs.loader }}";;
               api)       deploy="${{ needs.detect-changes.outputs.api }}";;
               compactor) deploy="${{ needs.detect-changes.outputs.compactor }}";;
-              cascade)   deploy="${{ needs.detect-changes.outputs.cascade }}";;
               clock)     deploy="${{ needs.detect-changes.outputs.clock }}";;
             esac
           elif [ "$want" = "${{ matrix.worker }}" ]; then

@@ -151,19 +151,6 @@ export interface CompactionHealth {
 	hourly: { latestKey: string | null; todayCount: number };
 }
 
-export interface CascadeCell {
-	agg: string;
-	cons: string;
-	shardCount: number;
-	latestKey: string | null;
-	latestUploadedAt: string | null;
-}
-
-export interface CascadeHealth {
-	cells: CascadeCell[];
-	expectedCells: Array<{ agg: string; cons: string; deployed: boolean }>;
-}
-
 // Pyramid-cover + build-progress health types and logic moved upstream
 // (ops-adoption phase 4: pyrmts `specs/pyrmts-ops-adoption.md`) —
 // re-exported so consumers (Health.tsx via the snapshot shape, alerts)
@@ -212,7 +199,6 @@ export interface HealthSnapshot {
 	inventoryGeneratedAt?: number | null;
 	feed: FeedHealth;
 	compactions: CompactionHealth;
-	cascade: CascadeHealth;
 	pyramids: PyramidsHealth;
 	/** The pyramid `/api/avail-v3` serves when no `?pyramid=` is given —
 	 *  the FE renders it full-size and collapses the rest. */
@@ -528,90 +514,6 @@ async function hourlyCompactionHealth(
 	};
 }
 
-/** Cells deployed by the cascade worker. Mirrors `gbfs/lib/cascade.ts`'s
- *  `CONS_LEVELS_BY_AGG` + `AGG_LEVELS` to avoid a circular import. */
-const DEPLOYED_CELLS: Array<{ agg: string; cons: string }> = [
-	// agg-self (cons == agg)
-	{ agg: '1m', cons: '1m' },
-	{ agg: '5m', cons: '5m' },
-	{ agg: '15m', cons: '15m' },
-	{ agg: '1h', cons: '1h' },
-	{ agg: '1d', cons: '1d' },
-	// cons-only @ agg=1m
-	{ agg: '1m', cons: '5m' },
-	{ agg: '1m', cons: '15m' },
-	{ agg: '1m', cons: '1h' },
-	// cons-only @ agg=5m
-	{ agg: '5m', cons: '15m' },
-	{ agg: '5m', cons: '1h' },
-	{ agg: '5m', cons: '3h' },
-	{ agg: '5m', cons: '8h' },
-	{ agg: '5m', cons: '1d' },
-	// cons-only @ agg=15m
-	{ agg: '15m', cons: '1h' },
-	{ agg: '15m', cons: '3h' },
-	{ agg: '15m', cons: '8h' },
-	{ agg: '15m', cons: '1d' },
-	{ agg: '15m', cons: '3d' },
-	// cons-only @ agg=1h
-	{ agg: '1h', cons: '3h' },
-	{ agg: '1h', cons: '8h' },
-	{ agg: '1h', cons: '1d' },
-	{ agg: '1h', cons: '3d' },
-	// cons-only @ agg=1d
-	{ agg: '1d', cons: '3d' },
-];
-
-/** Per `gbfs/grid.yaml` but not yet deployed. Worth surfacing so the
- *  health page shows "specced × built" deltas. */
-const SPECCED_BUT_NOT_DEPLOYED: Array<{ agg: string; cons: string }> = [
-	// agg=1m bigger cons (gha-runner per spec)
-	{ agg: '1m', cons: '3h' },
-	{ agg: '1m', cons: '8h' },
-	{ agg: '1m', cons: '1d' },
-	// agg=5m wide cons
-	{ agg: '5m', cons: '5d' },
-	// agg=15m wider cons
-	{ agg: '15m', cons: '10d' },
-	// agg=1h wider cons
-	{ agg: '1h', cons: '1w' },
-	{ agg: '1h', cons: '1mo' },
-	{ agg: '1h', cons: '2mo' },
-	// agg=1d wider cons
-	{ agg: '1d', cons: '1w' },
-	{ agg: '1d', cons: '1mo' },
-	{ agg: '1d', cons: '3mo' },
-	{ agg: '1d', cons: '1y' },
-	{ agg: '1d', cons: '3y' },
-];
-
-async function probeCell(
-	r2: HealthR2,
-	agg: string,
-	cons: string,
-): Promise<CascadeCell> {
-	const prefix = `gbfs/avail/agg=${agg}/cons=${cons}/`;
-	const { objects, truncated } = await listAll(r2, prefix, 3);
-	const sorted = [...objects].sort((a, b) => a.uploaded.getTime() - b.uploaded.getTime());
-	const latest = sorted.length > 0 ? sorted[sorted.length - 1] : null;
-	return {
-		agg,
-		cons,
-		shardCount: objects.length + (truncated ? 1 : 0), // approx-tag if capped
-		latestKey: latest ? latest.key : null,
-		latestUploadedAt: latest ? latest.uploaded.toISOString() : null,
-	};
-}
-
-export async function getCascadeHealth(r2: HealthR2): Promise<CascadeHealth> {
-	const cells = await Promise.all(DEPLOYED_CELLS.map((c) => probeCell(r2, c.agg, c.cons)));
-	const expectedCells = [
-		...DEPLOYED_CELLS.map((c) => ({ ...c, deployed: true })),
-		...SPECCED_BUT_NOT_DEPLOYED.map((c) => ({ ...c, deployed: false })),
-	];
-	return { cells, expectedCells };
-}
-
 /** Python-side snake_case → camelCase mapping for the R2 JSON payload. */
 interface RawTripdataSummary {
 	generated_at: string;
@@ -763,7 +665,6 @@ interface HealthInventory {
 	generatedAt: number | null;
 	feedCounts: FeedHealth['last7Days'];
 	daily: CompactionHealth['daily'];
-	cascade: CascadeHealth;
 	pyramids: PyramidsHealth;
 	builds: BuildProgress[];
 	/** From this refresh's listings; merged into each minute's record. */
@@ -776,13 +677,12 @@ interface HealthInventory {
 export async function refreshHealthInventory(r2: HealthR2, db?: D1Database): Promise<HealthInventory> {
 	const now = Date.now();
 	const [today, yesterday] = [dateAtOffset(0), dateAtOffset(1)];
-	const [statusLists, heartbeats, probes, h1Lists, daily, cascade, pyramids, builds] = await Promise.all([
+	const [statusLists, heartbeats, probes, h1Lists, daily, pyramids, builds] = await Promise.all([
 		Promise.all(Array.from({ length: 7 }, (_, i) => listAll(r2, `gbfs/status/${dateAtOffset(6 - i)}/`, 3))),
 		listAll(r2, `gbfs/heartbeat/${today}/`, 3),
 		Promise.all([today, yesterday].map((date) => listAll(r2, `gbfs/probe/v11/${date}/`, 3))),
 		Promise.all([today, yesterday].map((date) => r2.list({ prefix: `gbfs/avail/h1/${date}/`, limit: 30 }))),
 		getDailyCompactionHealth(r2),
-		getCascadeHealth(r2),
 		db ? getPyramidsHealth(db, r2) : Promise.resolve<PyramidsHealth>([]),
 		getBuildsHealth(r2),
 	]);
@@ -793,7 +693,7 @@ export async function refreshHealthInventory(r2: HealthR2, db?: D1Database): Pro
 		feed: feedMinutesFromListings({ status: [statusLists[6], statusLists[5]], heartbeat: [heartbeats], probe: probes }, Math.floor(now / 60_000) * 60_000),
 		h1: h1FromListings([{ day: today, keys: h1Lists[0].objects.map((o) => o.key) }, { day: yesterday, keys: h1Lists[1].objects.map((o) => o.key) }], now),
 	};
-	const inventory = { generatedAt: Math.floor(now / 1000), feedCounts, daily, cascade, pyramids, builds, carry };
+	const inventory = { generatedAt: Math.floor(now / 1000), feedCounts, daily, pyramids, builds, carry };
 	if (r2.put) await r2.put(HEALTH_INVENTORY_KEY, JSON.stringify(inventory));
 	return inventory;
 }
@@ -809,13 +709,6 @@ async function readHealthInventory(r2: HealthR2): Promise<HealthInventory> {
 		generatedAt: old ? (old.inventoryGeneratedAt === undefined ? old.generatedAt : old.inventoryGeneratedAt) : null,
 		feedCounts: old?.feed.last7Days ?? [],
 		daily: old?.compactions.daily ?? { latestDate: null, count: 0 },
-		cascade: old?.cascade ?? {
-			cells: [],
-			expectedCells: [
-				...DEPLOYED_CELLS.map((c) => ({ ...c, deployed: true })),
-				...SPECCED_BUT_NOT_DEPLOYED.map((c) => ({ ...c, deployed: false })),
-			],
-		},
 		pyramids: old?.pyramids ?? [],
 		builds: old?.builds ?? [],
 	};
@@ -851,7 +744,6 @@ export async function getHealthSnapshot(
 		inventoryGeneratedAt: inventory.generatedAt,
 		feed,
 		compactions: { daily: inventory.daily, hourly },
-		cascade: inventory.cascade,
 		pyramids: inventory.pyramids,
 		defaultPyramid: DEFAULT_PYRAMID,
 		tripdata,

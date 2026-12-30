@@ -85,11 +85,11 @@ fi
 
 cd "$DIR"
 
-# ── one D1 database, five pasted ids ─────────────────────────────────
+# ── one D1 database, three pasted ids ────────────────────────────────
 # `database_id` can't reference anything in wrangler.toml, so the id is
 # copy-pasted into every worker that binds D1 (`infra/` declares the
 # database and exports the id, but nothing consumes that export). The
-# failure mode is a re-provision that updates four of the five: workers
+# failure mode is a re-provision that updates two of the three: workers
 # then split across two databases, and the ones left behind read an empty
 # or stale D1 rather than failing. Cheap to rule out here, where every
 # deploy already passes through.

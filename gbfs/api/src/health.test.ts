@@ -47,7 +47,7 @@ describe('health LIST budget', () => {
 		const old = {
 			generatedAt: 100, feed: { last7Days: [{ date: '2026-10-08', count: 123, expected: 1440 }] },
 			compactions: { daily: { latestDate: '2026-10-09', count: 180 } },
-			cascade: { cells: [], expectedCells: [] }, pyramids: [], builds: [],
+			pyramids: [], builds: [],
 		};
 		const objects = new Map([[HEALTH_SNAPSHOT_KEY, JSON.stringify(old)]]);
 		r2.get = async (key) => objects.has(key) ? { json: async <T>() => JSON.parse(objects.get(key)!) as T } : null;

@@ -87,4 +87,4 @@ Only once the loop exists. Each import matched to the imperative scripts' curren
 
 ## The one half-migrated seam worth naming
 
-The avail cascade is the last **compute** on AWS while its **data** is on R2 (a genuine Axis-1 split, forced by CFW limits, likely permanent). It is *not* a to-do — it's a documented decision: keep on Lambda/Batch, Pulumi-manage it there. The dormant `ctbk-gbfs-cascade` CF Worker (cron disabled) is the abandoned attempt to close that seam; leave it dormant unless CFW limits change.
+The avail cascade is the last **compute** on AWS while its **data** is on R2 (a genuine Axis-1 split, forced by CFW limits, likely permanent). It is *not* a to-do — it's a documented decision: keep on Lambda/Batch, Pulumi-manage it there. The `ctbk-gbfs-cascade` CF Worker was the abandoned attempt to close that seam; its code was removed 2026-12-29 and deleting the deployed Worker awaits owner approval (`gc-legacy-pyramids.md`).

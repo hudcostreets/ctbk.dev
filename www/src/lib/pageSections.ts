@@ -24,7 +24,7 @@ const PIPELINE = sections([
 const HEALTH = sections([
   ['overview', 'Pipeline health'], ['tripdata', 'Tripdata'], ['feed', 'Feed coverage'],
   ['compactions', 'Compactions'], ['builds', 'Pyramid builds'], ['pyramids', 'Pyramid coverage'],
-  ['cascade', 'Legacy cascade'], ['browse', 'Browse'],
+  ['browse', 'Browse'],
 ])
 const FEED = sections([['overview', 'Feed metrics'], ['summary', 'Coverage summary'], ['intervals', 'Update intervals'], ['days', 'Daily coverage']])
 const STATION = sections([

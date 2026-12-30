@@ -203,7 +203,7 @@ def apply(root: Path, target: str) -> None:
         # bindings are independent of these credentials and remain unchanged.
         config = Path(__file__).resolve().parents[1] / 'gbfs/api/wrangler.toml'
         auth_env = dict(environ, CLOUDFLARE_ACCOUNT_ID=ACCOUNT, CLOUDFLARE_API_TOKEN=environ['CF_PULUMI_HCCS_TOKEN'])
-        for worker in ('ctbk-gbfs-api', 'ctbk-gbfs-api-dev', 'ctbk-gbfs-cascade', 'ctbk-gbfs-cascade-dev'):
+        for worker in ('ctbk-gbfs-api', 'ctbk-gbfs-api-dev'):
             result = run(['pnpm', 'exec', 'wrangler', 'secret', 'bulk', '--name', worker, '--config', str(config)], input=dumps(expected), text=True, capture_output=True, cwd=config.parent, env=auth_env)
             if result.returncode:
                 raise ClickException(f'Worker {worker} secret bulk failed (exit {result.returncode}); output withheld')

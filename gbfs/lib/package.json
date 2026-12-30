@@ -3,5 +3,5 @@
     "version": "0.0.0",
     "private": true,
     "type": "module",
-    "description": "Shared TS modules consumed by gbfs/{cli,cascade,loader,worker,api}. No build, no install — imported via relative path."
+    "description": "Shared TS modules consumed by gbfs/{loader,worker}. No build, no install — imported via relative path."
 }

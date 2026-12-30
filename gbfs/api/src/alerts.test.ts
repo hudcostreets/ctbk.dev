@@ -33,7 +33,6 @@ function snap(overrides: Partial<HealthSnapshot> = {}): HealthSnapshot {
 			daily: { latestDate: '2026-05-23', count: 1 },
 			hourly: { latestKey: 'gbfs/avail/h1/2026-05-24/11.parquet', todayCount: 12 },
 		},
-		cascade: { cells: [], expectedCells: [] },
 		pyramids: [],
 		tripdata: null,
 	};

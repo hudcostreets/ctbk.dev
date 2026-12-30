@@ -13,7 +13,7 @@ test('health separates primary degradation from combined coverage and renders it
       coverageHistory: [coverage],
     },
     compactions: { daily: { latestDate: null, count: 0 }, hourly: { latestKey: null, todayCount: 0 } },
-    cascade: { cells: [], expectedCells: [] }, pyramids: [], tripdata: null, builds: [],
+    pyramids: [], tripdata: null, builds: [],
   } }))
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))

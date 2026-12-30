@@ -18,17 +18,6 @@ interface CompactionHealth {
   daily: { latestDate: string | null; count: number }
   hourly: { latestKey: string | null; todayCount: number }
 }
-interface CascadeCell {
-  agg: string
-  cons: string
-  shardCount: number
-  latestKey: string | null
-  latestUploadedAt: string | null
-}
-interface CascadeHealth {
-  cells: CascadeCell[]
-  expectedCells: Array<{ agg: string; cons: string; deployed: boolean }>
-}
 interface TripdataHealth {
   generatedAt: string | null
   latestZip: string | null
@@ -102,7 +91,6 @@ interface HealthSnapshot {
   inventoryGeneratedAt?: number | null
   feed: FeedHealth
   compactions: CompactionHealth
-  cascade: CascadeHealth
   pyramids: PyramidsHealth
   defaultPyramid?: string
   tripdata: TripdataHealth | null
@@ -159,7 +147,6 @@ export default function Health() {
       <CompactionsSection compactions={data.compactions} />
       <BuildsSection builds={data.builds} />
       <PyramidsSection pyramids={data.pyramids} defaultPyramid={data.defaultPyramid} />
-      <CascadeSection cascade={data.cascade} />
       <BrowseSection feed={data.feed} compactions={data.compactions} />
       <FooterMeta generatedAt={data.generatedAt} />
     </Page>
@@ -815,74 +802,13 @@ function fmtDur(sec: number): string {
   return hh > 0 ? `${d}d ${hh}h` : `${d}d`
 }
 
-function CascadeSection({ cascade }: { cascade: CascadeHealth }) {
-  // Legacy ymdgtb cascade pyramid (rides v1/v2). Pivot cells into
-  // tier × shard grid (= old agg × cons; renamed in the UI to match
-  // the unified-ladder vocabulary used by the new pyramids section).
-  const tiers = ['1m', '5m', '15m', '1h', '1d']
-  const shards = ['1m', '5m', '15m', '1h', '3h', '8h', '1d', '3d', '1w', '10d', '1mo', '2mo', '3mo', '5d', '1y', '3y']
-  const cellMap = new Map<string, CascadeCell>()
-  cascade.cells.forEach((c) => cellMap.set(`${c.agg}|${c.cons}`, c))
-  const expectedMap = new Map<string, boolean>()
-  cascade.expectedCells.forEach((e) => expectedMap.set(`${e.agg}|${e.cons}`, e.deployed))
-
-  // Filter to columns that have any expected entry.
-  const activeShards = shards.filter((s) => tiers.some((t) => expectedMap.has(`${t}|${s}`)))
-
-  return (
-    <Section id="cascade" title="Legacy cascade (rides v1/v2)">
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse', fontSize: '0.85em', fontVariantNumeric: 'tabular-nums' }}>
-          <thead>
-            <tr>
-              <th style={cellStyle('left')}>tier \ shard</th>
-              {activeShards.map((c) => <th key={c} style={cellStyle('center')}>{c}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {tiers.map((t) => (
-              <tr key={t}>
-                <td style={{ ...cellStyle('left'), fontWeight: 600 }}>{t}</td>
-                {activeShards.map((s) => {
-                  const key = `${t}|${s}`
-                  const cell = cellMap.get(key)
-                  const deployed = expectedMap.get(key)
-                  if (deployed === undefined) {
-                    return <td key={s} style={cellStyle('center', 'rgba(127,127,127,0.25)')}>·</td>
-                  }
-                  if (!deployed) {
-                    return <td key={s} style={cellStyle('center', 'rgba(127,127,127,0.4)')} title="specced (grid.yaml) but not deployed">○</td>
-                  }
-                  if (!cell || cell.shardCount === 0) {
-                    return <td key={s} style={cellStyle('center', 'salmon')} title="deployed but no shards">∅</td>
-                  }
-                  return (
-                    <td key={s} style={cellStyle('center')} title={cell.latestKey ?? ''}>
-                      {cell.shardCount}
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div style={{ marginTop: '0.4em', fontSize: '0.8em', opacity: 0.7 }}>
-        n = shard count · <span style={{ color: 'salmon' }}>∅</span> = deployed but empty ·
-        <span style={{ color: 'rgba(127,127,127,0.6)' }}> ○</span> = specced (`grid.yaml`) but not deployed ·
-        <span style={{ color: 'rgba(127,127,127,0.4)' }}> ·</span> = not in spec
-      </div>
-    </Section>
-  )
-}
-
 function BrowseSection({ feed }: { feed: FeedHealth; compactions: CompactionHealth }) {
   const today = feed.latestPoll?.date ?? todayUtc()
   return (
     <Section id="browse" title="Browse">
       <ul style={{ margin: 0, paddingLeft: '1.2em', lineHeight: 1.8 }}>
         <li><Link to={`/files/gbfs/status/${today}/`}>Today's WAL JSONs</Link> <Hint>raw minute polls</Hint></li>
-        <li><Link to={`/files/gbfs/avail/agg=1m/cons=1m/${today}/`}>Today's cascade (1m@1m)</Link> <Hint>per-minute parquets</Hint></li>
+        <li><Link to={`/files/gbfs/avail/agg=1m/cons=1m/${today}/`}>Today's minute shards (1m@1m)</Link> <Hint>per-minute parquets</Hint></li>
         <li><Link to="/files/gbfs/status/">Daily compactions</Link> <Hint>parquet per day</Hint></li>
         <li><Link to={`/files/gbfs/avail/h1/${today}/`}>Today's hourly compactions</Link> <Hint>h1 parquets</Hint></li>
         <li><Link to="/files/">All files (root)</Link></li>
