@@ -44,11 +44,10 @@ import {
 	type Row,
 	type Tier,
 } from 'pyrmts';
-import { parquetBackend } from 'pyrmts';
+import { FooterTooLarge, parquetBackend } from 'pyrmts';
 import { D1ShardIndex, r2Storage } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
-import { acquireFooterSlot, busyResponse, FetchBusyError } from './fetch_guard';
-import { fetchSegmentIndexed, rgIndex } from './rg_index';
+import { fetchSegmentIndexed, footerTooLargeResponse, recordFooterRefusal, rgIndex } from './rg_index';
 import {
 	planGeoQueryFromInventory,
 	s2Index,
@@ -159,24 +158,16 @@ function errorResponse(status: number, message: string, cors: string | null): Re
 	return new Response(JSON.stringify({ error: message }), { status, headers });
 }
 
-// ─── Rides fetch memory guard ────────────────────────────────────────────
-//
-// `fetchSegment` parses each shard's full parquet footer via hyparquet —
-// the big rides shards' 7-8MB footers become large JS object graphs, and
-// a few concurrent parses blow the isolate's 128MB limit (`outcome:
-// exceededMemory`). See `fetch_guard.ts` for the load-shed rationale.
-// Footer-parsing paths run segments sequentially within a request (one
-// metadata graph alive at a time) under the guard's in-flight cap; the
-// row-group index path (`rg_index.ts`) parses footers only on a miss,
-// one at a time under the same guard.
-async function fetchSegmentsSequential<S, R>(segments: S[], fn: (seg: S) => Promise<R>): Promise<R[]> {
-	const out: R[] = [];
-	for (const seg of segments) out.push(await fn(seg));
-	return out;
-}
-
 /** Read `filter.<dim>=v1,v2,...` for each declared dim; return a
  *  pyrmts-shape `filters` array (or `undefined` if none specified). */
+/** The rows a request asked for: a cover cell, and each `filter.<dim>`'s values. Shard reads only prune row groups
+ *  by these, so rows of other cells and dim values reach here from row groups that also hold matching ones. */
+export function rowFilter(include: readonly string[], dimFilters: readonly { col: string; values: string[] }[]): (r: Row) => boolean {
+	const cells = new Set(include);
+	const dims = dimFilters.map(({ col, values }) => ({ col, values: new Set(values) }));
+	return (r) => cells.has(r.cell as string) && dims.every(({ col, values }) => values.has(r[col] as string));
+}
+
 function parseDimFilters(url: URL): { col: string; values: string[] }[] | undefined {
 	const out: { col: string; values: string[] }[] = [];
 	for (const d of DIMS) {
@@ -459,46 +450,34 @@ export async function serveRides(
 		return errorResponse(413, `plan too large: keys×cells ${keyCellProduct} > ${RIDES_MAX_KEY_CELL_PRODUCT} `
 			+ `(${keyCount} shards × ${include.length} cover terms) — narrow the range, the area, or use a coarser bin`, cors);
 	}
-	const rgFilters = parseDimFilters(url) ?? [];
+	const dimFilters = parseDimFilters(url) ?? [];
 	// Row-group index path (`rg_index.ts`): serve from D1's per-row-group
 	// stats — no footer parse on a hit, so segments fan out in parallel
-	// (misses take the guarded footer path per key, and fill the index via
-	// `defer`). `include` is always a vocab term list here (`s:`
-	// passthrough, or raw covers/bboxes translated positive-only via
-	// `vocabCover`), so per-token membership in a row group's cell range is
-	// exact for every shape. Dim-filtered queries keep the legacy guarded
-	// sequential path (the index keeps no dim stats).
-	const indexEligible = rgFilters.length === 0;
+	// (misses take the footer path per key, refuse a footer over
+	// `MAX_FOOTER_BYTES`, and fill the index via `defer`). `include` is
+	// always a vocab term list here (`s:` passthrough, or raw covers/bboxes
+	// translated positive-only via `vocabCover`), so per-token membership in
+	// a row group's cell range is exact for every shape. Filters only prune
+	// row groups, so the rows they keep are filtered again below; the index
+	// keeps no dim stats, so a dim filter prunes nothing there.
 	let shardRows: Row[][];
 	try {
-		if (indexEligible) {
-			const index = rgIndex(db);
-			const storage = retryingStorage(r2Storage(bucket));
-			shardRows = await Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
-				index,
-				storage,
-				keys: seg.keys,
-				query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: 'cell', values: include }] },
-				waitUntil: defer,
-			})));
-		} else {
-			const releaseSlot = await acquireFooterSlot();
-			try {
-				shardRows = await fetchSegmentsSequential(plan.segments, (seg) => pyramid.storage.fetchSegment(seg, {
-					binCol: pyramid.binCol,
-					range: { from: seg.from, to: seg.to },
-					filters: [{ col: 'cell', values: include }, ...rgFilters],
-				}));
-			} finally {
-				releaseSlot();
-			}
-		}
+		const index = rgIndex(db);
+		const storage = retryingStorage(r2Storage(bucket));
+		shardRows = await Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
+			index,
+			storage,
+			keys: seg.keys,
+			query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: 'cell', values: include }] },
+			waitUntil: defer,
+		})));
 	} catch (err) {
-		if (err instanceof FetchBusyError) return busyResponse(cors);
-		throw err;
+		if (!(err instanceof FooterTooLarge)) throw err;
+		defer(recordFooterRefusal(bucket, err));
+		return footerTooLargeResponse(err, cors);
 	}
-	const includeSet = new Set(include);
-	const filtered = shardRows.map((rows) => rows.filter((r) => includeSet.has(r.cell as string)));
+	const keep = rowFilter(include, dimFilters);
+	const filtered = shardRows.map((rows) => rows.filter(keep));
 	const stitched = stitch({ pyramid, plan, shardRows: filtered });
 	const reduced = reduceRows(stitched, reducer, cellsRoute ? [] : ['cell']);
 	return new Response(JSON.stringify({

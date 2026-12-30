@@ -2,21 +2,27 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parquetMetadata } from 'hyparquet';
-import { fetchShardData, memStorage, rowGroupFill, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
+import { fetchShardData, FooterTooLarge, memStorage, parsePyramidYaml, rowGroupFill, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
 import { afterEach, describe, expect, it } from 'vitest';
-import { acquireFooterSlot, resetFooterSlotsForTest } from './fetch_guard';
 import {
 	createRgIndexTables,
 	fetchSegmentIndexed,
 	fillRgIndexKey,
+	FOOTER_REFUSAL_RECORD_MS,
+	footerTooLargeResponse,
+	MAX_FOOTER_BYTES,
 	MIN_INDEX_RGS,
 	minIndexRgs,
 	newIndexedReadStats,
 	putRgIndexFill,
+	recordFooterRefusal,
+	resetFooterRefusalsForTest,
 	rgIndex,
 	rgIndexPending,
 	rgIndexStatus,
+	RG_INDEX_STATS_COLS,
 } from './rg_index';
+import { FOOTER_REFUSALS_KEY, getFooterRefusals, type HealthR2 } from './health';
 import policy from './fixtures/rgi-policy-cases.json';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
@@ -86,14 +92,13 @@ const QUERY_B: RowGroupQuery = {
 	filters: [{ col: 'cell', values: ['s:b'] }],
 };
 
-/** A cold read of `RIDES_KEY` for `QUERY_B` with the slot held until `release`: one `head` (pyrmts reuses it), then,
- *  only once the slot is free, the footer (the whole small file, within pyrmts' initial fetch) and the matching row
- *  group. */
-const MISS_LOG = [`head ${RIDES_KEY}`, 'release', 'range 0', 'range 283'];
+/** A cold read of `RIDES_KEY` for `QUERY_B`: a `head`, the footer (the whole small file, within pyrmts' initial
+ *  fetch) and the matching row group. */
+const MISS_LOG = [`head ${RIDES_KEY}`, 'range 0', 'range 283'];
 
 /** Reads `RIDES_KEY` for `QUERY_B` through the index, with index errors' phases in `errors`, `waitUntil`'s
  *  promises in `pending`, and the read's `stats`. */
-function readB(db: D1Database, storage: Storage, slotExemptBytes?: number) {
+function readB(db: D1Database, storage: Storage, maxFooterBytes?: number) {
 	const errors: RowGroupIndexPhase[] = [];
 	const pending: Promise<unknown>[] = [];
 	const stats = newIndexedReadStats();
@@ -104,25 +109,23 @@ function readB(db: D1Database, storage: Storage, slotExemptBytes?: number) {
 		query: QUERY_B,
 		waitUntil: (p) => pending.push(p),
 		stats,
-		slotExemptBytes,
+		maxFooterBytes,
 	});
 	return { rows, errors, stats, settled: async () => { await rows; await Promise.all(pending); } };
 }
 
-/** `stats`' key counts, with each duration replaced by whether it's at least `minMs`. */
-const statShape = ({ hits, footers, smallFooters, lookupMs, slotWaitMs, footerMs }: ReturnType<typeof newIndexedReadStats>, minSlotWaitMs = 0) => ({
+/** `stats`' key counts, with each duration replaced by whether it was recorded. */
+const statShape = ({ hits, footers, lookupMs, footerMs }: ReturnType<typeof newIndexedReadStats>) => ({
 	hits,
 	footers,
-	smallFooters,
 	lookup: lookupMs >= 0,
-	slotWaited: slotWaitMs >= minSlotWaitMs,
 	footer: footerMs >= 0,
 });
 
 const tables = (sqlite: InstanceType<typeof DatabaseSync>) =>
 	sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pyramid_r%' ORDER BY name").all().map((r) => r.name);
 
-afterEach(resetFooterSlotsForTest);
+afterEach(resetFooterRefusalsForTest);
 
 describe('rg_index', () => {
 	it('creates its four tables, idempotently', async () => {
@@ -210,65 +213,65 @@ describe('rg_index', () => {
 		expect((await rows).map((r) => r.cell)).toEqual(['s:b', 's:b']);
 		expect(log).toEqual([]);
 		expect(errors).toEqual([]);
-		expect(statShape(stats)).toEqual({ hits: 1, footers: 0, smallFooters: 0, lookup: true, slotWaited: true, footer: true });
-		expect([stats.slotWaitMs, stats.footerMs]).toEqual([0, 0]);
+		expect(statShape(stats)).toEqual({ hits: 1, footers: 0, lookup: true, footer: true });
+		expect(stats.footerMs).toBe(0);
 	});
 
-	it("reads a miss's footer only once it holds the footer slot, then indexes it", async () => {
+	it("reads a miss's footer, then indexes it", async () => {
 		const { db, storage } = await setup();
 		await createRgIndexTables(db);
 		const log: string[] = [];
-		const release = await acquireFooterSlot();
-		const { rows, errors, stats, settled } = readB(db, traced(storage, log, { ranges: true }), 0);
-		await new Promise((r) => setTimeout(r, 50));
-		log.push('release');
-		release();
+		const { rows, errors, stats, settled } = readB(db, traced(storage, log, { ranges: true }));
 		await settled();
 		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
 		expect(log).toEqual(MISS_LOG);
 		expect(errors).toEqual([]);
-		expect(statShape(stats, 50)).toEqual({ hits: 0, footers: 1, smallFooters: 0, lookup: true, slotWaited: true, footer: true });
+		expect(statShape(stats)).toEqual({ hits: 0, footers: 1, lookup: true, footer: true });
 		expect(await rgIndexStatus(db)).toEqual([{ prefix: 'rides', files: 1, row_groups: 3 }]);
 		const again: string[] = [];
 		await readB(db, traced(storage, again)).settled();
 		expect(again).toEqual([]);
 	});
 
-	it("reads a small miss's footer without the slot, reusing its `head`", async () => {
+	it("refuses a miss whose footer is over the cap, from the first read alone, and doesn't index it", async () => {
 		const { db, storage } = await setup();
 		await createRgIndexTables(db);
 		const log: string[] = [];
-		const release = await acquireFooterSlot();
-		try {
-			const { rows, errors, stats, settled } = readB(db, traced(storage, log, { ranges: true }), SHARD.length);
-			await settled();
-			expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
-			expect(log).toEqual(MISS_LOG.filter((l) => l !== 'release'));
-			expect(errors).toEqual([]);
-			expect(statShape(stats)).toEqual({ hits: 0, footers: 0, smallFooters: 1, lookup: true, slotWaited: true, footer: true });
-			expect(stats.slotWaitMs).toBe(0);
-		} finally {
-			release();
-		}
+		const footerBytes = new DataView(SHARD.buffer, SHARD.byteOffset + SHARD.length - 8, 4).getUint32(0, true);
+		const { rows, errors, stats, settled } = readB(db, traced(storage, log, { ranges: true }), footerBytes - 1);
+		await expect(rows).rejects.toEqual(new FooterTooLarge(RIDES_KEY, footerBytes, footerBytes - 1));
+		await settled().catch(() => {});
+		expect(log).toEqual([`head ${RIDES_KEY}`, 'range 0']);
+		expect(errors).toEqual(['footer-too-large']);
+		expect(statShape(stats)).toEqual({ hits: 0, footers: 1, lookup: true, footer: true });
+		expect(await rgIndexStatus(db)).toEqual([]);
 	});
 
-	it('falls back to the footer path, under the slot, when a hit\'s shard was rewritten, and reindexes it', async () => {
+	it('serves a hit whatever its footer size: the cap is only for footers it would parse', async () => {
+		const { db, storage } = await setup();
+		await createRgIndexTables(db);
+		await fillRgIndexKey(db, storage, RIDES_KEY);
+		const log: string[] = [];
+		const { rows, errors, settled } = readB(db, traced(storage, log), 1);
+		await settled();
+		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
+		expect(log).toEqual([]);
+		expect(errors).toEqual([]);
+	});
+
+	it("falls back to the footer path when a hit's shard was rewritten, and reindexes it", async () => {
 		const { sqlite, db, storage } = await setup();
 		await createRgIndexTables(db);
 		await fillRgIndexKey(db, storage, RIDES_KEY);
 		const etag = (await storage.head(RIDES_KEY))!.etag;
 		sqlite.exec("UPDATE pyramid_rg_files SET etag = 'stale'");
 		const log: string[] = [];
-		const release = await acquireFooterSlot();
-		const { rows, errors, stats, settled } = readB(db, traced(storage, log), 0);
-		await new Promise((r) => setTimeout(r, 50));
-		log.push('release');
-		release();
+		const { rows, errors, stats, settled } = readB(db, traced(storage, log));
 		await settled();
 		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
-		expect(log).toEqual([`head ${RIDES_KEY}`, 'release']);
+		expect(log).toEqual([`head ${RIDES_KEY}`]);
 		expect(errors).toEqual(['read']);
-		expect(statShape(stats, 50)).toEqual({ hits: 1, footers: 1, smallFooters: 0, lookup: true, slotWaited: true, footer: true });
+		expect(statShape(stats)).toEqual({ hits: 1, footers: 1, lookup: true, footer: true });
 		expect(sqlite.prepare('SELECT etag FROM pyramid_rg_files').all()).toEqual([{ etag }]);
 	});
 
@@ -301,6 +304,39 @@ describe('rg_index', () => {
 		});
 		expect(dump(written.sqlite)).toEqual(dump(read.sqlite));
 	});
+
+	it('refuses with a retryable 503 naming the shard, and records a refused key at most once per interval', async () => {
+		const e = new FooterTooLarge(RIDES_KEY, 7_900_000, 1_048_576);
+		const res = footerTooLargeResponse(e, 'https://ctbk.dev');
+		expect([res.status, Object.fromEntries(res.headers)]).toEqual([503, {
+			'access-control-allow-origin': 'https://ctbk.dev',
+			'content-type': 'application/json',
+			'retry-after': '60',
+		}]);
+		expect(await res.json()).toEqual({ error: `shard not indexed: ${RIDES_KEY} (footer 7900000 bytes > 1048576)` });
+		const stored = new Map<string, string>();
+		const puts: unknown[] = [];
+		const r2 = {
+			get: async (k: string) => (stored.has(k) ? { json: async () => JSON.parse(stored.get(k)!) } : null),
+			put: async (k: string, v: string) => { stored.set(k, v); puts.push(JSON.parse(v)); return null; },
+		} as unknown as R2Bucket;
+		const AVAIL_BIG = 'avail-v6/15m/32d/2026-06-04.parquet';
+		const old = { key: 'smg-v1/1h/32d/2026-01-01.parquet', footerBytes: 2_000_000, maxFooterBytes: 1_048_576, at: '2026-12-30T10:59:59.000Z' };
+		stored.set(FOOTER_REFUSALS_KEY, JSON.stringify({ refusals: [old] }));
+		const t0 = Date.parse('2026-12-30T12:00:00Z');
+		await recordFooterRefusal(r2, e, t0);
+		await recordFooterRefusal(r2, e, t0 + FOOTER_REFUSAL_RECORD_MS - 1);
+		await recordFooterRefusal(r2, new FooterTooLarge(AVAIL_BIG, 6_000_000, 1_048_576), t0 + 60_000);
+		await recordFooterRefusal(r2, e, t0 + FOOTER_REFUSAL_RECORD_MS);
+		const rides = (at: string) => ({ key: RIDES_KEY, footerBytes: 7_900_000, maxFooterBytes: 1_048_576, at });
+		const avail = { key: AVAIL_BIG, footerBytes: 6_000_000, maxFooterBytes: 1_048_576, at: '2026-12-30T12:01:00.000Z' };
+		expect(puts).toEqual([
+			{ refusals: [rides('2026-12-30T12:00:00.000Z')] },
+			{ refusals: [avail, rides('2026-12-30T12:00:00.000Z')] },
+			{ refusals: [rides('2026-12-30T12:10:00.000Z'), avail] },
+		]);
+		expect(await getFooterRefusals(r2 as unknown as HealthR2, t0 + 62 * 60_000)).toEqual([rides('2026-12-30T12:10:00.000Z')]);
+	});
 });
 
 describe('row-group index policy, shared with the writers', () => {
@@ -309,6 +345,21 @@ describe('row-group index policy, shared with the writers', () => {
 			...policy.always.map((k) => [k, 0]),
 			...policy.bySize.map((k) => [k, MIN_INDEX_RGS]),
 		]);
+	});
+
+	it("serves under each config's footer cap, indexed by columns the lookups prune", () => {
+		const blocks = Object.fromEntries(['avail-v6', 'smg-v1', 'rides-start', 'rides-end'].map((name) => [
+			name,
+			parsePyramidYaml(readFileSync(new URL(`../../../configs/pyramids/${name}.yaml`, import.meta.url), 'utf8')).rowGroupIndex,
+		]));
+		const block = (cell: string) => ({ indexMinFooterBytes: 256 * 1024, maxFooterBytes: MAX_FOOTER_BYTES, statsCols: ['dt', cell] });
+		expect(blocks).toEqual({
+			'avail-v6': { ...block('s2_cell'), alwaysIndexShards: '1d' },
+			'smg-v1': block('s2_cell'),
+			'rides-start': { ...block('cell'), indexMinFooterBytes: 0 },
+			'rides-end': { ...block('cell'), indexMinFooterBytes: 0 },
+		});
+		expect(Object.values(blocks).flatMap((b) => b!.statsCols!).filter((c) => !RG_INDEX_STATS_COLS.includes(c))).toEqual([]);
 	});
 });
 
@@ -343,7 +394,7 @@ describe('row-group fences', () => {
 		const rows = await read();
 		expect(rows).toEqual(await fetchShardData(storage, SORTED_KEY, query));
 		expect(rows.map((r) => r.cell)).toEqual(['s:07', 's:07']);
-		expect([log, errors, statShape(stats)]).toEqual([[], [], { hits: 1, footers: 0, smallFooters: 0, lookup: true, slotWaited: true, footer: true }]);
+		expect([log, errors, statShape(stats)]).toEqual([[], [], { hits: 1, footers: 0, lookup: true, footer: true }]);
 
 		// It sought them rather than scanning (both return the same rows): with row group 7's fence moved past `s:07`,
 		// the seek ends at row group 6, so the read finds nothing.

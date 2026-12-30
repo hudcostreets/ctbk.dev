@@ -213,9 +213,39 @@ export interface HealthSnapshot {
 	pyramidTips?: Record<string, number | null>;
 	/** Serving D1 size (bytes; `meta.size_after`); the hard cap is 10 GB. */
 	d1?: { sizeBytes: number | null };
+	/** Shards a request was refused in the last `FOOTER_REFUSAL_WINDOW_MS` (a footer over the serve cap, not in the
+	 *  row-group index; `rg_index.ts`'s `recordFooterRefusal`), newest first. */
+	footerRefusals?: FooterRefusal[];
 	/** Which feed minutes and h1 shards exist, for the next snapshot to
 	 *  extend. Internal: `publicHealthSnapshot` drops it. */
 	carry?: HealthCarry;
+}
+
+export interface FooterRefusal {
+	key: string;
+	footerBytes: number;
+	maxFooterBytes: number;
+	/** When it was last recorded (ISO). */
+	at: string;
+}
+
+/** Shards refused for an unindexed big footer (`rg_index.ts`'s `recordFooterRefusal`): one object, so the minute
+ *  snapshot reads it with a GET rather than listing a prefix. */
+export const FOOTER_REFUSALS_KEY = 'gbfs/alerts/footer-refusals.json';
+
+/** A refusal recorded within this long counts. */
+export const FOOTER_REFUSAL_WINDOW_MS = 60 * 60_000;
+
+/** The refusals in `stored` recorded within the window before `now`, newest first. */
+export function recentFooterRefusals(stored: FooterRefusal[] | undefined, now: number): FooterRefusal[] {
+	return (stored ?? [])
+		.filter((r) => now - Date.parse(r.at) <= FOOTER_REFUSAL_WINDOW_MS)
+		.sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
+}
+
+export async function getFooterRefusals(r2: Pick<HealthR2, 'get'>, now = Date.now()): Promise<FooterRefusal[]> {
+	const obj = await r2.get(FOOTER_REFUSALS_KEY);
+	return recentFooterRefusals(obj ? (await obj.json<{ refusals: FooterRefusal[] }>()).refusals : [], now);
 }
 
 /** A snapshot as `/api/health` serves it. */
@@ -725,7 +755,7 @@ export async function getHealthSnapshot(
 	db?: D1Database,
 ): Promise<HealthSnapshot> {
 	const [inventory, prev] = await Promise.all([readHealthInventory(r2), readPrevSnapshot(r2)]);
-	const [{ feed, minutes }, { hourly, h1 }, tripdata, stations, alerts] = await Promise.all([
+	const [{ feed, minutes }, { hourly, h1 }, tripdata, stations, alerts, footerRefusals] = await Promise.all([
 		feedHealth(r2, {
 			cachedCounts: inventory.feedCounts,
 			base: mergeFeedMinutes(prev?.carry?.feed, inventory.carry?.feed),
@@ -735,6 +765,7 @@ export async function getHealthSnapshot(
 		getTripdataHealth(r2),
 		db ? getStationsHealth(db) : Promise.resolve(null),
 		getAlertsHeartbeat(r2),
+		getFooterRefusals(r2),
 	]);
 	const pyramidTips = db ? await getPyramidTips(db) : undefined;
 	const d1 = db ? { sizeBytes: await getD1SizeBytes(db) } : undefined;
@@ -752,6 +783,7 @@ export async function getHealthSnapshot(
 		alerts,
 		pyramidTips,
 		d1,
+		footerRefusals,
 		carry: { feed: minutes, h1 },
 	};
 }

@@ -278,6 +278,18 @@ export const DEFAULT_RULES: Rule[] = [
 			`:warning: *D1 near its size cap* — ${d1SizeGB(s).toFixed(2)} GB of 10 GB (threshold: ${D1_SIZE_MAX_GB} GB); writes fail at the cap — prune (\`ctbk gbfs rgi prune\`) or drop superseded rows`,
 	},
 	{
+		id: 'footer-refused',
+		severity: 'critical',
+		description: 'No request refused for an unindexed big footer in the last hour',
+		check: (s) => (s.footerRefusals?.length ?? 0) > 0,
+		firingText: (s) => {
+			const keys = s.footerRefusals ?? [];
+			const shown = keys.slice(0, 3).map((r) => `\`${r.key}\``).join(', ');
+			const more = keys.length > 3 ? ` (+${keys.length - 3} more)` : '';
+			return `:rotating_light: *Shards refused unindexed* — ${keys.length} shard${keys.length === 1 ? '' : 's'} with a footer over the serve cap ${keys.length === 1 ? "isn't" : "aren't"} in the row-group index, so requests reading ${keys.length === 1 ? 'it' : 'them'} get 503s: ${shown}${more}. A writer skipped indexing; index ${keys.length === 1 ? 'it' : 'them'} with \`ctbk gbfs rgi fill <key>…\``;
+		},
+	},
+	{
 		id: 'health-snapshot-stale',
 		severity: 'critical',
 		description: `/api/health snapshot refreshed within ${SNAPSHOT_STALE_MIN} min`,

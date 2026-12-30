@@ -257,6 +257,21 @@ describe('DEFAULT_RULES on a full snapshot', () => {
 		expect(d1SizeGB(fresh({ d1: { sizeBytes: 4.01e9 } }))).toBe(4.01);
 	});
 
+	it('fires on shards refused for an unindexed big footer, naming the first three', () => {
+		const refusal = (key: string) => ({ key, footerBytes: 6_000_000, maxFooterBytes: 1_048_576, at: '2026-12-30T12:00:00.000Z' });
+		const rule = DEFAULT_RULES.find((r) => r.id === 'footer-refused')!;
+		expect(firingIds(fresh({ footerRefusals: [] }))).toEqual([]);
+		const one = fresh({ footerRefusals: [refusal('smg-v1/1h/32d/2026-11-01.parquet')] });
+		expect(firingIds(one)).toEqual(['footer-refused']);
+		expect(rule.firingText(one)).toBe(
+			":rotating_light: *Shards refused unindexed* — 1 shard with a footer over the serve cap isn't in the row-group index, so requests reading it get 503s: `smg-v1/1h/32d/2026-11-01.parquet`. A writer skipped indexing; index it with `ctbk gbfs rgi fill <key>…`",
+		);
+		const four = fresh({ footerRefusals: ['a', 'b', 'c', 'd'].map((k) => refusal(`avail-v6/1h/64d/${k}.parquet`)) });
+		expect(rule.firingText(four)).toBe(
+			":rotating_light: *Shards refused unindexed* — 4 shards with a footer over the serve cap aren't in the row-group index, so requests reading them get 503s: `avail-v6/1h/64d/a.parquet`, `avail-v6/1h/64d/b.parquet`, `avail-v6/1h/64d/c.parquet` (+1 more). A writer skipped indexing; index them with `ctbk gbfs rgi fill <key>…`",
+		);
+	});
+
 	it('lag recovery uses 45s hysteresis and does not mistake missing samples for recovery', () => {
 		const rule = DEFAULT_RULES.find((r) => r.id === 'feed-lag')!;
 		const prior: FiringEntry = { firingSince: FIXED_NOW.toISOString(), threadTs: 'ts1', firingText: 'risk' };

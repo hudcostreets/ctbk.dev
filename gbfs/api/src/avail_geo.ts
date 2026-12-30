@@ -38,11 +38,10 @@ import {
 	type Row,
 	type Tier,
 } from 'pyrmts';
-import { parquetBackend } from 'pyrmts';
+import { FooterTooLarge, parquetBackend, type FetchOptions } from 'pyrmts';
 import { D1ShardIndex, r2Storage } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
-import { busyResponse, FetchBusyError } from './fetch_guard';
-import { fetchSegmentIndexed, newIndexedReadStats, rgIndex } from './rg_index';
+import { fetchSegmentIndexed, footerTooLargeResponse, MAX_FOOTER_BYTES, newIndexedReadStats, recordFooterRefusal, rgIndex } from './rg_index';
 import {
 	buildVocabGraph,
 	filterCellsAndRes,
@@ -175,9 +174,11 @@ const RESOLUTIONS = [15, 14, 13, 12, 11, 10];
  *  math agrees on the closed-history region. */
 export const AVAIL_GENESIS = new Date('2026-04-07T01:15:00Z');
 
-function makeBaseProps(bucket: R2Bucket, keyTemplate: string, metrics: readonly string[] = METRICS): Omit<GeoPyramid, 'dims'> {
+/** `reads`: options for every shard read through `pyramid.storage` (the bbox path): the row-group index, so it never
+ *  parses an indexed shard's footer, and `MAX_FOOTER_BYTES`, so it refuses an unindexed big one. */
+function makeBaseProps(bucket: R2Bucket, keyTemplate: string, metrics: readonly string[] = METRICS, reads?: FetchOptions): Omit<GeoPyramid, 'dims'> {
 	return {
-		storage: parquetBackend(retryingStorage(r2Storage(bucket))),
+		storage: parquetBackend(retryingStorage(r2Storage(bucket)), undefined, reads),
 		// Unified `{tier}/{shard}/{period}` template per unified-shard-ladder
 		// (pyrmts spec). Per-tier `shards: [...]` arrays above declare each
 		// tier's full duration ladder; the planner picks largest-shard-first
@@ -193,14 +194,14 @@ function makeBaseProps(bucket: R2Bucket, keyTemplate: string, metrics: readonly 
 
 /** Rollup pyramid — empty `dims` so `stitch` collapses cells, leaving
  *  one row per (dt) summed across the bbox/cells covering set. */
-export function availPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[]): GeoPyramid {
-	return { ...makeBaseProps(bucket, keyTemplate, metrics), dims: [] };
+export function availPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[], reads?: FetchOptions): GeoPyramid {
+	return { ...makeBaseProps(bucket, keyTemplate, metrics, reads), dims: [] };
 }
 
 /** Per-cell pyramid — adds `s2_cell` to dims so stitch preserves
  *  cell-level breakdown. */
-export function availCellsPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[]): GeoPyramid {
-	return { ...makeBaseProps(bucket, keyTemplate, metrics), dims: [{ name: 's2_cell', type: 'string' }] };
+export function availCellsPyramid(bucket: R2Bucket, keyTemplate: string, metrics?: readonly string[], reads?: FetchOptions): GeoPyramid {
+	return { ...makeBaseProps(bucket, keyTemplate, metrics, reads), dims: [{ name: 's2_cell', type: 'string' }] };
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -555,29 +556,30 @@ async function serveGeoReduced(
 
 	// Row-group index path (`rg_index.ts`): explicit covers on vocab
 	// pyramids, and all-`s:` covers (the StationDetail avail chart shape),
-	// with no excludes, serve from D1's per-row-group stats — no footer
-	// parse on a hit. Misses take the guarded footer path per key and
-	// lazily fill (big shards and day-or-longer avail-v6 tiles — see
-	// `minIndexRgs`; the small sub-day tiles, superseded within hours, stay
-	// on the cheap footer path). Per-token membership in a
-	// row group's cell range is exact for any vocab term (`s:` keys AND
-	// vocab cells; rows exist only at vocab terms, so a non-vocab token
-	// matches nothing on either path). Excludes stay on the legacy path
-	// (query-time subtraction; rare). Non-vocab pyramids keep
-	// the legacy path: their S2 cover cells match rows by containment,
-	// not equality, so per-token membership would undercount.
+	// serve from D1's per-row-group stats — no footer parse on a hit.
+	// Misses take the footer path per key, refuse a footer over
+	// `MAX_FOOTER_BYTES`, and lazily fill (big shards and day-or-longer
+	// avail-v6 tiles — see `minIndexRgs`; the small sub-day tiles,
+	// superseded within hours, stay on the cheap footer path). Per-token
+	// membership in a row group's cell range is exact for any vocab term
+	// (`s:` keys AND vocab cells; rows exist only at vocab terms, so a
+	// non-vocab token matches nothing on either path). Excludes don't
+	// change the result (rows are kept by the include set below), so the
+	// read filters by the includes alone. Bbox requests, and non-vocab
+	// pyramids (whose S2 cover cells match rows by containment, not
+	// equality), read through `pyramid.storage`, which has the index and
+	// the cap too (`serveAvail`'s `reads`).
 	const indexEligible = userCells !== null
-		&& userCellsExclude.length === 0
 		&& (PYRAMIDS[pyramidName]?.vocab === true || userCells.every((c) => c.startsWith('s:')));
 	// Thread `binCol` + per-segment range so hyparquet prunes row groups by
 	// `dt` column stats — shards are `(dt, s2_cell)`-sorted with small
 	// row groups, so a sub-shard time window reads only the matching RGs.
 	let shardRows: Row[][];
-	if (indexEligible) {
-		const index = rgIndex(db);
-		const storage = retryingStorage(r2Storage(bucket));
-		const stats = newIndexedReadStats();
-		try {
+	try {
+		if (indexEligible) {
+			const index = rgIndex(db);
+			const storage = retryingStorage(r2Storage(bucket));
+			const stats = newIndexedReadStats();
 			shardRows = await timer.time('fetch', () => Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
 				index,
 				storage,
@@ -586,22 +588,22 @@ async function serveGeoReduced(
 				waitUntil: defer,
 				stats,
 			}))));
-		} catch (err) {
-			if (err instanceof FetchBusyError) return busyResponse(cors);
-			throw err;
+			// Summed over concurrent segments.
+			timer.add('rgi', stats.lookupMs, `${stats.hits} hit`);
+			timer.add('footer', stats.footerMs, `${stats.footers} footer`);
+		} else {
+			shardRows = await timer.time('fetch', () => Promise.all(
+				plan.segments.map((seg) => pyramid.storage.fetchSegment(seg, {
+					binCol: pyramid.binCol,
+					range: { from: seg.from, to: seg.to },
+					filters: allFilters.length ? allFilters : undefined,
+				})),
+			));
 		}
-		// Summed over concurrent segments.
-		timer.add('rgi', stats.lookupMs, `${stats.hits} hit`);
-		timer.add('slot', stats.slotWaitMs, `${stats.footers} footer, ${stats.smallFooters} small`);
-		timer.add('footer', stats.footerMs);
-	} else {
-		shardRows = await timer.time('fetch', () => Promise.all(
-			plan.segments.map((seg) => pyramid.storage.fetchSegment(seg, {
-				binCol: pyramid.binCol,
-				range: { from: seg.from, to: seg.to },
-				filters: allFilters.length ? allFilters : undefined,
-			})),
-		));
+	} catch (err) {
+		if (!(err instanceof FooterTooLarge)) throw err;
+		defer(recordFooterRefusal(bucket, err));
+		return footerTooLargeResponse(err, cors);
 	}
 
 	// Filter to keep only rows the cover claims. Three paths:
@@ -654,16 +656,23 @@ function pyramidParam(request: Request): ServedPyramid | null {
 	return PYRAMIDS[v] ?? null;
 }
 
+/** Shard reads through `pyramid.storage`: index first, refusing an unindexed footer over `MAX_FOOTER_BYTES`. */
+export const shardReads = (db: D1Database, waitUntil: (p: Promise<unknown>) => void): FetchOptions => ({
+	rowGroupIndex: rgIndex(db),
+	maxFooterBytes: MAX_FOOTER_BYTES,
+	waitUntil,
+});
+
 /** HTTP handler for `/api/avail`: a rollup over the bbox (S2-keyed). */
 export async function serveAvail(bucket: R2Bucket, db: D1Database, request: Request, corsOrigin: string, defer: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
 	const p = pyramidParam(request);
 	if (p === null) return errorResponse(400, 'unknown pyramid', corsOrigin || null);
-	return serveGeoReduced(availPyramid(bucket, p.keyTemplate, p.metrics), bucket, db, request, corsOrigin || null, p.name, defer);
+	return serveGeoReduced(availPyramid(bucket, p.keyTemplate, p.metrics, shardReads(db, defer)), bucket, db, request, corsOrigin || null, p.name, defer);
 }
 
 /** HTTP handler for `/api/avail/cells`: per-cell rows preserved. */
 export async function serveAvailCells(bucket: R2Bucket, db: D1Database, request: Request, corsOrigin: string, defer: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
 	const p = pyramidParam(request);
 	if (p === null) return errorResponse(400, 'unknown pyramid', corsOrigin || null);
-	return serveGeoReduced(availCellsPyramid(bucket, p.keyTemplate, p.metrics), bucket, db, request, corsOrigin || null, p.name, defer);
+	return serveGeoReduced(availCellsPyramid(bucket, p.keyTemplate, p.metrics, shardReads(db, defer)), bucket, db, request, corsOrigin || null, p.name, defer);
 }

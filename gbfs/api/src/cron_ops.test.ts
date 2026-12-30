@@ -296,7 +296,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
 			{
 			  "delete": 0,
-			  "get": 22,
+			  "get": 23,
 			  "head": 3,
 			  "list": 0,
 			  "put": 1,
@@ -304,6 +304,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		`);
 		expect.soft(summarize(r2)).toMatchInlineSnapshot(`
 			{
+			  "get gbfs/alerts/footer-refusals.json (miss)": 1,
 			  "get gbfs/alerts/heartbeat.json": 1,
 			  "get gbfs/alerts/state.json": 1,
 			  "get gbfs/probe/v11/<date>/<hh-mm>.json": 1,
@@ -341,7 +342,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		expect.soft(totals(r2)).toMatchInlineSnapshot(`
 			{
 			  "delete": 0,
-			  "get": 22,
+			  "get": 23,
 			  "head": 55,
 			  "list": 25,
 			  "put": 3,
@@ -349,6 +350,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 		`);
 		expect.soft(summarize(r2)).toMatchInlineSnapshot(`
 			{
+			  "get gbfs/alerts/footer-refusals.json (miss)": 1,
 			  "get gbfs/alerts/heartbeat.json": 1,
 			  "get gbfs/alerts/state.json": 1,
 			  "get gbfs/probe/v11/<date>/<hh-mm>.json": 1,

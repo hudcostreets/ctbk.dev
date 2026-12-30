@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from 'pyrmts';
-import { reduceRows } from './rides';
+import { reduceRows, rowFilter } from './rides';
 
 describe('reduceRows', () => {
 	const baseRow = (m: { count: [number, number, number]; duration: [number, number, number] }): Row => ({
@@ -115,5 +115,22 @@ describe('reduceRows', () => {
 		}]);
 		// Source array untouched — defensive copy semantics.
 		expect(rows[0]!.start_s2_cell).toBe('89c2588');
+	});
+});
+
+describe('rowFilter', () => {
+	const rows: Row[] = [
+		{ cell: 's:a', gender: 'f', user_type: 'member', count_n: 1 },
+		{ cell: 's:a', gender: 'm', user_type: 'member', count_n: 2 },
+		{ cell: 's:a', gender: 'f', user_type: 'casual', count_n: 3 },
+		{ cell: 's:b', gender: 'f', user_type: 'member', count_n: 4 },
+	];
+	const counts = (keep: (r: Row) => boolean) => rows.filter(keep).map((r) => r.count_n);
+
+	it('keeps the cover cells, and with dim filters only the rows matching every one', () => {
+		expect(counts(rowFilter(['s:a'], []))).toEqual([1, 2, 3]);
+		expect(counts(rowFilter(['s:a'], [{ col: 'gender', values: ['f'] }]))).toEqual([1, 3]);
+		expect(counts(rowFilter(['s:a', 's:b'], [{ col: 'gender', values: ['f'] }, { col: 'user_type', values: ['member'] }]))).toEqual([1, 4]);
+		expect(counts(rowFilter(['s:a'], [{ col: 'gender', values: ['f', 'm'] }]))).toEqual([1, 2, 3]);
 	});
 });
