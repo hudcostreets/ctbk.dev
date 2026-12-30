@@ -1,4 +1,4 @@
-"""AWS Lambda handler: avail pyramid cascade ticks + fan-out rebuilds.
+"""AWS Lambda handler: the avail-v6 cascade tick (`ctbk-avail-cascade-v5`).
 
 Thin shim over `pyrmts_ops.lambda_entry` (ops-adoption phase 3): the
 dispatch — config validation, single-gap vs discovery branch, time
@@ -8,8 +8,10 @@ fill, proxy-aware registry, cell-first sort).
 
 Deployed as a container image (`gbfs/lambda/deploy-image.py`): this file
 + a trimmed `ctbk` package + pyrmts wheels; pyramid configs ship
-alongside as `<config>.yaml`. The EventBridge tick sends
-`{'config': '<name>'}` (default `avail`); fan-out events add `gap`.
+alongside as `<config>.yaml`. The EventBridge tick
+(`ctbk-avail-cascade-v6-tick`, `infra/aws_hccs.py`) sends
+`{'config': 'avail-v6'}`; an event without `config` (e.g. a bare
+`ctbk gbfs lambda invoke`) gets the same default.
 
 Env: R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / CLOUDFLARE_ACCOUNT_ID /
 CLOUDFLARE_API_TOKEN [/ CTBK_REGISTRY_URL + CTBK_REGISTRY_SECRET —
@@ -31,6 +33,6 @@ def lambda_handler(event, context):
     return lambda_entry(
         event,
         load=_load,
-        default_config='avail',
+        default_config='avail-v6',
         gc_enabled=os.environ.get('GC_ENABLED') == '1',
     )

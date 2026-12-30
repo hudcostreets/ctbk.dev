@@ -138,7 +138,7 @@ def gbfs_d1_query(wrangler_cwd: str, db: str, write: bool, sql: str) -> None:
 
 
 @gbfs_d1.command('shards', help='Tabulate `pyramid_shards` grouped by (tier, shard_dur).')
-@option('-p', '--pyramid', default='avail', show_default=True, help='pyramid name column filter.')
+@option('-p', '--pyramid', default='avail-v6', show_default=True, help='pyramid name column filter.')
 @option('-t', '--tier', default=None, help='Restrict to one tier (e.g. `1m`, `6h`).')
 @option('-d', '--shard-dur', 'shard_dur', default=None, help='Restrict to one shard_dur (e.g. `12h`, `1d`).')
 @option('-s', '--stale-minutes', type=int, default=None, help='Show only rungs whose latest period_start is older than this many minutes.')
@@ -620,7 +620,7 @@ def gbfs_r2_rm(dry_run: bool, prefix: bool, keys: tuple[str, ...]) -> None:
 
 # ─── Station-cell vocabulary (specs/drop-luc-station-keys.md) ───────────
 
-@gbfs.group('vocab', help='Frozen ragged station-cell vocabulary for the v4 pyramids.')
+@gbfs.group('vocab', help='Frozen ragged station-cell vocabulary keying avail-v6, smg-v1 and rides.')
 def gbfs_vocab() -> None:
 	pass
 
@@ -671,18 +671,20 @@ def gbfs_vocab_check(registry: str | None, vocab_path: str | None) -> None:
 	err(f'vocab check: all {n_active} active stations covered ({len(vocab)} vocab cells)')
 
 
-# ─── Lambda executor (specs/avail-v3-lambda-cascade.md) ────────────────
+# ─── Lambda executor (specs/done/avail-v3-lambda-cascade.md) ───────────
 
-LAMBDA_FUNC = 'ctbk-avail-cascade'
+# Keeps its `-v5` name (`infra/aws_hccs.py`); config-driven, it serves the
+# avail-v6 tick.
+LAMBDA_FUNC = 'ctbk-avail-cascade-v5'
 
 
-@gbfs.group('lambda', help='avail-v3 heavy-rung Lambda executor (`ctbk-avail-cascade`).')
+@gbfs.group('lambda', help='avail-v6 tick Lambda (`ctbk-avail-cascade-v5`): extension-rung fills, registration reconcile.')
 def gbfs_lambda() -> None:
 	pass
 
 
 @gbfs_lambda.command('fill', help='Run the heavy-rung fill locally (same code path as the Lambda handler).')
-@option('-C', '--config', 'config_name', default='avail', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-L', '--limit', type=int, default=None, help='Stop after this many gaps.')
 @option('-n', '--dry-run', is_flag=True, help='Discover + list gaps, write nothing.')
 @option('-R', '--no-register', is_flag=True, help='Skip D1 registration of written shards.')
@@ -698,54 +700,8 @@ def gbfs_lambda_fill(config_name: str, limit: int | None, dry_run: bool, no_regi
 	)
 
 
-@gbfs_lambda.command('rebuild', help='Fan-out bulk rebuild: discover gaps locally, sync-invoke the rebuild Lambda once per shard, layered (tier, rung) finest-first (specs/avail-v3-lambda-rebuild.md).')
-@option('-B', '--stale-before', default=None, help='Treat shards last-modified before this UTC ISO 8601 timestamp as stale — rebuild them in place.')
-@option('-c', '--concurrency', type=int, default=16, show_default=True, help='Max concurrent Lambda invocations (function is unreserved; this is the only bound).')
-@option('-C', '--config', 'config_name', default='avail', show_default=True, help='Pyramid config basename under configs/pyramids/ (also the D1 pyramid name).')
-@option('-f', '--function', 'function_name', default=None, help='Lambda function to invoke [default: ctbk-avail-rebuild].')
-@option('-k', '--keep-scaffolds', is_flag=True, help='Leave scaffold shards on R2 after a clean run (they are unregistered; a later re-run reuses them).')
-@option('-L', '--limit', type=int, default=None, help='Stop after this many shards.')
-@option('-n', '--dry-run', is_flag=True, help='Discover + print the layer plan with wall/cost estimates; invoke nothing.')
-@option('--dot', 'dot_path', default=None, help='With -n: also write a Graphviz DAG of the build plan to this path.')
-@option('-T', '--touch-tick', is_flag=True, help='First recycle the tick function\'s containers (env bump) and raise stale_before to the touch time — required for denorm re-keys, where warm ticks may keep writing tail shards with the OLD cached station-luc chains.')
-def gbfs_lambda_rebuild(
-	stale_before: str | None,
-	concurrency: int,
-	config_name: str,
-	function_name: str | None,
-	keep_scaffolds: bool,
-	limit: int | None,
-	dry_run: bool,
-	dot_path: str | None,
-	touch_tick: bool,
-) -> None:
-	from ctbk.pyramid_cascade.rebuild import REBUILD_FUNC, run_rebuild
-	if stale_before is not None:
-		sb = datetime.fromisoformat(stale_before)
-		if sb.tzinfo is None:
-			sb = sb.replace(tzinfo=timezone.utc)
-	else:
-		sb = None
-	if sb is not None and not touch_tick:
-		err('note: -B without -T — if this rebuild follows a station-luc re-key, '
-			'warm tick containers may still write stale tail shards; consider -T')
-	config = Path(__file__).parents[1] / f'configs/pyramids/{config_name}.yaml'
-	run_rebuild(
-		config.read_text(),
-		stale_before=sb,
-		touch_tick=touch_tick,
-		concurrency=concurrency,
-		function_name=function_name or REBUILD_FUNC,
-		dry_run=dry_run,
-		limit=limit,
-		keep_scaffolds=keep_scaffolds,
-		config_name=config_name,
-		dot_path=dot_path,
-	)
-
-
 @gbfs_lambda.command('reconcile', help='Run the registration reconcile locally (laptop → true D1 primary): register expected∩storage shards missing from the registry. Containment for the 2026-07-28 D1 REST split-brain (Lambda-side writes forked).')
-@option('-C', '--config', 'config_name', default='avail-v5', show_default=True, help='Pyramid config basename (also the D1 pyramid name).')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename (also the D1 pyramid name).')
 @option('-f', '--force', is_flag=True, help='Re-register EVERY built shard (expected ∩ storage), not just stranded ones, bumping `written_at` to now, e.g. after an in-place rebuild at the same keys.')
 @option('-n', '--dry-run', is_flag=True, help='Print the keys it would (re-)register; no writes.')
 def gbfs_lambda_reconcile(config_name: str, force: bool, dry_run: bool) -> None:
@@ -799,7 +755,7 @@ def gbfs_lambda_reconcile(config_name: str, force: bool, dry_run: bool) -> None:
 
 
 @gbfs_lambda.command('invoke', help='Async-invoke the Lambda (fire one fill run now instead of waiting for the cron tick).')
-@option('-C', '--config', 'config_name', default=None, help='Pyramid config payload (e.g. avail-v5) [default: none → handler default `avail`].')
+@option('-C', '--config', 'config_name', default=None, help='Pyramid config payload (e.g. avail-v6) [default: none → handler default `avail-v6`].')
 @option('-f', '--function', 'function_name', default=LAMBDA_FUNC, show_default=True, help='Lambda function name.')
 def gbfs_lambda_invoke(config_name: str | None, function_name: str) -> None:
 	import boto3
@@ -1135,7 +1091,7 @@ def gbfs_rides_totals_diff(
 
 
 @gbfs.command('invalidate', help='Append a repair interval `[FROM, TO)` (UTC ISO) to the pyramid\'s R2 invalidation journal; the next extension-fill tick rebuilds every overlapping built shard in place (fine→coarse, re-registered). With -l, just print the journal; with -P, drop spent entries.')
-@option('-C', '--config', 'config_name', default='avail-v5', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-l', '--list', 'list_only', is_flag=True, help='Print current journal entries; no append.')
 @option('-P', '--prune', is_flag=True, help='Drop entries whose overlapping shards (the genesis→now min-cover a fill enumerates) were all rebuilt after the entry; no append. A fill prunes only entries inside its own range, so an entry reaching before genesis outlives its repair.')
 @argument('from_', metavar='FROM', required=False)
@@ -1407,7 +1363,7 @@ def _engine_range(aligned: str | None, range_: str | None, config_name: str | No
 
 @gbfs_engine.command('build', help='Run `build_local` over the range, writing to the scratch prefix + JSONL manifest (never serving keys, never D1).')
 @option('-a', '--aligned', default=None, help='Smoke range: DUR[:N] = first N epoch-aligned DUR periods after genesis (e.g. `16d`, `2d:4`).')
-@option('-C', '--config', 'config_name', default='avail-v4', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-m', '--manifest', default=None, help='JSONL manifest path [default: tmp/engine-check-manifest.jsonl].')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
 @option('-r', '--range', 'range_', default=None, help='Half-open build range `[FROM]/TO` (UTC ISO; FROM defaults to genesis).')
@@ -1442,7 +1398,7 @@ def gbfs_engine_build(
 
 
 @gbfs_engine.command('compare', help='Content-compare every manifest shard vs the fan-out build at the same key suffix (parsed long-form equality).')
-@option('-C', '--config', 'config_name', default='avail-v4', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-d', '--detail', is_flag=True, help='Per-shard line for every diff/missing.')
 @option('-L', '--limit', type=int, default=None, help='Only compare the first N manifest keys.')
 @option('-m', '--manifest', default=None, help='JSONL manifest path [default: tmp/engine-check-manifest.jsonl].')
@@ -1488,10 +1444,10 @@ def gbfs_engine_slot_compare(config_name: str, detail: bool, workers: int, old_n
 
 
 @gbfs_engine.command('config', help='Emit the merged-ladder config YAML re-keyed under the scratch prefix (what a scratch/Batch build consumes). With -R, emit it at its own real prefix (standing up a new prod pyramid).')
-@option('-C', '--config', 'config_name', default='avail-v4', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-o', '--out', default=None, help='Write to this local path instead of stdout.')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
-@option('-R', '--real', is_flag=True, help='No re-key: merged config at the config\'s own prefix (refused for the live-serving pyramid).')
+@option('-R', '--real', is_flag=True, help='No re-key: merged config at the config\'s own prefix.')
 @option('-u', '--upload', is_flag=True, help='PUT to r2://<bucket>/<prefix>/config.yaml.')
 def gbfs_engine_config(
 	config_name: str,
@@ -1502,10 +1458,6 @@ def gbfs_engine_config(
 ) -> None:
 	from ctbk.pyramid_cascade.engine_check import config_prefix, merged_yaml, scratch_yaml
 	if real:
-		# The tick Lambda + FE currently serve `avail` (v3); a real-prefix
-		# config for it would let a Batch build overwrite serving keys.
-		if config_name == 'avail':
-			raise click.ClickException('refusing -R for the live-serving pyramid (avail)')
 		if scratch_prefix is not None:
 			raise click.UsageError('-R and -p are mutually exclusive')
 		yml = merged_yaml(config_name)
@@ -1526,7 +1478,7 @@ def gbfs_engine_config(
 
 
 @gbfs_engine.command('seed', help='Reset the scratch prefix for an engine build: wipe it, server-side-copy the source rung from the real prefix, upload the scratch config.')
-@option('-C', '--config', 'config_name', default='avail-v4', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-n', '--dry-run', is_flag=True, help='Print planned deletes/copies without executing.')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
 @option('-s', '--source', 'source_rung', default='1m@2d', show_default=True, help='Materialized rung to seed, `tier@shard_dur`.')
@@ -1659,7 +1611,7 @@ WIPEABLE_REAL_CONFIGS = {'rides-start', 'rides-end'}
 
 
 @gbfs_engine.command('wipe', help='Delete a pyramid prefix\'s shards + manifest (keeping `config.yaml`), so a following `engine submit -f` rebuilds everything — `-f` only fills gaps, so a source-logic change needs this first. D1 registry rows are left as-is (re-registered with fresh `written_at` by `gbfs lambda reconcile` after the rebuild).')
-@option('-C', '--config', 'config_name', default='avail-v4', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', required=True, help='Pyramid config basename under configs/pyramids/ (required: no default for a delete).')
 @option('-n', '--dry-run', is_flag=True, help='Print what would be deleted; delete nothing.')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
 @option('-R', '--real', is_flag=True, help=f'Wipe the config\'s own prefix; only for not-yet-serving pyramids ({", ".join(sorted(WIPEABLE_REAL_CONFIGS))}).')
@@ -1888,7 +1840,7 @@ def _engine_submit_job(cmd: list[str]) -> str:
 @gbfs_engine.command('submit', help='Submit an engine build of the scratch prefix to AWS Batch (`pyrmts-engine batch submit` passthrough with the standard ctbk args).')
 @option('-a', '--aligned', default=None, help='Smoke range: DUR[:N] = first N epoch-aligned DUR periods after genesis.')
 @option('-b', '--mem-budget', default=None, help='Window-admission byte budget, e.g. 24g (build -b; default: the submitter pins 70% of the job memory — `-M`, else the job definition\'s).')
-@option('-C', '--config', 'config_name', default='avail-v4', show_default=True, help='Pyramid config basename under configs/pyramids/.')
+@option('-C', '--config', 'config_name', default='avail-v6', show_default=True, help='Pyramid config basename under configs/pyramids/.')
 @option('-c', '--close-chunk', default=None, help='Target combined-long bytes per close chunk, e.g. 1g (build -c).')
 @option('-e', '--env', 'envs', multiple=True, help='Extra container env var NAME=VALUE (repeatable).')
 @option('-f', '--fill', is_flag=True, help='Declarative gap-fill: diff expected min-cover vs actual storage, build only missing (build -f; range optional, defaults genesis→now). See pyrmts specs/engine-fill-mode.md.')
@@ -1902,7 +1854,7 @@ def _engine_submit_job(cmd: list[str]) -> str:
 @option('-n', '--dry-run', is_flag=True, help='Print the submit command without running it.')
 @option('-O', '--on-demand', is_flag=True, help='Submit to the on-demand queue `pyrmts-engine-od` (Fargate, ~3.3× Spot\'s price): no Spot reclaims, for long fills.')
 @option('-p', '--prefix', 'scratch_prefix', default=None, help='Scratch key prefix [default: <config>-engine-check].')
-@option('-R', '--real', is_flag=True, help='Build at the config\'s own prefix (not a scratch prefix; refused for `avail`); rides configs default `-x` to their `ctbk_engine_src:rides_<anchor>` factory. The job def supplies R2 creds (Secrets Manager refs, `engine jobdef -s`).')
+@option('-R', '--real', is_flag=True, help='Build at the config\'s own prefix (not a scratch prefix); rides configs default `-x` to their `ctbk_engine_src:rides_<anchor>` factory. The job def supplies R2 creds (Secrets Manager refs, `engine jobdef -s`).')
 @option('-r', '--range', 'range_', default=None, help='Half-open build range `[FROM]/TO` (UTC ISO; FROM defaults to genesis).')
 @option('-s', '--source', 'source_rung', default='1m', show_default=True, help='Source tier, `tier` (min-cover: read the tier as stored) or `tier@shard_dur` (pin one rung, e.g. seeded scratch).')
 @option('-t', '--max-missing', type=float, default=None, help='Fraction of source periods allowed to be absent before the build fails (build --max-missing). An uncapped `-f` fill expects a cover reaching `now`, so the in-progress month\'s unpublished source is a legitimate miss. Open/future periods no longer count (either side of the ratio) unless `--strict-open-periods`, so the in-progress month needs no tolerance. NOTE the denominator is the sources THIS fill reads, not all history: a gap-fill touching 8 closed source months fails at 1/8=0.125.')
@@ -1943,8 +1895,6 @@ def gbfs_engine_submit(
 		rg_size = config_rg_size(config_name, ENGINE_RG_SIZE)
 	if real:
 		from ctbk.pyramid_cascade.engine_check import _rides_anchor, config_prefix, merged_yaml
-		if config_name == 'avail':
-			raise click.ClickException('refusing -R for the live-serving pyramid (avail)')
 		if scratch_prefix is not None:
 			raise click.UsageError('-R and -p are mutually exclusive')
 		scratch_prefix = config_prefix(merged_yaml(config_name))

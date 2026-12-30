@@ -1,12 +1,15 @@
 """Tests for the frozen ragged station-cell vocabulary
-(`specs/drop-luc-station-keys.md`): descent rule, ancestor-closed
-chains, and the config `chains:` mode switch.
+(`specs/done/drop-luc-station-keys.md`): descent rule, ancestor-closed
+chains, and the config `chains: vocab` requirement.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 import s2cell
 
-from ctbk.pyramid_cascade.lambda_exec import parse_chains_mode
+from ctbk.pyramid_cascade.lambda_exec import check_chains
 from ctbk.pyramid_cascade.vocab import BASE_LEVEL, MAX_LEVEL, build_vocab, station_chain
 
 # Five co-located stations (share every cell down to the L20 cap —
@@ -45,9 +48,24 @@ class TestStationChain:
         assert station_chain(51.5, -0.1, 'LDN1', vocab) == ['s:LDN1']
 
 
-class TestChainsMode:
-    def test_default_is_luc(self):
-        assert parse_chains_mode('tiers: []\n') == 'luc'
+CONFIG_DIR = Path(__file__).parents[3] / 'configs' / 'pyramids'
 
-    def test_vocab_mode(self):
-        assert parse_chains_mode('chains: vocab\ntiers: []\n') == 'vocab'
+
+class TestCheckChains:
+    def test_vocab_accepted(self):
+        assert check_chains('chains: vocab\ntiers: []\n') is None
+
+    @pytest.mark.parametrize('config', ['avail-v6', 'smg-v1'])
+    def test_station_keyed_configs_declare_vocab(self, config: str):
+        """The tick Lambda's config (and smg's, same chains) must pass,
+        or every raw hole fill raises."""
+        assert check_chains((CONFIG_DIR / f'{config}.yaml').read_text()) is None
+
+    @pytest.mark.parametrize('yaml_text,mode', [
+        ('tiers: []\n', 'None'),
+        ('chains: luc\ntiers: []\n', 'luc'),
+    ])
+    def test_other_chains_rejected(self, yaml_text: str, mode: str):
+        with pytest.raises(ValueError) as exc:
+            check_chains(yaml_text)
+        assert str(exc.value) == f'config declares `chains: {mode}`; only `chains: vocab` is supported'

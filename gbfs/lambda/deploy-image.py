@@ -3,27 +3,27 @@
 # requires-python = ">=3.12"
 # dependencies = ["boto3", "click"]
 # ///
-"""Build + deploy the cascade Lambdas as container images (successor to
-`deploy.py`'s zip path — see pyrmts `specs/pyrmts-ops-adoption.md`, the
-P2/P3 polars blocker).
+"""Build + deploy the avail cascade tick Lambda as a container image
+(successor to `deploy.py`'s zip path — see pyrmts
+`specs/pyrmts-ops-adoption.md`, the P2/P3 polars blocker).
 
-Stages a minimal build context (handler + configs + trimmed `ctbk`
-package + pyrmts wheels built at the rev `pyproject.toml` pins, from a
-`git archive` of the local `~/c/pyrmts` clone, or of a blobless clone
-under `tmp/` where there is none, e.g. CI), docker-builds linux/arm64,
-pushes `ctbk-avail-lambda:<ctbk sha8>` to ECR, and creates/updates the
-three functions as Image-type. zip→image can't convert in place: existing Zip-type
-functions are deleted and recreated (same names/ARNs; EventBridge rules
-re-target + invoke permission re-added).
+Stages a minimal build context (handler + the avail-v6 config + trimmed
+`ctbk` package + pyrmts wheels built at the rev `pyproject.toml` pins,
+from a `git archive` of the local `~/c/pyrmts` clone, or of a blobless
+clone under `tmp/` where there is none, e.g. CI), docker-builds
+linux/arm64, pushes `ctbk-avail-lambda:<ctbk sha8>` to ECR, and
+creates/updates the tick function as Image-type, plus its EventBridge
+schedule. zip→image can't convert in place: a Zip-type function is
+deleted and recreated (same name/ARN; the rule re-targets + invoke
+permission re-added).
 
 `.github/workflows/lambda-image.yml` runs `-p` / `-c` on an arm64
 runner, so the build needn't happen on a laptop.
 
 Usage:
-    gbfs/lambda/deploy-image.py            # build + push + deploy all
+    gbfs/lambda/deploy-image.py            # build + push + deploy the tick function and its schedule
     gbfs/lambda/deploy-image.py -n         # build image only
     gbfs/lambda/deploy-image.py -p         # build + push; deploy nothing
-    gbfs/lambda/deploy-image.py -5         # deploy only the tick function
     gbfs/lambda/deploy-image.py -c         # tick function's code only; live config untouched
     gbfs/lambda/deploy-image.py -c -i URI  # point the tick function at a pushed image (e.g. a rollback digest)
 """
@@ -50,12 +50,12 @@ PYRMTS_PKGS = {'pyrmts': 'pyrmts', 'pyrmts-engine': 'pyrmts_engine', 'pyrmts-ops
 ECR_REPO = 'ctbk-avail-lambda'
 REGION = 'us-east-1'
 
-FUNC = 'ctbk-avail-cascade'
-V5_FUNC = 'ctbk-avail-cascade-v5'
-REBUILD_FUNC = 'ctbk-avail-rebuild'
-ROLE = f'{FUNC}-role'
+# The tick function keeps its `-v5` name (ARN referenced by the Pulumi
+# import, `infra/aws_hccs.py`); it's config-driven, and avail-v6 is its
+# only tick.
+FUNC = 'ctbk-avail-cascade-v5'
+ROLE = 'ctbk-avail-cascade-role'
 MEMORY_MB = 10240
-REBUILD_MEMORY_MB = 5376
 TIMEOUT_S = 900
 ENV_KEYS = ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN']
 # Registry-proxy config (D1 via the api worker's binding — the CF D1
@@ -73,7 +73,9 @@ CTBK_MODULES = [
     'pyramid_cascade/vocab.py',
     'pyramid_cascade/gc.py',
 ]
-CONFIGS = ['avail.yaml', 'avail-v4.yaml', 'avail-v5.yaml', 'avail-v6.yaml', 'station-vocab.json']
+# `station-vocab.json`: the frozen vocabulary the `chains: vocab` raw hole
+# fill expands stations through (`lambda_exec._find_vocab_file`).
+CONFIGS = ['avail-v6.yaml', 'station-vocab.json']
 
 
 def pyrmts_rev() -> str:
@@ -233,19 +235,14 @@ def ensure_schedule(
     rate: str,
     input_json: str | None,
     description: str,
-    enabled: bool | None = None,
 ) -> None:
     # `put_rule` has no "leave the state alone" mode, so a hardcoded
-    # State='ENABLED' silently resurrects any rule someone disabled out of
-    # band — which is why retiring the v3 tick (2026-08-28) first required
-    # deleting this call outright. `enabled=None` preserves the live state
-    # instead, so a disable sticks; `enabled=False` declares the retirement
-    # here rather than leaving it as account state plus a comment.
-    if enabled is None:
-        try:
-            enabled = events.describe_rule(Name=rule)['State'] == 'ENABLED'
-        except events.exceptions.ResourceNotFoundException:
-            enabled = True
+    # State='ENABLED' would silently resurrect a rule someone disabled out
+    # of band. Preserve the live state instead (a new rule starts enabled).
+    try:
+        enabled = events.describe_rule(Name=rule)['State'] == 'ENABLED'
+    except events.exceptions.ResourceNotFoundException:
+        enabled = True
     state = 'ENABLED' if enabled else 'DISABLED'
     rule_arn = events.put_rule(Name=rule, ScheduleExpression=rate, State=state, Description=description)['RuleArn']
     target: dict = {'Id': 'fn', 'Arn': func_arn}
@@ -266,13 +263,11 @@ def ensure_schedule(
 
 
 @command()
-@option('-5', '--v5-only', is_flag=True, help='Deploy only the (v6) tick function.')
 @option('-c', '--code-only', is_flag=True, help="Update only the tick function's image; keep its live config (env, memory) and schedule.")
 @option('-i', '--image', help='Deploy this already-pushed image URI (tag or digest) instead of building one.')
 @option('-n', '--build-only', is_flag=True, help='Stage + docker build only; no push/deploy.')
 @option('-p', '--push-only', is_flag=True, help='Build + push; deploy nothing.')
 def main(
-    v5_only: bool,
     code_only: bool,
     image: str | None,
     build_only: bool,
@@ -295,50 +290,23 @@ def main(
             return
     lam = sess.client('lambda')
     if code_only:
-        lam.update_function_code(FunctionName=V5_FUNC, ImageUri=uri)
-        lam.get_waiter('function_updated').wait(FunctionName=V5_FUNC)
-        resolved = lam.get_function(FunctionName=V5_FUNC)['Code']['ResolvedImageUri']
-        err(f'updated {V5_FUNC} code: {resolved}')
+        lam.update_function_code(FunctionName=FUNC, ImageUri=uri)
+        lam.get_waiter('function_updated').wait(FunctionName=FUNC)
+        resolved = lam.get_function(FunctionName=FUNC)['Code']['ResolvedImageUri']
+        err(f'updated {FUNC} code: {resolved}')
         return
     events = sess.client('events')
     role_arn = sess.client('iam').get_role(RoleName=ROLE)['Role']['Arn']
 
-    v5_arn = recreate_function(
-        lam, role_arn, uri, name=V5_FUNC,
-        description='avail-v6 cascade tick (image; specs/avail-v5-stack.md)',
-        env_extra={'GC_ENABLED': os.environ.get('GC_ENABLED', '0'), 'FILL_ALL': '1'},
-        reserved=1, memory_mb=MEMORY_MB)
-    # The function keeps its `-v5` name (ARN referenced by the Pulumi
-    # import); it's config-driven, and avail-v6 is its only tick.
-    ensure_schedule(events, lam, v5_arn, func_name=V5_FUNC, rule='ctbk-avail-cascade-v6-tick',
-                    rate='cron(4/5 * * * ? *)', input_json='{"config": "avail-v6"}',
-                    description='avail-v6 cascade fill (LU-attributed successor)')
-    err(f'deployed: {v5_arn}')
-    if v5_only:
-        return
-
     func_arn = recreate_function(
         lam, role_arn, uri, name=FUNC,
-        description='avail-v3 cascade tick (image)',
+        description='avail-v6 cascade tick (image; specs/done/avail-v5-stack.md)',
         env_extra={'GC_ENABLED': os.environ.get('GC_ENABLED', '0'), 'FILL_ALL': '1'},
         reserved=1, memory_mb=MEMORY_MB)
-    # avail-v3 retired 2026-08-28: v6 has been the default since 08-10 and
-    # v5 is the rollback, so v3 was two architectures back and still writing
-    # every 5 min. Declared `enabled=False` rather than deleted, so "the v3
-    # tick is off" is a fact in this file instead of account state someone
-    # has to know about. The function stays deployable for manual ticks and
-    # rollback until the wholesale GC (`specs/gc-legacy-pyramids.md`).
-    ensure_schedule(events, lam, func_arn, func_name=FUNC, rule=f'{FUNC}-hourly',
-                    rate='cron(1/5 * * * ? *)', input_json=None,
-                    description='avail-v3 cascade fill (retired 2026-08-28)',
-                    enabled=False)
-    rebuild_arn = recreate_function(
-        lam, role_arn, uri, name=REBUILD_FUNC,
-        description='single-gap rebuild fan-out (image; no schedule)',
-        env_extra={'GC_ENABLED': '0', 'FILL_ALL': '1'},
-        reserved=None, memory_mb=REBUILD_MEMORY_MB)
+    ensure_schedule(events, lam, func_arn, func_name=FUNC, rule='ctbk-avail-cascade-v6-tick',
+                    rate='cron(4/5 * * * ? *)', input_json='{"config": "avail-v6"}',
+                    description='avail-v6 cascade fill (LU-attributed successor)')
     err(f'deployed: {func_arn}')
-    err(f'deployed: {rebuild_arn}')
 
 
 if __name__ == '__main__':

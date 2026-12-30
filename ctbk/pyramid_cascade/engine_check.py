@@ -36,7 +36,7 @@ DEFAULT_MANIFEST = 'tmp/engine-check-manifest.jsonl'
 
 def config_prefix(config_yaml: str) -> str:
     """The keyTemplate's full literal head before `/{tier}` — single
-    segment for avail (`avail-v4`), multi-segment for rides
+    segment for avail (`avail-v6`), multi-segment for rides
     (`rides/start`)."""
     cfg = parse_pyramid_yaml(config_yaml)
     head, sep, _ = cfg.keyTemplate.partition('/{tier}')
@@ -149,10 +149,10 @@ def run_build(
         )
         sort = engine_sort_cols(config_name)
     elif raw:
-        from .lambda_exec import _chains, parse_chains_mode, set_chains_mode
+        from .lambda_exec import _chains, check_chains
         from .lite import r2_client
         from .raw_source import DailyStatusSource
-        set_chains_mode(parse_chains_mode(merged_yaml(config_name)))
+        check_chains(merged_yaml(config_name))
         source = DailyStatusSource(src, _chains(r2_client()))
         sort = ['s2_cell', 'dt']
     else:
