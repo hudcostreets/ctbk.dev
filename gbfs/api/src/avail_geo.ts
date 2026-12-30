@@ -1,9 +1,10 @@
 /**
- * pyrmts-geo CFW glue for ctbk's avail-v3 pyramid (S2-keyed).
+ * pyrmts-geo CFW glue for ctbk's availability pyramids: `avail-v6`, and
+ * `smg-v1` on the same ladder (`PYRAMIDS` below).
  *
- *   Storage: `avail-v3/<tier>/<period>.parquet`
- *            (built by `ctbk pyramid-cascade -c configs/pyramids/avail.yaml`,
- *            see `ctbk/pyramid_cascade/*.py` + `specs/pyramid-cascade.md`)
+ *   Storage: `avail-v6/<tier>/<shard>/<period>.parquet`
+ *            (config `configs/pyramids/avail-v6.yaml`; built by the
+ *            `ctbk-avail-cascade-v5` tick Lambda and `ctbk gbfs engine`)
  *   Tiers:   15 — 1m, 2m, 3m, 5m, 10m, 15m, 30m, 1h, 2h, 3h, 6h, 12h,
  *                 1d, 3d, 7d (capped at /7d; the prior 1mo/3mo/1y tiers
  *                 dropped because the avail dataset is only ~2 months
@@ -68,8 +69,8 @@ export const REDUCERS = ['mean', 'min', 'max', 'p05', 'p25', 'p50', 'p75', 'p95'
 export type Reducer = typeof REDUCERS[number];
 const DEFAULT_REDUCER: Reducer = 'mean';
 
-/** 14-tier ladder for the new pyramid-cascade layout (per
- *  `configs/pyramids/avail.yaml`). Shard sizes here MUST track the
+/** 15-tier ladder (per `configs/pyramids/avail-v6.yaml`, whose `shards` +
+ *  `lambda_shards` concatenate to each list here). Shard sizes MUST track the
  *  YAML's `shard` per tier — the worker constructs R2 keys from
  *  `(tier, period)` via the pyramid's `keyTemplate`, so a mismatch silently 404s.
  *
@@ -89,11 +90,10 @@ const DEFAULT_REDUCER: Reducer = 'mean';
  *  only for windows after cascade-start; coarser tiers' canonical
  *  coverage is preserved for older windows. */
 export const TIERS: Tier[] = [
-	// Each tier's tail rungs past the CFW's N ≤ 960 budget are the
-	// `lambda_shards` extensions (avail.yaml + specs/avail-v3-lambda-
-	// cascade.md), built + maintained by the `ctbk-avail-cascade`
-	// Lambda. Health's expected min-covers include them; the read
-	// planner picks whatever's registered either way.
+	// Each tier's tail rungs are the YAML's `lambda_shards` extensions,
+	// built and maintained by the `ctbk-avail-cascade-v5` tick Lambda.
+	// Health's expected min-covers include them; the read planner picks
+	// whatever's registered either way.
 	{ name: '1m',  bin: '1min',  shards: ['5min', '10min', '30min', '1h', '3h', '6h', '12h', '1d', '2d'] },
 	{ name: '2m',  bin: '2min',  shards: ['10min', '30min', '1h', '3h', '6h', '12h', '1d', '2d', '4d'] },
 	{ name: '3m',  bin: '3min',  shards: ['15min', '30min', '1h', '3h', '6h', '12h', '1d', '2d', '4d', '8d'] },
