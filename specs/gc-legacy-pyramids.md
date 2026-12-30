@@ -46,7 +46,102 @@ Remaining, after a soak:
     - Delete their R2 output, each prefix with its trailing slash: `ctbk gbfs r2 rm -p -n …` to preview, then without `-n`. `gbfs/avail/agg=1m/cons=5m/`, `gbfs/avail/agg=1m/cons=15m/`, `gbfs/avail/agg=1m/cons=1h/`, `gbfs/avail/agg=5m/`, `gbfs/avail/agg=15m/`, `gbfs/avail/agg=1h/`, `gbfs/avail/agg=1d/`. **Keep `gbfs/avail/agg=1m/cons=1m/`**: the loader writes it and the avail-v6 tick reads it. The slash matters: `gbfs/avail/agg=1m` or `gbfs/avail/agg=1` would also match it.
   - **`avail/agg/{h1,d1,mo1}` totals path: code removed 2026-12-29.** Gone: the FE's `?availSrc=totals` flag and what only it used (the `/api/totals` station-availability hook, `useStationAvailabilityRouted`, `useAvailabilityOverview{,V3}`, `OverviewAvailabilityChart`, the chart's `sample_count` tooltip); the api's `kind=availability` arm of `/api/totals` (`executeAvailTotalsQuery`, `resolveAvailTier`, the histogram fold and reducers, `row_group_batches.ts`) and `'avail/'` in the `/api/files` allow-list; the `totals-avail` api-check; the three `avail-agg` steps of `gbfs-compact.yml`; `ctbk/avail_agg.py` with its `ctbk avail-agg-{h1,d1,mo1}` commands (`read_raw_day` moved to `avail_raw_day.py`). `/api/totals?kind=trips` is unchanged, and `gbfs/avail/raw/day/` (the `pending-days` done-marker) is still written, though nothing reads its contents now. The station page's hover prefetch now warms the `/api/avail-v3` query it renders from. Remaining, needs owner approval: delete R2 `avail/agg/` (`ctbk gbfs r2 rm -p -n avail/agg/`, then without `-n`); check `ctbk gbfs r2 ls avail/` first for anything else under `avail/`.
 
-- **Superseded `avail-v6` tiles (~100k)**, which the GC would have deleted but which has been off since the 2026-07-28 D1 split (from [`done/cron-r2-d1-ops.md`](done/cron-r2-d1-ops.md)). `D1GcRegistry` reads and deletes over D1 REST, the path that diverged then. A proxy-backed `GcRegistry` (`rows` / `delete_keys` ops on the api's registry proxy) would make re-enabling the GC safe. Deleting the tiles needs sign-off.
+- **Superseded `avail-v6` tiles (~90k)**, which the GC would have deleted but which has been off since the 2026-07-28 D1 split (from [`done/cron-r2-d1-ops.md`](done/cron-r2-d1-ops.md)). The proxy-backed GC registry is built; see the next section. Deleting the tiles needs sign-off.
+
+## Superseded `avail-v6` tiles: GC through the registry proxy (2026-12-30)
+
+**Why.** The station page's cold 1-year availability request spends ~0.9 s of its ~1.4 s listing shards: pyrmts-cfw's `listShards(pyramid, {range})` returns every registered `avail-v6` row (90k rows, 15 MB), ~250× the 354-tile min cover. The min-cover GC that deletes superseded tiles has been off since the 2026-07-28 D1 split, because `D1GcRegistry` reads and deletes over D1 REST, the path that diverged then.
+
+### Built (local commits, not deployed)
+
+- **Worker ops** (`gbfs/api/src/registry_gc.ts`, on `/api/registry`):
+  - `gc_rows`: one page (≤ 10k, default 5k) of a pyramid's `pyramid_shards` rows in primary-key order, resuming after the previous page's last slot with a PK seek (pinned by an `EXPLAIN QUERY PLAN` test).
+  - `gc_delete`: ≤ 100 rows, each named by its full primary key plus its key; a row is deleted only if its slot still points at that exact key (`missing` otherwise). Per row it refuses a key outside `<prefix><tier>/<shard_dur>/` and any key in the worker's own expected min-cover of [genesis, now) (`TIERS`, `AVAIL_GENESIS`): the GC never deletes cover tiles, so either means the caller planned against another ladder. A test pins `TIERS` to `avail-v6.yaml`'s `shards` + `lambda_shards`.
+  - Both serve only `GC_PYRAMIDS` (`avail-v6`); malformed or oversized requests are a 400.
+- **`ProxyGcRegistry`** (`ctbk/pyramid_cascade/d1_http.py`): the `pyrmts_ops.gc.GcRegistry` over those ops. `delete_keys` accepts only keys from its last `rows` read, sends every batch, then raises `GcRefused` if the worker refused any row. Requests are retried with backoff (both ops are idempotent).
+- **Tick Lambda** (`lambda_exec.build_lambda_app`): `gc_registry` is a `ProxyGcRegistry` when `CTBK_REGISTRY_URL` + `CTBK_REGISTRY_SECRET` are set, else `None` (no sweep; with `GC_ENABLED=1` it logs why). `GC_MAX_DELETES = 1000` per sweep. The `GC_ENABLED` gate is unchanged (`gbfs/lambda/handler.py`), and is `0` in prod.
+- **`ctbk gbfs gc plan`** (`ctbk/pyramid_cascade/gc_plan.py`), read-only: runs pyrmts' own `gc_sweep` over a snapshot of the registry and an R2 listing whose deletes only record, sweep after sweep until one deletes nothing (`-n` caps each sweep, as the Lambda does). It then checks what the rule only checks one parent at a time: each closed candidate's period is covered by the union of its tier's rows that stay registered and are on R2. It writes `summary.{txt,json}`, `candidates.tsv`, `kept.tsv`, `unregistered.tsv`, `missing-objects.tsv`, `uncovered.tsv`, `expected-unregistered.tsv`, and its inputs under `snapshot/` (`-s` replans from them). `-r` reads the registry over D1 REST with `GHA_D1_RO_TOKEN` (until `gc_rows` is deployed) and compares its keys with the binding's `existing_keys`.
+- **`ctbk gbfs gc run`**: one `gc_sweep` from the laptop through the proxy; a dry run unless `-y`.
+
+**The GC's rule** (`pyrmts_ops/gc.py`, unchanged): eligible = registered − expected min-cover of [genesis, now) − `gbfs/`. A closed eligible row is deleted once it is 15 min past its period end and a registered row of the same tier with a strictly larger `shard_dur` contains its period and HEADs on R2. A row whose period ends after `now` (a mid-period registration) is deleted 15 min after `written_at`, with no parent check. Deletes go R2 object first, then registry row.
+
+### Plan against prod, 2026-12-30T02:17Z
+
+`ctbk gbfs gc plan -C avail-v6 -r`; outputs in this worktree's untracked `tmp/gc-plan/` (`-n 1000` / `-n 5000` runs in `tmp/gc-plan-n{1000,5000}/`).
+
+- **Registry:** 90,414 rows. REST and the binding agree exactly (90,414 keys, none on one side only).
+- **R2:** 105,839 objects under `avail-v6/`, 191.96 GB.
+- **Expected cover:** 354 tiles, 351 of them registered. The other 3 are the tip tiles whose periods ended at 02:15, not yet built by the 02:19 tick.
+- **Candidates: 90,063 rows, 122.10 GB** (64% of the prefix's bytes). **Kept: 351 rows, exactly the registered cover, 65.93 GB.**
+- **Unbounded sweeps:** 45,785, then 32,797, then 11,481, then 0. A sweep visits rows in primary-key order, and `shard_dur` sorts as a string (`12h` < `1d` < `1h`), so it often reaches a parent before its child. If it deletes the first parent `covering_parent` finds, the child's HEAD misses (`parent-not-on-storage`) and the child waits for the next sweep.
+- **Checks:**
+  - No closed candidate's period is left uncovered by the kept rows on R2.
+  - There are no future-period candidates.
+  - Every registered row has its R2 object.
+- **Recent:** 1,699 candidates closed in the last 3 days. Steady state is ~579 tiles superseded a day (~24 an hour).
+- **Capped sweeps:** at 1,000 deletions a sweep (the Lambda), the backlog takes 91 hourly sweeps (~4 days); HEADs per sweep are p50 1,000, max 3,785. At 5,000 (`gc run`'s default), it takes 19 sweeps, with up to 16,446 HEADs in one.
+
+| tier | registered | cover | candidates | candidate GB |
+|---|---:|---:|---:|---:|
+| `1m` | 27,041 | 137 | 26,904 | 24.26 |
+| `2m` | 20,903 | 71 | 20,832 | 21.79 |
+| `3m` | 13,940 | 37 | 13,903 | 19.61 |
+| `5m` | 13,940 | 37 | 13,903 | 15.51 |
+| `10m` | 6,981 | 20 | 6,961 | 11.19 |
+| `15m` | 3,498 | 12 | 3,486 | 9.33 |
+| `30m` | 1,755 | 7 | 1,748 | 6.80 |
+| `1h` | 1,172 | 5 | 1,167 | 4.96 |
+| `2h` | 590 | 4 | 586 | 3.30 |
+| `3h` | 299 | 4 | 295 | 2.37 |
+| `6h` | 153 | 4 | 149 | 1.47 |
+| `12h` | 79 | 3 | 76 | 0.85 |
+| `1d` | 42 | 3 | 39 | 0.48 |
+| `3d` | 14 | 3 | 11 | 0.14 |
+| `7d` | 7 | 4 | 3 | 0.03 |
+
+By `shard_dur`, most candidates are `10min` (27,800), `30min` (17,400), `1h` (13,938), `15min` (13,904) and `5min` (6,109).
+
+**Unregistered objects: a separate leak, not GC candidates.** The GC only sees registered rows. 15,425 objects under `avail-v6/` have no registry row:
+- 15,422 are template-shaped tiles outside the cover (3.93 GB). These are the rebuild scaffolds that `reconcileRegistry` deliberately never registers, and nothing ever deletes them. 14,887 of them are `1m/5min` (3.62 GB), and they grow by 144 a day. `FILL_ALL` builds every `1m/5min` tile, but an odd one (`:05`, `:15`, …) is never in the expected cover: the `10min` tile containing it closes when it does. Most of the others date from the 2026-09-11 cutover.
+- 3 are other key shapes.
+
+Collecting them needs a list-driven sweep: template-shaped, unregistered, outside the cover, older than a day, with the period covered by kept rows. `unregistered.tsv` already classifies them. The other fix is to stop building tiles that are never cover. Neither is built.
+
+### Hazards and follow-ups
+
+- **Ordering.** `gc_sweep` deletes each R2 object inline and every registry row in one batch at the end, and has no time budget of its own; it runs after the fill. If the Lambda's 15-min timeout cuts a sweep short, rows are left pointing at deleted objects until the next hourly sweep. Each superseded tile lies inside a registered larger tile of its tier, and among rows covering the same position the read walk picks the largest `shardDur` (`pickBestCovering`), so reads shouldn't pick these rows. `GC_MAX_DELETES = 1000` keeps a sweep to ≲ 4.8k R2 calls even mid-backlog. Proposed for pyrmts: delete in chunks, registry rows first and then their objects, under a time budget. A cut-short sweep would then leave at most one chunk of unregistered objects, which `gc plan` lists.
+- **Quadratic `covering_parent`.** It scans the tier's rows for every row. A capped sweep stays bounded (once the budget is spent, no more scans), but an unbounded sweep over the 90k backlog takes hours. `gc_plan.indexed_covering_parent` is a drop-in indexed equivalent; a test checks it returns the same row as the scan. pyrmts should adopt it.
+- **D1 cost.** Deleting ~90k rows is ~180k row writes (with the `(pyramid, period_end)` index), ~$0.18. Each sweep reads the pyramid's rows: ~90k at first, ~400 once drained.
+- **After the drain:**
+  - `listShards` over any window returns at most ~400 rows instead of 90k.
+  - `ctbk gbfs rgi prune` drops the row-group index entries of the 69 superseded tiles still indexed (91,419 row-group rows).
+  - Repairs are unaffected. `ctbk gbfs invalidate` rebuilds the overlapping min-cover fine→coarse, writing unregistered scaffolds as it goes. The raw WAL under `gbfs/` is the GC's rebuild backstop and is never eligible.
+
+### Enable steps (each needs owner approval)
+
+1. **Deploy the api worker** (`gbfs/deploy.sh`), so prod has `gc_rows` / `gc_delete`. Check with `ctbk gbfs gc plan -C avail-v6` (no `-r`): it reads through `gc_rows` and should match the REST plan.
+2. **Drain the backlog from the laptop:** `ctbk gbfs gc run -C avail-v6` (a dry run: reads and HEADs only), then `ctbk gbfs gc run -C avail-v6 -y`, about 19 times at the default `-n 5000` (~5–16k R2 calls each). Then `ctbk gbfs gc plan -C avail-v6` should show only the last hour's candidates, and `ctbk gbfs rgi prune` removes the index rows. Optional: skipping this step lets the Lambda drain it at 1,000 an hour, in ~4 days.
+3. **Rebuild and redeploy the tick Lambda image** with `CTBK_REGISTRY_URL=https://ctbk-gbfs-api.hccs-ctbk.workers.dev` and `CTBK_REGISTRY_SECRET` in the deploy env: a full `gbfs/lambda/deploy-image.py` run, not `-c`, since it rewrites the env. The function has neither variable today, so its GC registry would be `None`. Keep `GC_ENABLED` unset (→ `0`) in this deploy.
+4. **Flip `GC_ENABLED=1`**, by redeploying with it in the deploy env, or with `aws lambda update-function-configuration` passing the whole current env. Watch the `:04` tick's `gc:` lines with `ctbk gbfs lambda logs -a -m 90`. Steady state is ~24 deletions an hour.
+
+## Row-group index: closed day-rung `avail-v6` tiles (2026-12-30)
+
+The api worker's row-group index fills only shards with ≥ 512 row groups (`MIN_INDEX_RGS`), except rides. The floor was meant to keep the Lambda's constantly rewritten tip shards from churning D1 writes. In `avail-v6`, though, serving reads only registered tiles, and the cron reconcile registers a tile only after its period has closed. After that, only a repair (`ctbk gbfs invalidate`) or a `stale_before` rebuild rewrites it. Either gives it a new etag; the index hit's `If-Match` then fails, and the read falls back to the footer path, which refills the index.
+
+The small tiles that churn are the sub-day ones, superseded within hours by the next rung. Meanwhile a 1-year station chart's `1d`-tier cover is three tiles: `256d` (381 row groups), `64d` (134) and `16d` (34). All three sit under the floor, so every read of them queues on `fetch_guard`'s one footer slot.
+
+**Done (local commit):** `minIndexRgs` exempts `avail-v6/<tier>/<N>d/…` tiles from the floor. Sub-day tiles keep it.
+
+**Footers of the 351 kept cover tiles** (R2 range reads; `tmp/rgi/` in this worktree): 1,719,870 row groups in all.
+- 53 tiles are indexed (266,981 row groups).
+- Of the 298 that aren't, 261 already have ≥ 512 row groups (1,449,643). They're eligible today but were never read through the index path: fills are lazy, on a station/cell read miss.
+- The rule makes 22 more day-rung tiles eligible (2,647 row groups).
+- The 15 sub-day cover tiles total 599 row groups, all under 512.
+
+**D1 writes** (~$1 per million rows written; ×2 with the index):
+- **This rule's backfill:** ~2.6k rows, ~5.3k writes, ≈ $0.005. Steady state, if every new day-rung tile under the floor is read once: ~0.8k rows a day, ~$0.05 a month.
+- **A full backfill of the cover** (`ctbk gbfs rgi backfill -p avail-v6`, only after the GC drain; before it, `rgi_pending` lists all 90k registered keys): ~1.45M rows, ~2.9M writes, ≈ $2.90 once. It would nearly double `pyramid_row_groups` (1.77M rows today: rides 1.03M, smg-v1 0.38M, avail-v6 0.36M). The 15 sub-day cover tiles stay pending (under the floor).
+- **Deploying the rule** (with the api worker, step 1 above) needs sign-off; the backfill is optional.
 
 ## Perf note (from the 2026-08-15 backtest)
 
