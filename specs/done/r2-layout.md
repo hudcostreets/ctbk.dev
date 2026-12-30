@@ -1,5 +1,7 @@
 # Spec: R2 storage layout cleanup — consolidate under `gbfs/`
 
+**Retired (2026-12-29):** phases A.1–A.3 shipped 2026-05-12 (`96229125`, `6460f388`). The "everything under `gbfs/`" goal was dropped: pyrmts outputs live at top-level prefixes (`avail-v6/`, `smg-v1/`, `rides/`, `routes-city/`, `flows/`, …), and [`deversion-clean-slate.md`](../deversion-clean-slate.md) now governs their names. The leftovers (the `avail/agg` readers in `totals.ts` and the `gbfs/avail/agg=*` cascade) moved to [`gc-legacy-pyramids.md`](../gc-legacy-pyramids.md).
+
 > Status: **draft** (2026-05-12, v2). Settles the destination layout the
 > health page targets. Physical migration sequenced after the page lands.
 

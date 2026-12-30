@@ -1,5 +1,7 @@
 # Screenshots + README in the DVX DAG
 
+**Won't do (2026-12-29):** the self-commit and re-dispatch loop it set out to remove is gone (`4633c000`, [`www-screenshots-s3-hr.md`](www-screenshots-s3-hr.md)), and screenshots aren't git-tracked. The only value left is replacing `www.yml`'s `scrgate` md5 check with a DVX target, which would first need proof of pixel-identical renders.
+
 Status: proposed (2026-09-14).
 
 ## Motivation

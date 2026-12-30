@@ -1,5 +1,7 @@
 # Spec: Multi-Scale Time Series Library (Umbrella / Tracking Doc)
 
+**Retired (2026-12-29):** the umbrella's premise moved. Plotly is gone (charts render on pltly's SVG backend, [`pltly-svg-migration.md`](pltly-svg-migration.md)), and the multi-scale serving it called for is the pyrmts pyramid. What's left is small enough for its own spec if wanted: lifting `timeRangeParam` (`www/src/time-range`) into use-prms, and the five uPlot components onto pltly.
+
 ## Problem
 
 Across multiple projects, we keep rebuilding the same pattern:

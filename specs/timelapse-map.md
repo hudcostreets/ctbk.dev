@@ -1,6 +1,6 @@
 # Timelapse map: every station, one time bin per frame
 
-Status: in progress (2026-09-29). Backend (P0, P2 `/api/tl`, P4 full-history build + monthly extend) on branch `rides-tl`, deployed to the dev worker only; FE (P1–P3 + control-bar and mobile UX passes) on `wip-deckgl`. Neither is merged to `main`.
+Status (2026-12-29): P0–P4 are on `main` and live: the `rides-tl` / `rides-tl-fine` pyramids, `/api/tl` (`TL_PREFIX=rides-tl-fine`), `/timelapse`, `/stations?tm`, movie mode, and the monthly `rides-tl-extend` (`ci.yml`). Remaining: P5's `col` 3D preset; the `tl-stations.json` station table (`useTimelapse.ts`); the canonicalize pass and `TL_CANONICALIZED=1`; availability-state (SMG) frames; v2 per-frame arcs; a tile cache; entry points from the Home embed and the SpeedDial.
 Author: Ryan + Claude
 Builds on: `specs/unified-page-architecture.md` (deck.gl + MapLibre GL map, Stages 1–3 on `wip-deckgl`); the rides pyramid (`specs/rides-v5.md`, `configs/pyramids/rides-{start,end}.yaml`).
 

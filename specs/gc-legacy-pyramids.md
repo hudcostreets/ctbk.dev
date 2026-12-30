@@ -36,6 +36,11 @@ Remaining, after a soak:
 - Worker serve paths for old avail pyramids + FE fallbacks.
 - Needs its own inventory pass before touching anything — avail has more moving parts (tick Lambda, loader, D1 hot cache, compaction) and v6 shares some.
 
+## Also to remove (added 2026-12-29)
+
+- **`rg_manifest`**, superseded by the row-group index (`59d544d4`; [`done/rg-manifest.md`](done/rg-manifest.md)): its three D1 tables, the `manifest_*` registry ops (`gbfs/api/src/index.ts`), `rg_manifest.ts` (move `pruneRgRuns` / `storageBuffer` first: `tl.ts` imports them) and `ctbk gbfs manifest`.
+- **From [`done/r2-layout.md`](done/r2-layout.md):** the `avail/agg/{h1,d1,mo1}` readers in `gbfs/api/src/totals.ts`, the `gbfs/avail/agg=*` cascade (`gbfs/cascade/wrangler.toml` still runs it every minute), and whatever data those prefixes hold.
+
 ## Perf note (from the 2026-08-15 backtest)
 
 Current engine throughput ≈ 1M source-rows/s single-job end-to-end (6mo = 123.5M rows in 124.5s). Monthly incremental work is startup-dominated (~1-3 min Batch spinup vs ~1 min compute) — already at the practical floor. Full-history from-scratch (~10-15 min extrapolated) could hit ~2-4 min with a `-V 64`-style fan-out if bulk rebuilds (re-keys, schema changes) ever matter; one flag, not a redesign. The cascade structure (each tier derived from the finer one, fill mode proportional to new data) is already algorithmically optimal — no OoM gains available.

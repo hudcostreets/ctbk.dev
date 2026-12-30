@@ -1,5 +1,7 @@
 # Extract disky's session event logs into `oa/auth`
 
+**Done in auth (2026-12-29 check):** `oa/auth` shipped this in `33c4dde` (2026-10-24; its `specs/done/ctbk-session-logging-extraction.md`). ctbk's half is [`auth-session-log-adoption.md`](../auth-session-log-adoption.md).
+
 Requested 2026-10-20 while adding CTBK hosted movie signup. The user wants the same `/admin/sessions` functionality as disky, reused across apps. This is a handoff to the auth project; CTBK must consume the shared implementation instead of copying disky's logger into another app.
 
 ## Existing code to extract

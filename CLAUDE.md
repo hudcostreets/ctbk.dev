@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is **ctbk.dev** - a data pipeline and visualization dashboard for NYC Citi Bike trip data. The project combines:
 - Python CLI (`ctbk`) for ETL data processing 
-- Next.js web dashboard at ctbk.dev
+- Vite + React web dashboard at ctbk.dev (a Cloudflare Worker with static assets)
 - Automated data ingestion via GitHub Actions
 - DVC (Data Version Control) for data versioning with S3 backend
 
@@ -45,7 +45,7 @@ The `s3/ctbk/normalized/` directory contains two types of DVC-tracked outputs pe
 
 ### Key Directories
 - `/ctbk/` - Python package with CLI and data processing logic
-- `/www/` - Next.js frontend dashboard
+- `/www/` - Vite + React frontend dashboard
 - `/s3/` - Local mirror of S3 data structure with DVC tracking
 - `/nbs/` - Jupyter notebooks for analysis
 - `/gbfs/` - Real-time station availability subsystem (orthogonal to trips ETL)
@@ -61,12 +61,12 @@ The `s3/ctbk/normalized/` directory contains two types of DVC-tracked outputs pe
 ```bash
 pip install -e .
 ```
-This installs the `ctbk` command with CLI entry points.
+This installs the `ctbk` command (`pyproject.toml`'s `[project.scripts]`).
 
 ### Python Data Processing
 ```bash
-# Process a new month of data (using update.sh)
-./update.sh 202506
+# Process a new month of data
+ctbk update -S 202506
 
 # Generate "station-pairs-json" data, locally, for all months
 ctbk station-pairs-json create
@@ -91,12 +91,12 @@ Most `create` commands support:
 ### Frontend Development
 ```bash
 cd www/
-npm run dev         # Development server
-npm run build       # Production build
-npm run export      # Static site export
-npm run lint        # ESLint
-npm run tc          # TypeScript check
-npm run scrns       # Generate screenshots
+pnpm dev            # Development server
+pnpm build          # Production build
+pnpm lint           # ESLint
+pnpm tc             # TypeScript check
+pnpm test           # Playwright e2e
+pnpm scrns          # Generate screenshots
 ```
 
 ### Testing and Quality
@@ -104,7 +104,7 @@ npm run scrns       # Generate screenshots
 - **Workers**: each `gbfs/<worker>` vitest suite gates its deploy (`gbfs.yml`).
 - **Frontend**: Playwright e2e (`www/e2e/`) gates the www deploy (`www.yml`).
 - **Live API contract**: `ctbk gbfs api-check` (goldens in `ctbk/api_check_goldens/` for closed rides windows + invariants), daily via `api-check.yml`; after a deliberate data repair, rerun with `-u` and commit the golden diff.
-- **Linting**: Use `npm run lint` for frontend, no Python linting configured
+- **Linting**: Use `pnpm lint` for frontend, no Python linting configured
 
 ## Data Processing Details
 
@@ -145,18 +145,17 @@ which runs, in order: `norm` → `cons` → `smh -gil` / `smh -gin` → `agg` ×
 
 ### Code Style
 - Python uses Click for CLI framework
-- Frontend uses Next.js 14 with TypeScript
+- Frontend uses Vite, React and TypeScript
 - Data processing relies heavily on pandas/pyarrow
-- Visualization uses Plotly.js and Leaflet maps
+- Charts use pltly (SVG backend) and uPlot; maps use deck.gl + MapLibre (the GL map), with Leaflet on `/s/:id` and behind `?gl=0`
 
 ### Key Dependencies
 - **Python**: pandas, pyarrow, boto3, s3fs, dvc-s3, plotly, click
-- **Frontend**: Next.js, React, @mui/material, plotly.js, leaflet
+- **Frontend**: Vite, React, @mui/material, pltly, deck.gl, maplibre-gl, leaflet
 
 ### Configuration Files
-- `setup.py` - Python package with `ctbk` and `yms` CLI entry points
+- `pyproject.toml` (+ `uv.lock`) - Python package, dependencies, and the `ctbk` and `yms` CLI entry points
 - `www/package.json` - Frontend dependencies and scripts
-- `requirements.txt` - Python dependencies
 - ESLint/TypeScript configured for frontend code quality
 
 ### Data Version Control

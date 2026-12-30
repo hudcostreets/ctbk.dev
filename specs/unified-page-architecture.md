@@ -1,6 +1,6 @@
 # Unified page architecture: (station-set × time-range) → {rides, map, avail, states}
 
-Status: in progress on `wip-deckgl` (rebased onto `main` 2026-09-29): map mechanics + lens shipped; the GL map (deck.gl + MapLibre) is now the **default** on `/stations` and the Home embed, with the shared `lib/mapSelection` selection model (Leaflet via `?gl=0`)
+Status (2026-12-29): steps 1–3 and 6 are on `main` (map mechanics, the SMG default window, the lens, the GL map as default, dynamic page previews with `sel`). Remaining: step 4, the unified page itself (`/`, `/stations` and `/s/:id` are still separate routes; Home still uses the `d` date range; `/s/:id` still uses the Leaflet `StationMap`); step 5's example presets; GL leftovers (vector basemap, pies and the tile picker, the hairball of thin arcs with several sources selected). Earlier status: in progress on `wip-deckgl` (rebased onto `main` 2026-09-29): map mechanics + lens shipped; the GL map (deck.gl + MapLibre) is now the **default** on `/stations` and the Home embed, with the shared `lib/mapSelection` selection model (Leaflet via `?gl=0`)
 Author: Ryan + Claude
 Date: 2026-09-08
 
