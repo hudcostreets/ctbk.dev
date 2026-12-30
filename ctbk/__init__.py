@@ -7,7 +7,7 @@ from .stations.modes import ModesMonthJson, ModesMonthJsons
 from .stations.pair_jsons import StationPairsJson, StationPairsJsons
 
 from . import zips, import_zips, csvs, normalized, partition, consolidated, aggregated, stage_dag, tripdata_summary, update, regen
-from . import trips_per_station, trips_region_rollup, avail_agg, avail_raw_day, trips_agg, avail_v3, avail_loader_replay, station_luc, neighborhoods
+from . import trips_per_station, trips_region_rollup, avail_agg, avail_raw_day, trips_agg, avail_loader_replay, station_luc, neighborhoods
 from .pyramid_cascade import cli as _pyramid_cascade_cli  # noqa: F401 — registers CLI
 from . import gbfs_cli as _gbfs_cli  # noqa: F401 — registers `ctbk gbfs` group
 from . import ride_animation_cli as _ride_animation_cli  # noqa: F401 — registers `ctbk rides-anim`

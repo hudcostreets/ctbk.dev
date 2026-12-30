@@ -58,9 +58,9 @@ from click import option
 from utz import err
 from utz.cli import flag
 
-from ctbk.avail_v3 import R2_BUCKET, r2_client
 from ctbk.cli.base import ctbk
 from ctbk.gbfs_cli import _use_r2_rw_env
+from ctbk.pyramid_cascade.lite import R2_BUCKET, r2_client
 from ctbk.r2_keys import content_key
 from ctbk.station_changes import LOCAL_PATH as CHANGES_PATH, Tracker, dumps, new_events, notice
 

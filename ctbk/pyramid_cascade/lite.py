@@ -1,12 +1,12 @@
-"""Dependency-light pieces shared by the Lambda executor and the heavy
-laptop/`e` paths (`materialize.py`, `avail_v3.py`).
+"""Dependency-light pieces shared by the Lambda executor and the laptop
+CLIs (`station_luc.py`, `avail_loader_replay.py`, `ctbk gbfs`).
 
-The AWS Lambda bundle (see `gbfs/lambda/`) ships a trimmed `ctbk`
-package — `pyramid_cascade` + an empty `__init__` — with pyarrow in the
-zip and no pandas/polars/click. Anything the Lambda import path touches
-must therefore avoid those; this module is the polars/click-free home
-for the definitions `lambda_exec` needs from `materialize` and
-`avail_v3` (which both re-import from here — single source of truth).
+The AWS Lambda image (see `gbfs/lambda/`) ships a trimmed `ctbk`
+package: a few `pyramid_cascade` modules (`deploy-image.py`'s
+`CTBK_MODULES`) + an empty `__init__`. Anything the Lambda import path
+touches must therefore import nothing else from `ctbk` (no `ctbk.cli`
+command registration); this module is that path's home for the R2
+client, genesis constants and result types (single source of truth).
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import boto3
+from botocore.exceptions import ClientError
 from pyrmts import ExpectedShard
 from pyrmts.axis import parse_duration
 
@@ -57,6 +58,17 @@ def r2_client():
     else:
         sess = boto3.Session(profile_name='cf', region_name='auto')
     return sess.client('s3', endpoint_url=r2_endpoint())
+
+
+def r2_head(cli, key: str) -> dict | None:
+    """`head_object` response for `key` in the ctbk bucket, or None if absent."""
+    try:
+        return cli.head_object(Bucket=R2_BUCKET, Key=key)
+    except ClientError as e:
+        code = e.response.get('Error', {}).get('Code', '')
+        if code in ('404', 'NoSuchKey'):
+            return None
+        raise
 
 
 @dataclass

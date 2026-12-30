@@ -1,13 +1,11 @@
 """`ctbk gbfs …` — operational tooling for the GBFS pipeline.
 
-Subcommands wrap the recurring wrangler-d1-then-parse and cascade-tick-
-then-parse patterns that used to live as inline heredocs in each
-diagnostic session. See `~/c/hccs/ctbk` audit note (2026-07).
+Subcommands wrap the recurring wrangler-d1-then-parse patterns that
+used to live as inline heredocs in each diagnostic session. See
+`~/c/hccs/ctbk` audit note (2026-07).
 
 Groups (subcommands add here as they're needed):
 - `ctbk gbfs d1 shards` — pyramid_shards summary (tier × shard_dur).
-- `ctbk gbfs cascade tick <t>` — trigger dev/prod `/avail3?t=…` and
-  tabulate the WriteResult breakdown.
 """
 from __future__ import annotations
 
@@ -35,8 +33,8 @@ from ctbk.cli.base import ctbk
 DEFAULT_WRANGLER_CWD = Path(__file__).resolve().parent.parent / 'gbfs' / 'api'
 DEFAULT_DB = 'ctbk-gbfs'
 
-# Ladder order for tier sort (finest → coarsest). Matches the avail-v3
-# pyramid config; anything unknown sorts last, alphabetically.
+# Ladder order for tier sort (finest → coarsest). Matches the avail
+# pyramid configs; anything unknown sorts last, alphabetically.
 TIER_ORDER = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '3h', '6h', '12h', '1d', '3d', '7d']
 
 # Duration → minutes for shard_dur ordering within a tier row group.
@@ -92,7 +90,7 @@ def _wrangler_d1_sets(sql: str, *, db: str, wrangler_cwd: Path) -> list[dict]:
 	return data
 
 
-@ctbk.group('gbfs', help='GBFS pipeline ops: D1 queries, cascade ticks, R2 checks, health.')
+@ctbk.group('gbfs', help='GBFS pipeline ops: D1 queries, R2 checks, the avail tick Lambda, engine builds, health.')
 def gbfs() -> None:
 	pass
 
@@ -315,207 +313,11 @@ def gbfs_rgi_status(env_name: str) -> None:
 		print(f'{row["prefix"]}: {row["files"]} shards, {row["row_groups"]} row groups')
 
 
-# ─── cascade tick ───────────────────────────────────────────────────
-
-# Env → worker URL. Dev is used constantly for smoke tests; prod
-# rarely gets curl-triggered but the endpoint exists.
-ENV_URLS = {
-	'dev':  'https://ctbk-gbfs-cascade-dev.hccs-ctbk.workers.dev',
-	'prod': 'https://ctbk-gbfs-cascade.hccs-ctbk.workers.dev',
-}
-
-
-@gbfs.group('cascade', help='Cascade worker: trigger ticks, inspect writes.')
-def gbfs_cascade() -> None:
-	pass
-
-
-@gbfs_cascade.command('tick', help='Trigger `/avail3?t=<t>` on the dev (or prod) cascade worker, tabulate WriteResult per rung.')
-@argument('tick_time', metavar='TICK_TIME')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='dev', show_default=True)
-@option('-t', '--tier', 'tiers', multiple=True, help='Restrict to one or more tiers (repeatable, or comma-separated).')
-@option('-d', '--shard-dur', 'shard_durs', multiple=True, help='Restrict to one or more shard_durs (repeatable, or comma-separated).')
-@option('-u', '--url', 'base_url', default=None, help='Override the worker URL (default: per --env).')
-@option('-l', '--list-all', 'list_all', is_flag=True, help='Show every result line-by-line (status, key, inputs). Supersedes -w.')
-@option('-w', '--wrote-detail', is_flag=True, help='Show one line per `wrote` rung (default: only status counts).')
-@option('-n', '--dry-run', 'dry_run', is_flag=True, help='Compute rungs + HEAD-check keys, but do not write. Useful for measuring what a tick WOULD do.')
-def gbfs_cascade_tick(
-	tick_time: str,
-	env_name: str,
-	tiers: tuple[str, ...],
-	shard_durs: tuple[str, ...],
-	base_url: str | None,
-	list_all: bool,
-	wrote_detail: bool,
-	dry_run: bool,
-) -> None:
-	secret = os.environ.get('COMPACTOR_SECRET')
-	if not secret:
-		raise click.ClickException('COMPACTOR_SECRET not set in env (source .envrc or export it).')
-	url_base = base_url or ENV_URLS[env_name]
-	# Flatten repeated + comma-separated values.
-	def _flat(vs: tuple[str, ...]) -> list[str]:
-		out: list[str] = []
-		for v in vs:
-			out.extend(x.strip() for x in v.split(',') if x.strip())
-		return out
-	params = [f't={tick_time}']
-	tier_list = _flat(tiers)
-	if tier_list:
-		params.append('tiers=' + ','.join(tier_list))
-	sd_list = _flat(shard_durs)
-	if sd_list:
-		params.append('shardDurs=' + ','.join(sd_list))
-	if dry_run:
-		params.append('dryRun=1')
-	url = f'{url_base}/avail3?{"&".join(params)}'
-	# Cloudflare edge rejects the default Python-urllib UA with error 1010;
-	# a plain browser-ish UA passes.
-	req = _urlrequest.Request(url, headers={
-		'x-compactor-secret': secret,
-		'user-agent': 'ctbk-gbfs-cli/1.0',
-	})
-	try:
-		with _urlrequest.urlopen(req, timeout=180) as resp:
-			body = resp.read().decode()
-	except HTTPError as e:
-		body = e.read().decode(errors='replace')
-		raise click.ClickException(f'HTTP {e.code}: {body[:200]}')
-	except URLError as e:
-		raise click.ClickException(f'network error: {e}')
-	# The worker returns either JSON on success or plain text on
-	# Cloudflare-edge errors (`error code: 1102` for OOM, etc.).
-	try:
-		obj = json.loads(body)
-	except json.JSONDecodeError:
-		raise click.ClickException(f'non-JSON response (worker died?): {body.strip()[:300]}')
-	results = obj.get('results', [])
-	counts = Counter(r['status'] for r in results)
-	total = len(results)
-	# Post-Phase-C: report includes `totalMissing` (min-cover gap count)
-	# and `stoppedReason` ('time' | 'ops') when the tick bailed early.
-	tm = obj.get('totalMissing')
-	stopped = obj.get('stoppedReason')
-	extra = ''
-	if tm is not None and tm > total:
-		extra += f'  (missing={tm})'
-	if stopped:
-		extra += f'  (stopped={stopped})'
-	print(f'tick={obj.get("tickTime", tick_time)}  ({env_name})  rungs={total}{extra}')
-	# Order: canonical → surprising last.
-	preferred_order = ['wrote', 'exists', 'too_large', 'no_inputs', 'empty']
-	seen: set[str] = set()
-	for k in preferred_order:
-		if k in counts:
-			print(f'  {k:>10}: {counts[k]}')
-			seen.add(k)
-	for k in sorted(counts):
-		if k not in seen:
-			print(f'  {k:>10}: {counts[k]}')
-	# Detail rows
-	def _tag(r: dict) -> str:
-		parts = r['key'].split('/')
-		return f'{parts[1]}@{parts[2]}/{parts[3].removesuffix(".parquet")}' if len(parts) >= 4 else r['key']
-	if list_all:
-		# Show every result with inputs + payload (rows/bytes on `wrote`,
-		# est on `too_large`, plain for `exists`/`no_inputs`/`empty`).
-		for r in results:
-			extras = []
-			if r.get('inputsPresent') is not None or r.get('inputsExpected') is not None:
-				extras.append(f"inputs={r.get('inputsPresent', '?')}/{r.get('inputsExpected', '?')}")
-			if r.get('rows') is not None:
-				extras.append(f"rows={r['rows']}")
-			if r.get('bytes') is not None:
-				extras.append(f"bytes={r['bytes']}")
-			if r.get('estimatedRows') is not None:
-				extras.append(f"est={r['estimatedRows']}")
-			suffix = ('  ' + ' '.join(extras)) if extras else ''
-			print(f"  {r['status']:>10} /{_tag(r)}{suffix}")
-	else:
-		if wrote_detail:
-			for r in results:
-				if r['status'] == 'wrote':
-					print(f'  wrote /{_tag(r)}  rows={r.get("rows", "?")}  bytes={r.get("bytes", "?")}')
-		# Always show too_large + no_inputs details (diagnostic-relevant).
-		for r in results:
-			if r['status'] == 'too_large':
-				print(f'  too_large /{_tag(r)}  est={r.get("estimatedRows", "?")}  inputs={r.get("inputsPresent", "?")}/{r.get("inputsExpected", "?")}')
-
-
-@gbfs_cascade.command('gc', help='GC sweep: delete registered shards superseded by a min-cover parent past the grace window.')
-@option('-t', '--now', 'now_ts', default=None, help='Reference time (ISO); default = wall clock now.')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='dev', show_default=True)
-@option('-T', '--tier', 'tiers', multiple=True, help='Restrict to a tier (repeatable / comma-separated).')
-@option('-g', '--grace-minutes', 'grace_minutes', type=int, default=None, help='Skip shards whose period_end + this > now. Default 15.')
-@option('-u', '--url', 'base_url', default=None, help='Override the worker URL.')
-@option('-n', '--dry-run', 'dry_run', is_flag=True, help='Report eligible + would-delete, no R2/D1 mutations.')
-@option('-d', '--deleted-detail', 'deleted_detail', is_flag=True, help='Print one line per deleted shard.')
-def gbfs_cascade_gc(
-	now_ts: str | None,
-	env_name: str,
-	tiers: tuple[str, ...],
-	grace_minutes: int | None,
-	base_url: str | None,
-	dry_run: bool,
-	deleted_detail: bool,
-) -> None:
-	secret = os.environ.get('COMPACTOR_SECRET')
-	if not secret:
-		raise click.ClickException('COMPACTOR_SECRET not set in env.')
-	url_base = base_url or ENV_URLS[env_name]
-	def _flat(vs: tuple[str, ...]) -> list[str]:
-		out: list[str] = []
-		for v in vs:
-			out.extend(x.strip() for x in v.split(',') if x.strip())
-		return out
-	params: list[str] = []
-	if now_ts:
-		params.append(f't={now_ts}')
-	tier_list = _flat(tiers)
-	if tier_list:
-		params.append('tiers=' + ','.join(tier_list))
-	if grace_minutes is not None:
-		params.append(f'graceMinutes={grace_minutes}')
-	if dry_run:
-		params.append('dryRun=1')
-	url = f'{url_base}/avail3-gc?{"&".join(params)}' if params else f'{url_base}/avail3-gc'
-	req = _urlrequest.Request(url, headers={
-		'x-compactor-secret': secret,
-		'user-agent': 'ctbk-gbfs-cli/1.0',
-	})
-	try:
-		with _urlrequest.urlopen(req, timeout=180) as resp:
-			body = resp.read().decode()
-	except HTTPError as e:
-		body = e.read().decode(errors='replace')
-		raise click.ClickException(f'HTTP {e.code}: {body[:200]}')
-	except URLError as e:
-		raise click.ClickException(f'network error: {e}')
-	try:
-		obj = json.loads(body)
-	except json.JSONDecodeError:
-		raise click.ClickException(f'non-JSON response (worker died?): {body.strip()[:300]}')
-	total = obj.get('totalEligible', 0)
-	deleted = obj.get('deleted', [])
-	skipped = obj.get('skipped', [])
-	stopped = obj.get('stoppedReason')
-	stats = obj.get('stats', {})
-	extra = ''
-	if stopped:
-		extra += f'  (stopped={stopped})'
-	print(f'gc t={obj.get("now")}  ({env_name})  eligible={total}  deleted={len(deleted)}  skipped={len(skipped)}{extra}')
-	for k, v in sorted(stats.items()):
-		print(f'  {k:>18}: {v}')
-	if deleted_detail:
-		for d in deleted:
-			print(f'  deleted /{d["tier"]}@{d["shardDur"]}  key={d["key"]}')
-
-
 # ─── R2 subgroup ────────────────────────────────────────────────────────
 #
 # Wraps the recurring `aws s3 ls --endpoint-url https://<acct>.r2...`
 # pattern with .envrc-sourced creds. Avoids re-typing the AWS env vars
-# and endpoint construction every time we poke at R2 during cascade
+# and endpoint construction every time we poke at R2 during pyramid
 # debugging. Uses boto3 directly rather than shelling to `aws` so we can
 # format / filter output without spawning a subprocess per call.
 
@@ -1026,13 +828,12 @@ def gbfs_lambda_logs(show_all: bool, function_name: str, minutes: int) -> None:
 				print(f'{ts} {msg[:160]}')
 
 
-# ─── Cross-pyramid API parity + latency (avail-v5 cutover) ─────────────
+# ─── api worker checks ─────────────────────────────────────────────────
 
 API_URLS = {
 	'dev': 'https://ctbk-gbfs-api-dev.hccs-ctbk.workers.dev',
 	'prod': 'https://ctbk-gbfs-api.hccs-ctbk.workers.dev',
 }
-AVAIL_METRIC_NAMES = ('bikes', 'ebikes', 'docks', 'disabled', 'pending')
 
 
 @gbfs.command('api-check', help='Contract checks of the live api worker against real data: goldens for closed rides windows + invariants (latest consolidated month covered at every fine rides tier, final bin of half-open ranges, canonical == raw totals, `/cells` == plain, plausible avail/smg/stations). Exits 1 on any failure. `ctbk/api_check.py`.')
@@ -1135,121 +936,6 @@ def gbfs_api_compare(
 		)
 	if differ:
 		raise click.ClickException(f'{differ}/{len(todo)} paths\' bodies differ')
-
-
-@gbfs.command('parity', help='API-level parity + latency: query the baseline (`avail`) and candidate (`avail-v5`) pyramids over a station + coarse-cell matrix, compare series values, report timings. Station mapping: v3 `cells=<LUC L15 cell>` ≡ v5 `cells=s:<short_name>`. `-B` adds v5 bbox-exactness cases (bbox rollup ≡ rollup of its stations\' identity keys).')
-@option('-B', '--bbox', 'bboxes', multiple=True, help='v5 bbox exactness case, `minLat,minLng,maxLat,maxLng` (repeatable) [default: one Bay Ridge box].')
-@option('-b', '--bin-budget', type=int, default=24, show_default=True, help='Bins per query.')
-@option('-c', '--cell', 'coarse_cells', multiple=True, help='Coarse vocab cell to compare on both pyramids (repeatable) [default: 3 built-ins].')
-@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='dev', show_default=True)
-@option('-n', '--num-stations', type=int, default=8, show_default=True, help='Deterministic sample size from the station registry.')
-@option('-r', '--range', 'range_', default=None, help='`FROM/TO` UTC ISO [default: the last closed UTC day].')
-@option('-R', '--reducer', default='mean', show_default=True)
-@option('-t', '--tolerance', type=float, default=1e-9, show_default=True, help='Max abs value diff treated as equal.')
-def gbfs_parity(
-	bboxes: tuple[str, ...],
-	bin_budget: int,
-	coarse_cells: tuple[str, ...],
-	env_name: str,
-	num_stations: int,
-	range_: str | None,
-	reducer: str,
-	tolerance: float,
-) -> None:
-	import random
-	import time as _time
-	base = API_URLS[env_name]
-	if range_:
-		from_s, _, to_s = range_.partition('/')
-	else:
-		day = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y-%m-%d')
-		from_s, to_s = f'{day}T00:00:00Z', (datetime.fromisoformat(day) + timedelta(days=1)).strftime('%Y-%m-%dT00:00:00Z')
-
-	def q(pyramid: str, cells: str | None, bbox: str | None = None) -> tuple[dict[int, dict[str, float]], float]:
-		from urllib.parse import quote
-		# Identity keys embed raw short_names (spaces, `&`, …) — must be
-		# percent-encoded or urllib rejects the URL outright.
-		sel = f'cells={quote(cells, safe=",:._-")}' if cells is not None else f'bbox={bbox}'
-		# `cb=`: /api/avail-v3 responses are CF-cached 24h immutable — every
-		# probe must cache-bust or it compares stale entries.
-		url = (f'{base}/api/avail-v3?from={from_s}&to={to_s}&bin_budget={bin_budget}'
-			   f'&reducer={reducer}&{sel}&cb={random.randrange(1 << 30)}'
-			   + (f'&pyramid={pyramid}' if pyramid != 'avail' else ''))
-		t0 = _time.time()
-		req = _urlrequest.Request(url, headers={'User-Agent': 'ctbk-parity/1.0'})
-		with _urlrequest.urlopen(req, timeout=60) as resp:
-			body = json.loads(resp.read())
-		wall = _time.time() - t0
-		out: dict[int, dict[str, float]] = {}
-		for rec in body.get('records', []):
-			out[rec['dt']] = {m: rec.get(m) for m in AVAIL_METRIC_NAMES}
-		return out, wall
-
-	def diff(a: dict, b: dict) -> tuple[int, float, int]:
-		"""(mismatched values, max abs diff, bins only on one side)."""
-		mism, mx = 0, 0.0
-		for dt in a.keys() & b.keys():
-			for m in AVAIL_METRIC_NAMES:
-				va, vb = a[dt][m], b[dt][m]
-				if va is None or vb is None:
-					if va != vb:
-						mism += 1
-					continue
-				d = abs(va - vb)
-				mx = max(mx, d)
-				if d > tolerance:
-					mism += 1
-		return mism, mx, len(a.keys() ^ b.keys())
-
-	client, bucket = _r2_client()
-	luc = json.loads(client.get_object(Bucket=bucket, Key='station-luc.json')['Body'].read())  # type: ignore[attr-defined]
-	active = sorted(sn for sn, e in luc['by_short_name'].items() if e.get('active'))
-	step = max(1, len(active) // num_stations)
-	sample = active[::step][:num_stations]
-
-	walls: dict[str, list[float]] = {'avail': [], 'avail-v5': []}
-	failures = 0
-	print(f'range {from_s}/{to_s} · {len(sample)} stations · reducer={reducer} · env={env_name}')
-	for sn in sample:
-		cell = luc['by_short_name'][sn]['cell']
-		a, wa = q('avail', cell)
-		b, wb = q('avail-v5', f's:{sn}')
-		walls['avail'].append(wa)
-		walls['avail-v5'].append(wb)
-		mism, mx, lonely = diff(a, b)
-		ok = mism == 0 and lonely == 0
-		failures += 0 if ok else 1
-		print(f'  {"✓" if ok else "✗"} s:{sn:<10} bins {len(a)}/{len(b)}  mismatches {mism}  maxΔ {mx:.2e}  lonely {lonely}  ({wa:.2f}s vs {wb:.2f}s)')
-	for bb in bboxes or ('40.60,-74.05,40.62,-74.02',):
-		# v5 bbox exactness: the bbox's vocab cover must serve exactly the
-		# union of its stations' identity rows (cell rows ≡ Σ member
-		# stations by construction — same monoid).
-		mn_lat, mn_lng, mx_lat, mx_lng = (float(x) for x in bb.split(','))
-		wanted = sorted(
-			sn for sn, e in luc['by_short_name'].items()
-			if mn_lat <= e['lat'] <= mx_lat and mn_lng <= e['lng'] <= mx_lng
-		)
-		a, wa = q('avail-v5', None, bbox=bb)
-		b, wb = q('avail-v5', ','.join(f's:{sn}' for sn in wanted))
-		walls['avail-v5'] += [wa, wb]
-		mism, mx, lonely = diff(a, b)
-		ok = mism == 0 and lonely == 0
-		failures += 0 if ok else 1
-		print(f'  {"✓" if ok else "✗"} bbox {bb} ({len(wanted)} stations)  bins {len(a)}/{len(b)}  mismatches {mism}  maxΔ {mx:.2e}  lonely {lonely}  ({wa:.2f}s vs {wb:.2f}s)')
-	for cell in coarse_cells or ('89c2454', '89c245', '89c25c4'):
-		a, wa = q('avail', cell)
-		b, wb = q('avail-v5', cell)
-		walls['avail'].append(wa)
-		walls['avail-v5'].append(wb)
-		mism, mx, lonely = diff(a, b)
-		ok = mism == 0 and lonely == 0
-		failures += 0 if ok else 1
-		print(f'  {"✓" if ok else "✗"} cell {cell:<8} bins {len(a)}/{len(b)}  mismatches {mism}  maxΔ {mx:.2e}  lonely {lonely}  ({wa:.2f}s vs {wb:.2f}s)')
-	for name, ws in walls.items():
-		ws = sorted(ws)
-		p50, p95 = ws[len(ws) // 2], ws[min(len(ws) - 1, int(len(ws) * 0.95))]
-		print(f'latency {name}: p50 {p50:.2f}s  p95 {p95:.2f}s  n={len(ws)}')
-	sys.exit(1 if failures else 0)
 
 
 @gbfs.command('rides-rekey-check', help='Validation gate for a rides rebuild (`specs/rides-rekey.md`, `specs/station-id-trailing-zero.md`): candidate `/api/rides` (raw-id + materialized `c:` rows) vs a baseline route, monthly `count` series per anchor. Unmerged stations and bboxes must match exactly (with -x, stations the repair touches are reported as expected diffs and bboxes are informational — whole-system equality is `rides-totals-diff`\'s); merged clusters must equal the sum of their members\' `?raw=1` rows.')
