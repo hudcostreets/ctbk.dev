@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -535,6 +535,100 @@ def gbfs_r2_ls(
 		if show_size:
 			cols.append(f'{sz:>12}')
 		print('  '.join([*cols, k]))
+
+
+def du_prefix(key: str, depth: int) -> str:
+	"""`key`'s first `depth` path segments, with a trailing `/`; a key with
+	no more than `depth` segments is its own group."""
+	parts = key.split('/')
+	return key if len(parts) <= depth else '/'.join(parts[:depth]) + '/'
+
+
+def du_tally(
+	objs: Iterable[tuple[str, int, datetime]],
+	depth: int,
+	since: datetime | None,
+) -> dict[str, list[int]]:
+	"""Group `(key, size, uploaded)` by `du_prefix`: `prefix → [n, bytes,
+	n_since, bytes_since]`, the last two counting objects uploaded at or
+	after `since`."""
+	tally: dict[str, list[int]] = {}
+	for key, size, at in objs:
+		t = tally.setdefault(du_prefix(key, depth), [0, 0, 0, 0])
+		t[0] += 1
+		t[1] += size
+		if since is not None and at >= since:
+			t[2] += 1
+			t[3] += size
+	return tally
+
+
+def du_merge(tallies: Iterable[dict[str, list[int]]]) -> list[tuple[str, int, int, int, int]]:
+	"""Sum per-prefix tallies into `(prefix, n, bytes, n_since, bytes_since)`
+	rows, most recently uploaded bytes first, then most bytes, then prefix."""
+	merged: dict[str, list[int]] = {}
+	for tally in tallies:
+		for prefix, t in tally.items():
+			m = merged.setdefault(prefix, [0, 0, 0, 0])
+			for i, v in enumerate(t):
+				m[i] += v
+	rows = [(prefix, *m) for prefix, m in merged.items()]
+	return sorted(rows, key=lambda r: (-r[4], -r[2], r[0]))
+
+
+@gbfs_r2.command('du', help=(
+	'Objects and bytes under PREFIX, grouped by the first -d key segments. '
+	'With -S, also the objects uploaded since then that are still stored, and '
+	'their bytes per day (deletes of older objects are not netted out).'
+))
+@option('-d', '--depth', type=int, default=2, show_default=True, help='Group keys by this many leading `/`-separated segments.')
+@option('-H', '--human', is_flag=True, help='Print sizes as KiB/MiB/GiB.')
+@option('-j', '--jobs', type=int, default=16, show_default=True, help='List this many top-level prefixes at once.')
+@option('-S', '--since', 'since_str', default=None, help='Also count objects uploaded at or after this UTC date (YYYY-MM-DD).')
+@argument('prefix', metavar='[PREFIX]', default='', required=False)
+def gbfs_r2_du(
+	depth: int,
+	human: bool,
+	jobs: int,
+	since_str: str | None,
+	prefix: str,
+) -> None:
+	from concurrent.futures import ThreadPoolExecutor
+	from threading import Lock
+	from utz.size import iec
+	since = datetime.strptime(since_str, '%Y-%m-%d').replace(tzinfo=timezone.utc) if since_str else None
+	client, bucket = _r2_client()
+	top = client.list_objects_v2(Bucket=bucket, Prefix=prefix, Delimiter='/')  # type: ignore[attr-defined]
+	if top.get('IsTruncated'):
+		raise click.ClickException(f'more than 1000 entries directly under {prefix!r}; pass a deeper PREFIX')
+	subs = [p['Prefix'] for p in top.get('CommonPrefixes') or []]
+	loose = [(c['Key'], int(c['Size']), c['LastModified']) for c in top.get('Contents') or []]
+	pages = [0]
+	lock = Lock()
+
+	def tally_under(sub: str) -> dict[str, list[int]]:
+		def objs():
+			for page in client.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=sub):  # type: ignore[attr-defined]
+				with lock:
+					pages[0] += 1
+					if pages[0] % 200 == 0:
+						err(f'{pages[0]} list pages')
+				for c in page.get('Contents') or []:
+					yield c['Key'], int(c['Size']), c['LastModified']
+		return du_tally(objs(), depth, since)
+
+	with ThreadPoolExecutor(max_workers=jobs) as pool:
+		tallies = list(pool.map(tally_under, subs))
+	rows = du_merge([du_tally(loose, depth, since), *tallies])
+	err(f'{pages[0]} list pages, {sum(r[1] for r in rows)} objects')
+	days = (datetime.now(timezone.utc) - since).total_seconds() / 86400 if since else None
+	fmt = (lambda b: iec(b)) if human else str
+	err('\t'.join(['prefix', 'n', 'bytes', *(['n_since', 'bytes_since', 'bytes_per_day'] if days else [])]))
+	for p, n, b, n_since, b_since in rows:
+		cols = [p, str(n), fmt(b)]
+		if days:
+			cols += [str(n_since), fmt(b_since), fmt(round(b_since / days))]
+		print('\t'.join(cols))
 
 
 @gbfs_r2.command('cp', help='Server-side copy KEY to DEST key (same bucket). With -r, KEY/DEST are prefixes: copy every key under KEY to the same suffix under DEST.')
