@@ -27,7 +27,7 @@ export interface StationTripsRow {
 // Module-level cache — same station page across navigations hits this.
 const rowsCache = new Map<string, Promise<StationTripsRow[]>>()
 
-// ─── rides-v5 source ───────────────────────────────────────────────────
+// ─── rides source ──────────────────────────────────────────────────────
 
 interface LucDenorm {
   by_short_name: Record<string, { lat: number; lng: number; cell: string; level: number }>
@@ -43,7 +43,7 @@ function loadLuc(): Promise<LucDenorm> {
   return lucPromise
 }
 
-interface RidesV5Record {
+interface RidesRecord {
   dt: number
   gender: string
   user_type: string
@@ -87,7 +87,7 @@ async function fetchV5Rows(shortName: string): Promise<StationTripsRow[]> {
     url.searchParams.set('bin_budget', String(V5_BIN_BUDGET))
     const res = await fetch(url.toString())
     if (!res.ok) throw new Error(`rides [${anchor}]: HTTP ${res.status}`)
-    const data = await res.json() as { records: RidesV5Record[] }
+    const data = await res.json() as { records: RidesRecord[] }
     return data.records.map((r): StationTripsRow => {
       const d = new Date(r.dt)
       return {

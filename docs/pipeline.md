@@ -5,9 +5,9 @@ This document describes the data pipeline stages and their dependencies.
 > **Current serving (2026-08):** the trips ETL below produces content-addressed
 > outputs in the DVX cache (`s3://ctbk/.dvc/files/md5/…`, migrating to R2 behind
 > `data.ctbk.dev`). On top of them, the **pyrmts rollup-pyramid** serves every
-> rides chart (homepage + `/s/:slug`) via the CF api worker (`/api/rides-v5` prod,
-> `/api/rides-v3` per-station) — it superseded the `ymrgtb_cd.json` / per-station-JSON
-> flow, which survives only as a `?tsrc=legacy` fallback. See `specs/rides-v5.md`.
+> rides chart (homepage + `/s/:slug`) via the CF api worker (`/api/rides`) — it
+> superseded the `ymrgtb_cd.json` / per-station-JSON flow, which survives only as a
+> `?tsrc=legacy` fallback. See `specs/rides-v5.md`.
 > The `csv` extract stage is **orphaned**: `norm` reads `s3://tripdata` zips directly.
 
 ## Pipeline Stages
@@ -91,7 +91,7 @@ Consumed by `StationDetail`'s availability chart (`uPlot`) via `useStationRange`
 
 See `specs/multiscale-timeseries-backend.md` for the rollup-pyramid design
 (minute → 5-min → hour → day → month tiers for both trips and availability). The **rides**
-pyramid is shipped in prod (`/api/rides-v5`); the **availability** pyramid is being brought
+pyramid is shipped in prod (`/api/rides`); the **availability** pyramid is being brought
 up alongside the R2-only migration (`avail/n1/...` + `avail/agg/{tier}/...`).
 
 ## Dependency Graph

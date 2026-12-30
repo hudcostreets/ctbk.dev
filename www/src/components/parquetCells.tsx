@@ -204,7 +204,7 @@ type Stat = 'n' | 'sum' | 'sumsq'
 
 /** Pyramid metric columns come in triples: `<base>_n` (observations),
  *  `<base>_sum`, `<base>_sumsq`. Both `_sumsq` and `_sum_sq` spellings
- *  are in the wild (rides-v5 vs. the older avail aggregates). */
+ *  are in the wild (rides pyramids vs. the older avail aggregates). */
 function parseMetric(name: string): { base: string; stat: Stat } | null {
   let m = /^(.+)_(?:sumsq|sum_sq)$/.exec(name)
   if (m) return { base: m[1], stat: 'sumsq' }

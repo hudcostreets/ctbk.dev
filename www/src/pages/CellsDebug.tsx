@@ -336,7 +336,7 @@ export default function CellsDebug() {
     if (vocabQ.data) {
       // Exact-selection wanted: the cover must resolve to precisely the
       // chosen stations — what the API would be handed for this set.
-      // Positive-only = what rides-v5 serving can express (`cells=` is an
+      // Positive-only = what rides serving can express (`cells=` is an
       // include-list). The ± variant shows what an exclude param would buy:
       // sibling groups collapse to "parent minus blockers".
       const wanted = [...selected].map((id) => `s:${id}`).filter((k) => vocabQ.data!.leafKeys.has(k))

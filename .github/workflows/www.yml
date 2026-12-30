@@ -2,7 +2,7 @@ name: Deploy ctbk.dev
 # Prod deploys from `main` (dev.ctbk.dev from `dev`) whenever a push touches
 # the site's inputs — the paths below. The monthly pipeline's own commits
 # (author `GitHub Actions`) are skipped: it pushes mid-run, before
-# `Extend rides-v5`, and a deploy then would screenshot the previous month
+# `Extend rides`, and a deploy then would screenshot the previous month
 # yet record the new data clock (so never regen). `ci.yml` instead
 # dispatches this once at its end. `www` is no longer a trigger — just a
 # marker of what's live, advanced after each successful prod deploy.

@@ -14,7 +14,7 @@ import { D1ShardIndex } from 'pyrmts-cfw';
 import { RowsRead, type QueryRows } from 'tk-cfw';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TIERS, AVAIL_GENESIS } from './avail_geo';
-import { V5_TIERS, RIDES_GENESIS } from './rides_v1';
+import { RIDES_TIERS, RIDES_GENESIS } from './rides_v1';
 import { getHealthSnapshot, HEALTH_SNAPSHOT_KEY, type HealthSnapshot } from './health';
 import worker, { TICK_BUDGET } from './index';
 
@@ -147,7 +147,7 @@ const AVAIL_EXTRA_ROWS = 20_000;
 type Expected = ReturnType<typeof listExpectedShards>[number];
 
 function expectedCover(prefix: string, rides: boolean, now: number): Expected[] {
-	const pyr = { tiers: rides ? V5_TIERS : TIERS, keyTemplate: `${prefix}{tier}/{shard}/{period}.parquet` } as unknown as Pyramid;
+	const pyr = { tiers: rides ? RIDES_TIERS : TIERS, keyTemplate: `${prefix}{tier}/{shard}/{period}.parquet` } as unknown as Pyramid;
 	return listExpectedShards(pyr, { from: rides ? RIDES_GENESIS : AVAIL_GENESIS, to: new Date(now) });
 }
 

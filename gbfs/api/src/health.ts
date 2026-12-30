@@ -645,12 +645,12 @@ export async function getPyramidsHealth(db: D1Database, r2?: HealthR2): Promise<
 	}
 
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
-	const { V5_TIERS, RIDES_GENESIS } = await import('./rides_v1');
+	const { RIDES_TIERS, RIDES_GENESIS } = await import('./rides_v1');
 	const out: PyramidsHealth = [];
 	for (const { name, keyPrefix, rides } of healthPyramids()) {
 		const cover = await pyramidCover(
 			db, name, keyPrefix, shardCol,
-			rides ? V5_TIERS : TIERS, rides ? RIDES_GENESIS : AVAIL_GENESIS,
+			rides ? RIDES_TIERS : TIERS, rides ? RIDES_GENESIS : AVAIL_GENESIS,
 		);
 		if (!cover) continue;
 		if (r2) await annotateSegmentBytes(r2, keyPrefix, cover);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedShard } from 'pyrmts';
 import { planGeoQueryFromInventory } from 'pyrmts-geo';
-import { RIDES, ridesV5Pyramid, V5_TIERS } from './rides_v1';
+import { RIDES, ridesPyramid } from './rides_v1';
 
 /** The live `rides-start` `1mo`-tier inventory (D1 `pyramid_shards`,
  *  2026-09-26): one closed 16y/8y/2y shard per era + per-month shards for
@@ -22,7 +22,7 @@ const INVENTORY: RecordedShard[] = [
 	row('1mo', '2026-03-01', '2026-04-01', 'rides/start/1mo/1mo/2026-03.a3610fb5903c.parquet'),
 ];
 
-const pyramid = ridesV5Pyramid({} as R2Bucket, RIDES, 'start', false);
+const pyramid = ridesPyramid({} as R2Bucket, RIDES, 'start', false);
 
 /** Plan a `bin=1mo` query over `[from, to)`; return the covered span and
  *  the number of monthly bins it yields. */

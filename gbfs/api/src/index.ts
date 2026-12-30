@@ -1231,7 +1231,7 @@ const slotKey = (tier: string, shardDur: string, periodStart: number) => `${tier
  *  month) is HEADed once an hour, not every minute. */
 async function reconcileRegistry(env: Env, hourly: boolean): Promise<void> {
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
-	const { V5_TIERS, RIDES_GENESIS } = await import('./rides_v1');
+	const { RIDES_TIERS, RIDES_GENESIS } = await import('./rides_v1');
 	const now = new Date();
 	const due = now.getTime();
 	for (const { name: pyramid, prefix, rides, everyMinute } of reconcilePyramids()) {
@@ -1239,7 +1239,7 @@ async function reconcileRegistry(env: Env, hourly: boolean): Promise<void> {
 		// listExpectedShards only reads `.tiers` and `.keyTemplate` (same
 		// stub-cast as health.ts's pyramidCover).
 		const pyr = {
-			tiers: rides ? V5_TIERS : TIERS,
+			tiers: rides ? RIDES_TIERS : TIERS,
 			keyTemplate: `${prefix}{tier}/{shard}/{period}.parquet`,
 		} as unknown as Pyramid;
 		const expected = listExpectedShards(pyr, { from: rides ? RIDES_GENESIS : AVAIL_GENESIS, to: now })
@@ -1509,7 +1509,7 @@ const handlers = {
 		// /api/avail-v3[/cells] — pyrmts-geo serving (avail-v3/<tier> paths,
 		// unified min-cover ladder, S2-keyed at levels 10..15; inventory-
 		// driven planning). Supports `cells=`+`cells.exclude=` station-set
-		// covers (same contract as `/api/rides-v3`). See
+		// covers (same contract as `/api/rides`). See
 		// `specs/avail-pyramid-v3-s2.md`.
 		//
 		// Edge cache: mirrors the rides-* / totals pattern — past-only
@@ -2010,7 +2010,7 @@ const handlers = {
 		if (url.pathname.startsWith('/api/files/')) {
 			const handlers = createHandlers(
 				R2Store(env.R2, {
-					prefixes: ['gbfs/', 'avail/', 'avail-v6/', 'smg-v1/', 'rides-v5/', 'rides/', 'stations/', 'normalized/'],
+					prefixes: ['gbfs/', 'avail/', 'avail-v6/', 'smg-v1/', 'rides/', 'stations/', 'normalized/'],
 					publicBaseUrl: env.R2_PUBLIC_BASE_URL,
 					presign: {
 						endpoint: env.R2_S3_ENDPOINT,

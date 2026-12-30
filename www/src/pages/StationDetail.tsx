@@ -269,7 +269,7 @@ function StationDetailPage() {
     void prefetchStationDetail(queryClient, id, bufFromS, bufToS, binS)
   }, [queryClient, bufFromS, bufToS, binMs, availViewportPx])
 
-  // Monthly trip history from the rides-v5 pyramid (by LUC cell).
+  // Monthly trip history from the rides pyramid (by LUC cell).
   const { rows: tripsRows } = useStationTrips(info?.short_name)
   const { data: closuresById } = useStationClosures()
   const closures = info?.short_name ? closuresById?.[info.short_name] : undefined

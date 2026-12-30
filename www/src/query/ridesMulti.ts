@@ -3,7 +3,7 @@
  *
  * Selected stations (short_names) map straight to the pyramid's `s:<sn>`
  * identity rows — the worker passes all-`s:` covers through untranslated
- * (`serveRidesV5`, `gbfs/api/src/rides_v1.ts`). Two parallel fetches (anchor
+ * (`serveRides`, `gbfs/api/src/rides_v1.ts`). Two parallel fetches (anchor
  * start + end) inside one query; records are summed across the response's
  * gender/user_type/bike_type dim rows and merged on `dt` into
  * `{ dtS, starts, ends }` rows for the chart.
@@ -29,15 +29,15 @@ export interface MultiRidesResult {
   binS: number
 }
 
-interface RidesV5Record {
+interface RidesRecord {
   dt: number        // unix ms (bin start)
   count: number
   duration: number
   [k: string]: number | string | undefined
 }
 
-interface RidesV5Response {
-  records: RidesV5Record[]
+interface RidesResponse {
+  records: RidesRecord[]
   plan: { outputBin: string } | null
 }
 
@@ -75,7 +75,7 @@ async function fetchAnchor(
   sp.set('cells', sKeys.join(','))
   const res = await dbgFetch(url.toString(), { signal })
   if (!res.ok) throw new Error(`rides ${anchor}: HTTP ${res.status}`)
-  const data = await res.json() as RidesV5Response
+  const data = await res.json() as RidesResponse
   // One record per (dt, gender, user_type, bike_type) — collapse dims.
   const byDt = new Map<number, number>()
   for (const r of data.records) {

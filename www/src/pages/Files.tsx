@@ -1,6 +1,6 @@
 /** `/files/*` — `<FileTree>` from `@rdub/file-tree`.
  *
- *  Browses the production R2 bucket (`gbfs/`, `avail/`, `rides-v5/`
+ *  Browses the production R2 bucket (`gbfs/`, `avail-v6/`, `rides/`, …
  *  prefixes via the `R2Store` allow-list on the worker side), with
  *  ctbk-specific parquet cell rendering (`../components/parquetCells`). */
 import { useCallback, useMemo } from 'react'

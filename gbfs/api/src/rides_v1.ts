@@ -1,21 +1,15 @@
 /**
- * pyrmts-geo CFW glue for ctbk's rides pyramids.
+ * pyrmts-geo CFW glue for ctbk's rides pyramids (`specs/done/rides-v5.md`,
+ * re-keyed per `specs/done/rides-rekey.md`). Two anchors = two sibling
+ * pyramids, built by pyrmts-engine (`configs/pyramids/rides-{start,end}.yaml`):
+ *   rides/start/<tier>/<shard>/<period>.<hash>.parquet — start-anchored
+ *   rides/end/<tier>/<shard>/<period>.<hash>.parquet   — end-anchored
  *
- * rides-v3 (S2-keyed, `ctbk/rides_v1.py`) is the rollback path behind
- * prod's rides-v5 (engine-built, station-identity-keyed — see the v5
- * section below). Two anchors = two sibling pyramids:
- *   rides-v3/start/<tier>/<period>.parquet — `start_s2_cell`-anchored
- *   rides-v3/end/<tier>/<period>.parquet   — `end_s2_cell`-anchored
- *
- * (The h3-keyed rides-v1/v2 forebears were GC'd 2026-08-15 — child hexes
- * are neither necessary nor sufficient to cover their parent, so exact
- * multi-resolution aggregation is unachievable on h3.)
- *
- * 11-tier ladder: 1h / 3h / 6h / 12h / 1d / 3d / 7d / 14d / 1mo / 3mo / 1y.
- * S2 levels: 10..15.
+ * Tiers: `RIDES_TIERS` (fixed `1h`…`14d`, calendar `1mo`…`1y`).
  *
  *  Schema (per row, sum-monoid):
- *    {anchor}_s2_cell : STRING       S2 token (level encoded in trailing bits)
+ *    cell             : STRING       `s:<raw id>` station leaf, `c:<canonical>`
+ *                                    rollup, or S2 vocab cell token
  *    dt               : INT64        unix ms — bucket start
  *    gender           : STRING       'unknown' | 'male' | 'female'
  *    user_type        : STRING       'Subscriber' | 'Customer' | …
@@ -28,8 +22,8 @@
  *    duration_sumsq   : INT64        seconds²
  *
  * Endpoints (mounted from `index.ts`):
- *   GET /api/rides-v3?anchor=start|end&from=&to=&bbox=&bin_budget=&cell_budget=&reducer=
- *   GET /api/rides-v3/cells?anchor=start|end&… (per-cell breakdown)
+ *   GET /api/rides?anchor=start|end&from=&to=&(bbox=|cells=)&bin=&bin_budget=&reducer=&raw=
+ *   GET /api/rides/cells?anchor=start|end&… (per-cell breakdown)
  *
  * Reducers (sum monoid → scalar collapse):
  *   `sum` (default)  → `sum`         (additive total)
@@ -106,7 +100,7 @@ function applyReducer(n: number, sum: number, sumsq: number, r: Reducer): number
  *  returns rows untouched.
  *
  *  `dropCols` strips the named columns from each output row — used by the
- *  rollup handler to scrub the `{anchor}_s2_cell` value that pyrmts leaves
+ *  rollup handler to scrub the `cell` value that pyrmts leaves
  *  on stitched rows (it's a stale label from one of the summed source rows
  *  — the rollup endpoint logically has no cell). */
 export function reduceRows(rows: Row[], reducer: Reducer, dropCols: string[] = []): Row[] {
@@ -204,13 +198,13 @@ function parseAnchor(url: URL, cors: string | null): Anchor | Response {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// rides-v5: engine-built, station-identity-keyed, inventory-driven
-// (`specs/rides-v5.md`). Differences vs v3:
-//   - keys: frozen vocab cells + `s:<short_name>` identity rows (drop-LUC)
-//     — user covers/bboxes translate to positive-only vocab covers via
-//     the station registry (raw S2 cover cells match no stored rows)
+// Serving: engine-built, station-identity-keyed, inventory-driven.
+//   - keys: frozen vocab cells, `s:<raw id>` station leaves and `c:`
+//     rollups (`canon.ts`) — user covers/bboxes translate to positive-only
+//     vocab covers via the station registry (raw S2 cover cells match no
+//     stored rows)
 //   - shards: multi-rung fixed-duration min-cover, resolved from the D1
-//     `pyramid_shards` inventory (same machinery as avail-v5/v6)
+//     `pyramid_shards` inventory (same machinery as avail-v6)
 //   - bins: `bin=<any pyrmts Duration>` (`4h`, `5d`, `1mo`, `4mo`, `2y`, …)
 //     plans via `targetBin`. Widths the ladder materializes serve directly;
 //     others decompose — fixed widths by DP over finer fixed tiers,
@@ -219,14 +213,14 @@ function parseAnchor(url: URL, cors: string | null): Anchor | Response {
 //     un-closed tip), reaggregated at stitch. Exact for sum monoids: month
 //     boundaries are whole days. Omit `bin=` and pass `bin_budget=N` to let
 //     the planner pick a materialized tier instead.
-//   - cost: every plan is bounded by `V5_LIMITS` (bins/atoms/keys); an
+//   - cost: every plan is bounded by `RIDES_LIMITS` (bins/atoms/keys); an
 //     over-budget request 413s rather than OOM-ing the isolate.
 
 export const RIDES_GENESIS = new Date('2013-06-01T00:00:00Z');
 
-// Mirrors `configs/pyramids/rides-v5-{start,end}.yaml` (fixed pow-2 day
+// Mirrors `configs/pyramids/rides-{start,end}.yaml` (fixed pow-2 day
 // ladder + materialized calendar family).
-export const V5_TIERS: Tier[] = [
+export const RIDES_TIERS: Tier[] = [
 	{ name: '1h',  bin: '1h',  shards: ['1d', '2d', '4d', '8d', '16d', '32d'] },
 	{ name: '3h',  bin: '3h',  shards: ['4d', '8d', '16d', '32d', '64d', '128d'] },
 	{ name: '6h',  bin: '6h',  shards: ['8d', '16d', '32d', '64d', '128d', '256d'] },
@@ -236,8 +230,8 @@ export const V5_TIERS: Tier[] = [
 	{ name: '7d',  bin: '7d',  shards: ['224d', '448d', '896d', '1792d', '3584d', '7168d'] },
 	{ name: '14d', bin: '14d', shards: ['448d', '896d', '1792d', '3584d', '7168d'] },
 	// `1mo` leads the rungs so closed months of the still-open year get
-	// their own shard the moment they close (`specs/rides-v5-calendar-tip-
-	// rung.md`). With `1y` as the finest rung, the min-cover expected
+	// their own shard the moment they close (`specs/done/rides-v5-calendar-
+	// tip-rung.md`). With `1y` as the finest rung, the min-cover expected
 	// NOTHING from this tier for the open year — not an unsealed shard, no
 	// shard — so every closed month of 2026 was invisible to the calendar
 	// family and fell through to `1d`/`3d`/`7d`. `1y` still covers closed
@@ -250,7 +244,7 @@ export const V5_TIERS: Tier[] = [
 	{ name: '1y',  bin: '1y',  shards: ['4y', '16y', '128y'] },
 ];
 
-// Cost ceiling for v5 plans (pyrmts `PlanLimits`). Three independent axes —
+// Cost ceiling for rides plans (pyrmts `PlanLimits`). Three independent axes —
 // they don't correlate, so capping only one leaves the others open:
 //   - bins:  response size + client render. 1h over 13y is ~115k bins but
 //            only ~150 keys.
@@ -270,7 +264,7 @@ export const V5_TIERS: Tier[] = [
 // cheap, `1d`/`3d`/`7d` atoms hold orders of magnitude more rows per key.
 // So this is set above real traffic (223) with headroom, and the tighter
 // `keys × cover-terms` guard below does the real work.
-const V5_LIMITS: PlanLimits = { maxOutputBins: 2048, maxAtoms: 512, maxKeys: 128 };
+const RIDES_LIMITS: PlanLimits = { maxOutputBins: 2048, maxAtoms: 512, maxKeys: 128 };
 
 // pyrmts' three axes don't capture what actually kills this worker: CF caps
 // subrequests per invocation, and the index path issues byte-range reads
@@ -289,8 +283,8 @@ const V5_LIMITS: PlanLimits = { maxOutputBins: 2048, maxAtoms: 512, maxKeys: 128
 // enough to catch them also rejects the production Home query, so it's left
 // permissive on purpose. The real fix is upstream: those widths only touch
 // fine tiers because the current-year calendar shards aren't sealed — see
-// the un-sealed-tip note in `specs/rides-v5.md`.
-const V5_MAX_KEY_CELL_PRODUCT = 1000;
+// the un-sealed-tip note in `specs/done/rides-v5.md`.
+const RIDES_MAX_KEY_CELL_PRODUCT = 1000;
 
 /** Parse a caller-supplied `bin=`. Any pyrmts `Duration` is legal — fixed
  *  widths decompose by DP over finer tiers, calendar widths het-tile from
@@ -321,14 +315,14 @@ export interface RidesVariant {
 }
 export const RIDES: RidesVariant = { prefix: 'rides', canonicalized: true, registry: ridesPyramidBase };
 
-export function ridesV5Pyramid(bucket: R2Bucket, variant: RidesVariant, anchor: Anchor, cells: boolean): GeoPyramid {
+export function ridesPyramid(bucket: R2Bucket, variant: RidesVariant, anchor: Anchor, cells: boolean): GeoPyramid {
 	return {
 		storage: parquetBackend(retryingStorage(r2Storage(bucket))),
 		keyTemplate: `${variant.prefix}/${anchor}/{tier}/{shard}/{period}.parquet`,
 		axis: 'time',
 		binCol: 'dt',
 		metrics: METRICS.map((name) => ({ name, monoid: 'sum' as const })),
-		tiers: V5_TIERS,
+		tiers: RIDES_TIERS,
 		dims: [
 			...(cells ? [{ name: 'cell', type: 'string' as const }] : []),
 			...DIMS.map((d) => ({ name: d, type: 'string' as const })),
@@ -390,7 +384,7 @@ export async function serveRides(
 	// caller's budget as a cost ceiling (the pre-re-pin contract was that
 	// `binBudget` is simply ignored under `targetBin`; silently turning a
 	// small budget into a hard error would be a BIC surprise).
-	const limits: PlanLimits = V5_LIMITS;
+	const limits: PlanLimits = RIDES_LIMITS;
 
 	const cellsRaw = url.searchParams.get('cells');
 	const userCells = cellsRaw
@@ -433,7 +427,7 @@ export async function serveRides(
 		return new Response(JSON.stringify({ records: [], reducer, anchor, plan: null }), { headers });
 	}
 
-	const pyramid = ridesV5Pyramid(bucket, variant, anchor, cellsRoute);
+	const pyramid = ridesPyramid(bucket, variant, anchor, cellsRoute);
 	const pyramidName = `${variant.registry?.() ?? variant.prefix}-${anchor}`;
 	const registered = await shardIndex(db).listShards(pyramidName, { range: { from, to } });
 	// One planner for both modes: pyrmts-geo forwards `targetBin` as of
@@ -462,8 +456,8 @@ export async function serveRides(
 	}
 	const keyCount = plan.segments.reduce((n, s) => n + s.keys.length, 0);
 	const keyCellProduct = keyCount * include.length;
-	if (keyCellProduct > V5_MAX_KEY_CELL_PRODUCT) {
-		return errorResponse(413, `plan too large: keys×cells ${keyCellProduct} > ${V5_MAX_KEY_CELL_PRODUCT} `
+	if (keyCellProduct > RIDES_MAX_KEY_CELL_PRODUCT) {
+		return errorResponse(413, `plan too large: keys×cells ${keyCellProduct} > ${RIDES_MAX_KEY_CELL_PRODUCT} `
 			+ `(${keyCount} shards × ${include.length} cover terms) — narrow the range, the area, or use a coarser bin`, cors);
 	}
 	const rgFilters = parseDimFilters(url) ?? [];
