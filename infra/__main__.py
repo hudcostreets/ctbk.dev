@@ -5,6 +5,7 @@ Resources:
 - D1 database for hot per-day GBFS availability data
 - CF Queue receiving R2 event notifications for new per-minute JSONs
 - R2 event notification: gbfs/status/*.json → Queue
+- `ctbk.dev` zone rules: the `data.ctbk.dev` cache rule and the `www.ctbk.dev` → `ctbk.dev` redirect (`hccs` stack)
 """
 
 import os
@@ -79,6 +80,47 @@ if config.get_bool('manage_data_cache_rule'):
                     cache=True,
                     edge_ttl=cf.RulesetRuleActionParametersEdgeTtlArgs(mode='respect_origin'),
                     browser_ttl=cf.RulesetRuleActionParametersBrowserTtlArgs(mode='respect_origin'),
+                ),
+                enabled=True,
+            ),
+        ],
+    )
+
+# ── www.ctbk.dev → ctbk.dev ───────────────────────────────────────────
+# Cloudflare redirects `www` to the apex (301, path and query kept), under
+# the zone's `*.ctbk.dev` edge certificate. The record is proxied so requests reach
+# the redirect rule; its target is never contacted. This is the zone's single
+# `http_request_dynamic_redirect` entry-point ruleset.
+if config.get_bool('manage_www_redirect'):
+    cf.DnsRecord(
+        'ctbk-dev-www',
+        zone_id=CTBK_DEV_ZONE_ID,
+        name='www.ctbk.dev',
+        type='CNAME',
+        content='ctbk.dev',
+        proxied=True,
+        ttl=1,
+    )
+    cf.Ruleset(
+        'ctbk-dev-redirects',
+        zone_id=CTBK_DEV_ZONE_ID,
+        kind='zone',
+        phase='http_request_dynamic_redirect',
+        name='ctbk.dev redirects',
+        rules=[
+            cf.RulesetRuleArgs(
+                ref='www_to_apex',
+                description='www.ctbk.dev → ctbk.dev',
+                expression='(http.host eq "www.ctbk.dev")',
+                action='redirect',
+                action_parameters=cf.RulesetRuleActionParametersArgs(
+                    from_value=cf.RulesetRuleActionParametersFromValueArgs(
+                        status_code=301,
+                        target_url=cf.RulesetRuleActionParametersFromValueTargetUrlArgs(
+                            expression='concat("https://ctbk.dev", http.request.uri.path)',
+                        ),
+                        preserve_query_string=True,
+                    ),
                 ),
                 enabled=True,
             ),

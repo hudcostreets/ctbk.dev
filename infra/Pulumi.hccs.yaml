@@ -13,5 +13,6 @@ config:
     secure: v1:40ERYa4OjKP/Vrqb:l9t7g7vyzrVpA44CK5v32HSNy4J2YmydPZixxWI2MFT/Ubi/oiMhedO+PtEcp37UX+GPTPSWABSqTjbsxNDpB8WsBCqj
   ctbk-infra:reproc_image: 688066488567.dkr.ecr.us-east-1.amazonaws.com/ctbk-reproc:main
   ctbk-infra:manage_data_cache_rule: "true"
+  ctbk-infra:manage_www_redirect: "true"
   ctbk-infra:lambda_ctbk_registry_secret:
     secure: v1:GiXqbN5nL2TJNVJG:7xeGg6gm4qCpQ9oGt+k14qB3JHSLgywg3Vdl/BwBNiVGbwv6RHiOjNb+RaN1pZimCPZMmoy/2OeI1d0=
