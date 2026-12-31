@@ -37,7 +37,6 @@ const FRESH_DEADLINE_MS = 10000
 const ALLOWED_DOMAINS = [
   'ctbk.dev', 'dev.ctbk.dev', 'data.ctbk.dev', 'ctbk-gbfs-api.hccs-ctbk.workers.dev', 'ctbk-gbfs-api-dev.hccs-ctbk.workers.dev',
   '*.basemaps.cartocdn.com', 'basemaps.cartocdn.com', 'tiles.stadiamaps.com', '*.tile.openstreetmap.org',
-  'ctbk.s3.amazonaws.com',
 ]
 
 class RateLimited extends Error {}

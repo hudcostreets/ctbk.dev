@@ -8,7 +8,7 @@ This is **ctbk.dev** - a data pipeline and visualization dashboard for NYC Citi 
 - Python CLI (`ctbk`) for ETL data processing 
 - Vite + React web dashboard at ctbk.dev (a Cloudflare Worker with static assets)
 - Automated data ingestion via GitHub Actions
-- DVC (Data Version Control) for data versioning with S3 backend
+- DVX (a DVC fork) for data versioning, with a Cloudflare R2 remote
 
 ## Core Architecture
 
@@ -18,7 +18,7 @@ s3://tripdata (.csv.zip) → norm → cons ─┬→ agg (histograms: e_c, se_c,
                                         └→ smh → sm → spj
 ```
 
-The monthly driver is `ctbk update -S <YYYYMM>` (`ctbk/update.py`) — `norm` reads the `s3://tripdata` `.csv.zip`s **directly** (the old `csv` extract stage is orphaned). Stage outputs are content-addressed in the DVX cache (`s3://ctbk/.dvc/files/md5/…`, migrating to R2 behind `data.ctbk.dev`; see `specs/s3-to-r2-migration.md`).
+The monthly driver is `ctbk update -S <YYYYMM>` (`ctbk/update.py`) — `norm` reads the `s3://tripdata` `.csv.zip`s **directly** (the old `csv` extract stage is orphaned). Stage outputs are content-addressed in the DVX cache (`.dvc/files/md5/…` in the HCCS R2 bucket `ctbk`, public at `data.ctbk.dev`).
 
 Two serving stacks sit on top of these outputs:
 - **Rides** (homepage + `/s/:slug` charts): the **pyrmts** rollup-pyramid — `normalized/*.parquet` tiles built on AWS Batch, registered in Cloudflare D1, served by the CF api worker at `/api/rides` (`rides/{start,end}`: raw `s:<id>` station leaves + materialized `c:<canonical>` rollups, canonical by default, `?raw=1` audit; content-hashed shard keys; monthly `ctbk gbfs rides-extend` — `specs/rides-rekey.md`). Superseded the legacy `ymrgtb_cd.json` / per-station-JSON flow (still reachable via `?tsrc=legacy`). The pyramid rebuild runs separately from `ctbk update` (R2-only writes).
@@ -121,8 +121,8 @@ pnpm scrns          # Generate screenshots
 
 ### Storage and Versioning
 - **Local development**: Data in `s3/ctbk/` with `.dvc` tracking files
-- **Production**: Data synchronized to `s3://ctbk/` via DVC
-- **Public access**: Datasets served content-addressed from the DVX cache (`s3://ctbk/.dvc/files/md5/…`), migrating to R2 behind `data.ctbk.dev` (`specs/s3-to-r2-migration.md`). The frontend already reads `data.ctbk.dev`; the browsable `ctbk.s3.amazonaws.com/index.html` listing remains on S3.
+- **Production**: Data synchronized to R2 (bucket `ctbk`, the `r2` remote in `.dvc/config`) via DVX
+- **Public access**: Datasets served content-addressed from the DVX cache at `data.ctbk.dev/.dvc/files/md5/…`, browsable at `ctbk.dev/files`. The old AWS bucket `s3://ctbk` (RAC account) is archived in R2 (missing keys under their own names, old versions and strays under `archive/`) and expires 2027-02-01; see `specs/done/rac-ctbk-shutdown.md`.
 
 ## Automation
 
@@ -161,5 +161,5 @@ which runs, in order: `norm` → `cons` → `smh -gil` / `smh -gin` → `agg` ×
 ### Data Version Control
 The project uses DVC extensively:
 - Data files tracked with `.dvc` files in git
-- Remote storage in S3 (`s3://ctbk/`)
+- Remote storage in R2 (bucket `ctbk`; the `r2` remote in `.dvc/config`)
 - Use `-G/--no-git` flag to skip DVC workflow during development

@@ -1,7 +1,7 @@
 # [ctbk.dev](https://ctbk.dev/) Citi Bike Dashboard
 
 - [ctbk/](ctbk) contains a Python library and CLI (`ctbk`) that derives various datasets from Citi Bike's public data at [`s3://tripdata`]
-- [s3://ctbk] contains cleaned, public data output by [`ctbk`]
+- [ctbk.dev/files] browses the cleaned, public data output by [`ctbk`] (served from `data.ctbk.dev`)
 - [www/](www) contains the static web app served at [ctbk.dev].
 - GitHub Actions in [.github/workflows](.github/workflows):
   - poll for new Citi Bike data at the start of each month
@@ -89,8 +89,7 @@ Feel free to [file an issue here][github new issue] with any comments, bug repor
 [Parquet]: https://parquet.apache.org/
 
 [`s3://tripdata`]: https://s3.amazonaws.com/tripdata/index.html
-[`s3://ctbk`]: https://ctbk.s3.amazonaws.com/index.html
-[s3://ctbk]: https://ctbk.s3.amazonaws.com/index.html
+[ctbk.dev/files]: https://ctbk.dev/files
 
 [github actions]: https://github.com/hudcostreets/ctbk.dev/actions
 [github issues]: https://github.com/hudcostreets/ctbk.dev/issues

@@ -1,10 +1,6 @@
 [core]
     remote = r2
     autostage = true
-['remote "s3"']
-    url = s3://ctbk/.dvc
-['remote "e"']
-    url = ssh://e/home/ubuntu/ctbk/.dvc/cache
 ['remote "r2"']
     url = s3://ctbk/.dvc
     endpointurl = https://2363642879f18d37d52dca114059937e.r2.cloudflarestorage.com

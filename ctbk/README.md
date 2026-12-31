@@ -24,15 +24,15 @@ CLI for generating [ctbk.dev] datasets (derived from Citi Bike public data in [`
 ```mermaid
 flowchart LR;
 z["TripdataZips\ns3://tripdata"]
-n["NormalizedMonths\ns3://ctbk/normalized/YYYYMM/*.parquet"]
-cons["ConsolidatedMonth\ns3://ctbk/normalized/YYYYMM.parquet"]
-agg_sc["AggregatedMonths(YYYYMM, 's', 'c')\ns3://ctbk/aggregated/s_c_YYYYMM.parquet"]
-agg_sec["AggregatedMonths(YYYYMM, 'se', 'c')\ns3://ctbk/aggregated/se_c_YYYYMM.parquet"]
-agg_ymrgtb["AggregatedMonths(YYYYMM, 'ymrgtb', 'cd')\ns3://ctbk/aggregated/ymrgtb_cd_YYYYMM.parquet"]
-smh_in["StationMetaHists(YYYYMM, 'in')\ns3://ctbk/stations/meta_hists/in_YYYYMM.parquet"]
-smh_il["StationMetaHists(YYYYMM, 'il')\ns3://ctbk/stations/meta_hists/il_YYYYMM.parquet"]
-sm["StationModes\ns3://ctbk/aggregated/YYYYMM/stations.json"]
-spj["StationPairJsons\ns3://ctbk/aggregated/YYYYMM/se_c.json"]
+n["NormalizedMonths\ndata.ctbk.dev/normalized/YYYYMM/*.parquet"]
+cons["ConsolidatedMonth\ndata.ctbk.dev/normalized/YYYYMM.parquet"]
+agg_sc["AggregatedMonths(YYYYMM, 's', 'c')\ndata.ctbk.dev/aggregated/s_c_YYYYMM.parquet"]
+agg_sec["AggregatedMonths(YYYYMM, 'se', 'c')\ndata.ctbk.dev/aggregated/se_c_YYYYMM.parquet"]
+agg_ymrgtb["AggregatedMonths(YYYYMM, 'ymrgtb', 'cd')\ndata.ctbk.dev/aggregated/ymrgtb_cd_YYYYMM.parquet"]
+smh_in["StationMetaHists(YYYYMM, 'in')\ndata.ctbk.dev/stations/meta_hists/in_YYYYMM.parquet"]
+smh_il["StationMetaHists(YYYYMM, 'il')\ndata.ctbk.dev/stations/meta_hists/il_YYYYMM.parquet"]
+sm["StationModes\ndata.ctbk.dev/aggregated/YYYYMM/stations.json"]
+spj["StationPairJsons\ndata.ctbk.dev/aggregated/YYYYMM/se_c.json"]
 
 z --> n --> cons
 cons --> agg_sc
@@ -52,21 +52,21 @@ agg_sec --> spj
 - See [s3://tripdata](https://tripdata.s3.amazonaws.com/index.html)
 
 ### `TripdataCsvs` (a.k.a. `csv`s): unzipped and gzipped CSVs <a id="csvs"></a>
-> **Orphaned** (~Feb 2025): `norm` now reads the `.csv.zip`s from `s3://tripdata` directly, so this stage no longer runs in the pipeline. The `csv` subcommand and the `s3://ctbk/csvs/` archive (frozen at 202501) are retained for reference only.
+> **Orphaned** (~Feb 2025): `norm` now reads the `.csv.zip`s from `s3://tripdata` directly, so this stage no longer runs in the pipeline. The `csv` subcommand and the `csvs/` archive (frozen at 202501) are retained for reference only.
 - Writes `<root>/ctbk/csvs/YYYYMM.csv`
-- See also: [s3://ctbk/csvs]
+- See also: [ctbk.dev/files/csvs]
 
 ### `NormalizedMonths` (a.k.a. `norm`s): normalize tripdata `.csv.zip`s <a id="normalized"></a>
 - Read the `.csv.zip`s directly from `s3://tripdata` (no separate `csv` extract stage), merge regions (NYC, JC) for the same month, harmonize columns, drop duplicate data, etc.
 - Writes `<root>/ctbk/normalized/YYYYMM.parquet`
-- See also: [s3://ctbk/normalized]
+- See also: [ctbk.dev/files/normalized]
 
 ### `AggregatedMonths` (a.k.a. `agg`s): compute histograms over each month's rides: <a id="aggregated"></a>
 - Group by any of several \"aggregation keys\" ({year, month, day, hour, user type, bike
   type, start and end station, …})
 - Produce any \"sum keys\" ({ride counts, duration in seconds})
 - Writes `<root>/ctbk/aggregated/KEYS_YYYYMM.parquet`
-- See also: [s3://ctbk/aggregated/*.parquet](https://ctbk.s3.amazonaws.com/index.html#/aggregated?p=8)
+- See also: [ctbk.dev/files/aggregated](https://ctbk.dev/files/aggregated)
 
 ### `StationMetaHists` (a.k.a. `smh`s): compute station {id,name,lat/lng} histograms: <a id="station-meta-hists"></a>
 - Similar to `agg`s, but counts station {id,name,lat/lng} tuples that appear as each
@@ -74,7 +74,7 @@ agg_sec --> spj
 - "agg_keys" can include id (i), name (n), and lat/lng (l); there are no "sum_keys"
   (only counting is supported)
 - Writes `<root>/ctbk/stations/meta_hists/YYYYMM.parquet`
-- See also: [s3://ctbk/stations/meta_hists](https://ctbk.s3.amazonaws.com/index.html#/stations/meta_hists)
+- See also: [ctbk.dev/files/stations/meta_hists](https://ctbk.dev/files/stations/meta_hists)
 
 ### `StationModes` (a.k.a. `sm`s): canonical {id,name,lat/lng} info for each station: <a id="station-modes"></a>
 - Computed from `StationMetaHist`s:
@@ -82,7 +82,7 @@ agg_sec --> spj
     - `lat/lng` is taken to be the mean of the lat/lngs reported for each ride's start
       and end station
 - Writes `<root>/ctbk/aggregated/YYYYMM/stations.json`
-- See also: [s3://ctbk/aggregated/YYYYMM/stations.json](https://ctbk.s3.amazonaws.com/index.html#/aggregated)
+- See also: [ctbk.dev/files/aggregated](https://ctbk.dev/files/aggregated)
 
 ### `StationPairJsons` (a.k.a. `spj`s): counts of rides between each pair of stations: <a id="station-pair-jsons"></a>
 - JSON formatted as `{ <start idx>: { <end idx>: <count> } }`
@@ -92,7 +92,7 @@ agg_sec --> spj
     - group by station start ("s") and end ("e"),
     - sum ride counts ("c")
 - Writes `<root>/ctbk/aggregated/YYYYMM/se_c.json`
-- See also: [s3://ctbk/stations/YYYYMM/se_c.json](https://ctbk.s3.amazonaws.com/index.html#/aggregated)
+- See also: [ctbk.dev/files/aggregated](https://ctbk.dev/files/aggregated)
 
 ## Installation <a id="installation"></a>
 
@@ -120,34 +120,34 @@ Usage: ctbk [OPTIONS] COMMAND [ARGS]...
   - See https://tripdata.s3.amazonaws.com/index.html
   ### `TripdataCsvs` (a.k.a. `csv`s): unzipped and gzipped CSVs
   - **Orphaned** (~Feb 2025): `norm` reads the `.csv.zip`s directly, so this stage no longer
-  runs; the `csv` subcommand + `s3://ctbk/csvs/` archive are retained for reference only.
+  runs; the `csv` subcommand + `csvs/` archive are retained for reference only.
   - Writes `<root>/ctbk/csvs/YYYYMM.csv`
-  - See also: https://ctbk.s3.amazonaws.com/index.html#/csvs
+  - See also: https://ctbk.dev/files/csvs
   ### `NormalizedMonths` (a.k.a. `norm`s): normalize tripdata `.csv.zip`s
   - Read the `.csv.zip`s directly from `s3://tripdata` (no separate `csv` extract stage),
   merge regions (NYC, JC) for the same month, harmonize columns, drop duplicate data, etc.
   - Writes `<root>/ctbk/normalized/YYYYMM.parquet`
-  - See also: https://ctbk.s3.amazonaws.com/index.html#/normalized
+  - See also: https://ctbk.dev/files/normalized
   ### `AggregatedMonths` (a.k.a. `agg`s): compute histograms over each month's rides:
   - Group by any of several "aggregation keys" ({year, month, day, hour, user type, bike
     type, start and end station, …})
   - Produce any "sum keys" ({ride counts, duration in seconds})
   - Writes `<root>/ctbk/aggregated/KEYS_YYYYMM.parquet`
-  - See also: https://ctbk.s3.amazonaws.com/index.html#/aggregated?p=8
+  - See also: https://ctbk.dev/files/aggregated
   ### `StationMetaHists` (a.k.a. `smh`s): compute station {id,name,lat/lng} histograms:
   - Similar to `agg`s, but counts station {id,name,lat/lng} tuples that appear as each
     ride's start and end stations (whereas `agg`'s rows are 1:1 with rides)
   - "agg_keys" can include id (i), name (n), and lat/lng (l); there are no "sum_keys"
     (only counting is supported)
   - Writes `<root>/ctbk/stations/meta_hists/KEYS_YYYYMM.parquet`
-  - See also: https://ctbk.s3.amazonaws.com/index.html#/stations/meta_hists
+  - See also: https://ctbk.dev/files/stations/meta_hists
   ### `StationModes` (a.k.a. `sm`s): canonical {id,name,lat/lng} info for each station:
   - Computed from `StationMetaHist`s:
     - `name` is chosen as the "mode" (most commonly listed name for that station ID)
     - `lat/lng` is taken to be the mean of the lat/lngs reported for each ride's start
       and end station
   - Writes `<root>/ctbk/aggregated/YYYYMM/stations.json`
-  - See also: https://ctbk.s3.amazonaws.com/index.html#/aggregated
+  - See also: https://ctbk.dev/files/aggregated
   ### `StationPairJsons` (a.k.a. `spj`s): counts of rides between each pair of stations:
   - JSON formatted as `{ <start idx>: { <end idx>: <count> } }`
   - `idx`s are based on order of appearance in `StationModes` / `stations.json` above
@@ -156,40 +156,46 @@ Usage: ctbk [OPTIONS] COMMAND [ARGS]...
     - group by station start ("s") and end ("e"),
     - sum ride counts ("c")
   - Writes `<root>/ctbk/aggregated/YYYYMM/se_c.json`
-  - See also: https://ctbk.s3.amazonaws.com/index.html#/aggregated
+  - See also: https://ctbk.dev/files/aggregated
 
 Options:
   --help  Show this message and exit.
 
 Commands:
-  import                    Import s3://tripdata `.zip` files.
-  zip                       Read .csv.zip files from s3://tripdata
-  csv                       Extract CSVs from "tripdata" .zip files.
-  normalized                Normalize "tripdata" CSVs (combine regions...
-  consolidated              Consolidate normalized parquet files (combine...
-  aggregated                Aggregate normalized ride entries by various...
-  station-meta-hist         Aggregate station name, lat/lng info from...
-  station-modes-json        Compute canonical station names, lat/lngs...
-  station-pairs-json        Write station-pair ride_counts keyed by...
-  partition                 Separate pre-2024 parquets (`normalized/v0`)...
-  dag                       Show stage-level pipeline DAG
-  tripdata-summary          Emit `tripdata/latest.json` summary to stdout.
-  update                    Run full pipeline for a month: normalize...
-  trips-per-station         Emit per-canonical-station raw-ride parquets...
-  trips-region-h1           Build hour-level region rollup for a (region,...
-  trips-region-n1           Build minute-level region rollup for a...
-  avail-raw-day             Build per-day raw availability bundle from h1...
-  trips-agg-h1              Build h1 (1-hour bucket, 1-month file) trips...
-  trips-agg-d1              Build d1 (1-day bucket, 1-year file) trips agg.
-  trips-agg-mo1             Build mo1 (1-month bucket, 1-decade file)...
-  avail-loader-replay       Backfill gbfs/avail/agg=1m/cons=1m/ from WAL...
-  station-luc-build         Build station-luc.json (canonical short_name...
-  neighborhoods             Build `neighborhoods.json` (NYC NTA + JC...
-  pyramid-cascade           Report missing (tier, shard_dur, period)...
-  gbfs                      GBFS pipeline ops: D1 queries, R2 checks, the...
-  station-harmonize         Station harmonization: map all historical IDs...
-  station-trips-json        Generate per-station ymdgtb_cd.json files...
-  yms                       Print one or more YM (year-month) ranges, e.g.:
+  import                  Import s3://tripdata `.zip` files.
+  zip                     Read .csv.zip files from s3://tripdata
+  csv                     Extract CSVs from "tripdata" .zip files.
+  normalized              Normalize "tripdata" CSVs (combine regions for...
+  consolidated            Consolidate normalized parquet files (combine...
+  aggregated              Aggregate normalized ride entries by various...
+  station-meta-hist       Aggregate station name, lat/lng info from ride...
+  station-modes-json      Compute canonical station names, lat/lngs from...
+  station-pairs-json      Write station-pair ride_counts keyed by...
+  partition               Separate pre-2024 parquets (`normalized/v0`) by...
+  dag                     Show stage-level pipeline DAG
+  tripdata-summary        Emit `tripdata/latest.json` summary to stdout.
+  update                  Run full pipeline for a month: normalize...
+  regen                   Submit a trips-DAG regen job to AWS Batch...
+  trips-per-station       Emit per-canonical-station raw-ride parquets...
+  trips-region-h1         Build hour-level region rollup for a (region,...
+  trips-region-n1         Build minute-level region rollup for a (region,...
+  avail-raw-day           Build per-day raw availability bundle from h1...
+  trips-agg-h1            Build h1 (1-hour bucket, 1-month file) trips agg.
+  trips-agg-d1            Build d1 (1-day bucket, 1-year file) trips agg.
+  trips-agg-mo1           Build mo1 (1-month bucket, 1-decade file) trips...
+  avail-loader-replay     Backfill gbfs/avail/agg=1m/cons=1m/ from WAL...
+  gbfs                    GBFS pipeline ops: D1 queries, R2 checks, the...
+  station-harmonize       Station harmonization: map all historical IDs...
+  station-luc-build       Build station-luc.json (canonical short_name →...
+  neighborhoods           Build `neighborhoods.json` (NYC NTA + JC...
+  pyramid-cascade         Report missing (tier, shard_dur, period)...
+  rides-canonicalize-map  Regenerate `station-canonicalize-map.json` (the...
+  rides-merge-review      Regenerate...
+  rides-anim              Build deterministic individual-ride animation...
+  ride-animation          Build packed ride-animation month directories...
+  flow-routes             Measure inferred bicycle routes with a...
+  r2-creds                Verify and propagate the HCCS R2_RW_* pair...
+  yms                     Print one or more YM (year-month) ranges, e.g.:
 ```
 </details>
 
@@ -443,11 +449,8 @@ Any DVX/www changes are pushed to [the www branch], which triggers [the `www.yml
 
 The code for the site is under [../www](../www).
 
-[`s3://ctbk`]: https://ctbk.s3.amazonaws.com/index.html
-[s3://ctbk/csvs]: https://ctbk.s3.amazonaws.com/index.html#/csvs
-[`s3://ctbk/csvs`]: https://ctbk.s3.amazonaws.com/index.html#/csvs
-[s3://ctbk/normalized]: https://ctbk.s3.amazonaws.com/index.html#/normalized
-[`s3://ctbk/normalized`]: https://ctbk.s3.amazonaws.com/index.html#/normalized
+[ctbk.dev/files/csvs]: https://ctbk.dev/files/csvs
+[ctbk.dev/files/normalized]: https://ctbk.dev/files/normalized
 [`s3://tripdata`]: https://tripdata.s3.amazonaws.com/index.html
 [ctbk.dev]: https://ctbk.dev
 [`ci.yml`]: ../.github/workflows/ci.yml

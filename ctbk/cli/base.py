@@ -79,21 +79,21 @@ CLI for generating ctbk.dev datasets (derived from Citi Bike public data in `s3:
 - See https://tripdata.s3.amazonaws.com/index.html
 
 ### `TripdataCsvs` (a.k.a. `csv`s): unzipped and gzipped CSVs
-- **Orphaned** (~Feb 2025): `norm` reads the `.csv.zip`s directly, so this stage no longer runs; the `csv` subcommand + `s3://ctbk/csvs/` archive are retained for reference only.
+- **Orphaned** (~Feb 2025): `norm` reads the `.csv.zip`s directly, so this stage no longer runs; the `csv` subcommand + `csvs/` archive are retained for reference only.
 - Writes `<root>/ctbk/csvs/YYYYMM.csv`
-- See also: https://ctbk.s3.amazonaws.com/index.html#/csvs
+- See also: https://ctbk.dev/files/csvs
 
 ### `NormalizedMonths` (a.k.a. `norm`s): normalize tripdata `.csv.zip`s
 - Read the `.csv.zip`s directly from `s3://tripdata` (no separate `csv` extract stage), merge regions (NYC, JC) for the same month, harmonize columns, drop duplicate data, etc.
 - Writes `<root>/ctbk/normalized/YYYYMM.parquet`
-- See also: https://ctbk.s3.amazonaws.com/index.html#/normalized
+- See also: https://ctbk.dev/files/normalized
 
 ### `AggregatedMonths` (a.k.a. `agg`s): compute histograms over each month's rides:
 - Group by any of several \"aggregation keys\" ({year, month, day, hour, user type, bike 
   type, start and end station, …}) 
 - Produce any \"sum keys\" ({ride counts, duration in seconds})
 - Writes `<root>/ctbk/aggregated/KEYS_YYYYMM.parquet`
-- See also: https://ctbk.s3.amazonaws.com/index.html#/aggregated?p=8
+- See also: https://ctbk.dev/files/aggregated
 
 ### `StationMetaHists` (a.k.a. `smh`s): compute station {id,name,lat/lng} histograms:
 - Similar to `agg`s, but counts station {id,name,lat/lng} tuples that appear as each 
@@ -101,7 +101,7 @@ CLI for generating ctbk.dev datasets (derived from Citi Bike public data in `s3:
 - "agg_keys" can include id (i), name (n), and lat/lng (l); there are no "sum_keys" 
   (only counting is supported)
 - Writes `<root>/ctbk/stations/meta_hists/KEYS_YYYYMM.parquet`
-- See also: https://ctbk.s3.amazonaws.com/index.html#/stations/meta_hists
+- See also: https://ctbk.dev/files/stations/meta_hists
 
 ### `StationModes` (a.k.a. `sm`s): canonical {id,name,lat/lng} info for each station:
 - Computed from `StationMetaHist`s:
@@ -109,7 +109,7 @@ CLI for generating ctbk.dev datasets (derived from Citi Bike public data in `s3:
   - `lat/lng` is taken to be the mean of the lat/lngs reported for each ride's start 
     and end station
 - Writes `<root>/ctbk/aggregated/YYYYMM/stations.json`
-- See also: https://ctbk.s3.amazonaws.com/index.html#/aggregated
+- See also: https://ctbk.dev/files/aggregated
 
 ### `StationPairJsons` (a.k.a. `spj`s): counts of rides between each pair of stations:
 - JSON formatted as `{ <start idx>: { <end idx>: <count> } }`
@@ -119,7 +119,7 @@ CLI for generating ctbk.dev datasets (derived from Citi Bike public data in `s3:
   - group by station start ("s") and end ("e"),
   - sum ride counts ("c")
 - Writes `<root>/ctbk/aggregated/YYYYMM/se_c.json`
-- See also: https://ctbk.s3.amazonaws.com/index.html#/aggregated
+- See also: https://ctbk.dev/files/aggregated
 """)
 def ctbk():
     pass

@@ -17,8 +17,9 @@ The reproducibility audit's execution harness. Design + rationale:
 ## Reproc remote (one-time, local — never prod's `.dvc`)
 
 ```bash
-dvx remote add --local reproc s3://ctbk/.reproc      # throwaway prefix
-# creds come from .dvc/config.local (s3) — same as the prod read
+dvx remote add --local reproc s3://ctbk/.reproc      # throwaway prefix, in R2
+dvx remote modify --local reproc endpointurl https://2363642879f18d37d52dca114059937e.r2.cloudflarestorage.com
+# creds: the R2 pair, as for the `r2` remote
 ```
 
 ## Run (Phase 1 — gated: provisions AWS infra + ~$1–2 spend)
