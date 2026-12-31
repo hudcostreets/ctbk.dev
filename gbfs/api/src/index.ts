@@ -1746,7 +1746,7 @@ const handlers = {
 		if (url.pathname.startsWith('/api/files/')) {
 			const handlers = createHandlers(
 				R2Store(env.R2, {
-					prefixes: ['gbfs/', 'avail-v6/', 'smg-v1/', 'rides/', 'stations/', 'normalized/'],
+					prefixes: ['gbfs/', 'avail-v6/', 'smg-v1/', 'rides/', 'stations/', 'normalized/', 'aggregated/', 'csvs/', 'archive/'],
 					publicBaseUrl: env.R2_PUBLIC_BASE_URL,
 					presign: {
 						endpoint: env.R2_S3_ENDPOINT,
