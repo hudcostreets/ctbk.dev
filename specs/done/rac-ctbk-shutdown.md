@@ -43,6 +43,10 @@ Lifecycle rules: current objects expire 2027-02-01 (a month's grace for anyone s
 
 READMEs and the `ctbk` CLI help link `ctbk.dev/files/<prefix>` instead of the S3 listing; `/api/files` also lists `aggregated/`, `csvs/`, `archive/`. `.dvc/config` drops the `s3` remote (and the dead `e` one).
 
-## Left for the owner
+## Tokens
 
-- Revoke the GitHub token whose copy lived in `ctbk-reproc/github-rw-token` (deleting the secret doesn't revoke it), and the RAC-account R2 tokens behind `ctbk/r2-*`.
+The deleted secrets held copies of tokens that live elsewhere, so deleting them revoked nothing. Compared by value (never printed):
+
+- `ctbk-reproc/github-rw-token` is the same GitHub token HCCS uses (`ctbk/github-rw-token` in HCCS Secrets Manager, `FARGATE_GITHUB_RW_TOKEN`), so it stays.
+- `ctbk-reproc/r2-*` was the RAC Cloudflare R2 token "R2 S3 RW" (`d61e54…`). Deleted 2026-12-31, along with two other RAC Cloudflare tokens: "ctbk-gbfs" (`c4cabc…`, a user token) and "ctbk-gha-d1-read" (`7181f5…`, unused since 2026-08-29; CI reads D1 with an HCCS token). The `R2_RAC_*` lines left `.envrc`, and `gbfs/api/.dev.vars` points at HCCS R2.
+- `ctbk/r2-*` was an HCCS R2 key (`30d3fd…`) that the 2026-10-12 rotation had already removed.
