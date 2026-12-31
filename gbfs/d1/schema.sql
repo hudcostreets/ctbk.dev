@@ -132,3 +132,15 @@ CREATE TABLE IF NOT EXISTS "pyramid_row_groups" (
   chunks TEXT NOT NULL,
   PRIMARY KEY (scope, key, rg)
 ) WITHOUT ROWID;
+-- Row-group fences (pyrmts `fcb036d`, ~/c/pyrmts/specs/done/row-group-fences.md):
+-- per sorted column of a shard, each row group's first value, so a lookup
+-- seeks the row groups a filter can match instead of scanning them all.
+CREATE TABLE IF NOT EXISTS "pyramid_rg_fences" (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  etag TEXT NOT NULL,
+  col TEXT NOT NULL,
+  lo NOT NULL,
+  rg INTEGER NOT NULL,
+  PRIMARY KEY (scope, key, etag, col, lo, rg)
+) WITHOUT ROWID;

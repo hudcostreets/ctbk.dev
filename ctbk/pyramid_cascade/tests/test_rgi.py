@@ -15,7 +15,7 @@ from pyrmts import MemRowGroupIndexSink, MemStorage, parse_pyramid_yaml
 from pyrmts.row_group_index import footer_length
 
 from ctbk.pyramid_cascade import d1_http
-from ctbk.pyramid_cascade.rgi import indexing_storage, proxy_post, should_index
+from ctbk.pyramid_cascade.rgi import indexing_storage, proxy_post
 
 ROOT = Path(__file__).parents[3]
 CASES = json.loads((ROOT / 'gbfs/api/src/fixtures/rgi-policy-cases.json').read_text())
@@ -66,9 +66,29 @@ DAY = 'avail-v6/1m/2d/2026-12-28.parquet'
 AVAIL_STATS = [{'dt': [0, 60000], 's2_cell': ['a', 'a']}, {'dt': [120000, 180000], 's2_cell': ['b', 'c']}]
 
 
-def test_should_index_matches_the_api_policy():
+def config_for(key: str):
+    """The config `key` is written under: the one whose key template's literal prefix is the longest that starts it."""
+    configs = [config(p.stem) for p in sorted((ROOT / 'configs' / 'pyramids').glob('*.yaml'))]
+    by_prefix = {c.keyTemplate.split('{')[0]: c for c in configs}
+    assert len(by_prefix) == len(configs)
+    prefixes = [p for p in by_prefix if key.startswith(p)]
+    return by_prefix[max(prefixes, key=len)] if prefixes else None
+
+
+def indexed_with_a_small_footer(key: str) -> bool:
+    cfg = config_for(key)
+    if cfg is None:
+        return False
+    sink = MemRowGroupIndexSink()
+    indexing_storage(MemStorage(), cfg, sink=sink).put(key, DATA)
+    return key in sink.fills
+
+
+def test_writers_index_the_shards_the_api_exempts():
+    """The api's read-side fill floor exempts the shards writers index at any footer size (`minIndexRgs`); both are
+    held to `rgi-policy-cases.json`'s keys."""
     keys = CASES['always'] + CASES['bySize']
-    assert {k: should_index(k, 0) for k in keys} == {
+    assert {k: indexed_with_a_small_footer(k) for k in keys} == {
         **dict.fromkeys(CASES['always'], True),
         **dict.fromkeys(CASES['bySize'], False),
     }

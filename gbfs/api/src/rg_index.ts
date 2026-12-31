@@ -2,8 +2,9 @@
  *  D1 row per row group of each big shard, so serving a shard skips its footer. It replaced `rg_manifest`
  *  (`specs/done/rg-manifest.md`), keeping its fill floor and stats columns.
  *
- *  Tables: `pyramid_rg_files`, `pyramid_rg_schemas`, `pyramid_row_groups` (`gbfs/d1/schema.sql`). The registry
- *  proxy's `rgi_*` ops (`ctbk gbfs rgi`) create, fill, prune and report them, through this worker's D1 binding. */
+ *  Tables: `pyramid_rg_files`, `pyramid_rg_schemas`, `pyramid_row_groups`, `pyramid_rg_fences` (`gbfs/d1/schema.sql`).
+ *  The registry proxy's `rgi_*` ops (`ctbk gbfs rgi`) create, fill, prune and report them, through this worker's D1
+ *  binding. */
 import { fetchShardData, fillFromStorage, type IndexedFile, type Row, type RowGroupFill, type RowGroupIndex, type RowGroupQuery, type Storage } from 'pyrmts';
 import { D1RowGroupIndex } from 'pyrmts-cfw';
 import { acquireFooterSlot, FOOTER_SLOT_EXEMPT_BYTES } from './fetch_guard';
@@ -18,8 +19,9 @@ import { acquireFooterSlot, FOOTER_SLOT_EXEMPT_BYTES } from './fetch_guard';
  *    refills), and superseded no sooner than a day later. A 1-year station chart on the `1d` tier reads three of
  *    them (`256d`, `64d`, `16d`: 381, 134 and 34 row groups), all under the floor, so each would otherwise queue on
  *    `fetch_guard`'s one footer slot.
- *  Writers apply the same exemptions (`ctbk/pyramid_cascade/rgi.py`'s `should_index`) on top of their footer-size
- *  floor; `fixtures/rgi-policy-cases.json` holds both to the same keys. */
+ *  Writers index the same shards at any footer size, per their configs' `rowGroupIndex` (rides'
+ *  `indexMinFooterBytes: 0`, avail-v6's `alwaysIndexShards: 1d`); `fixtures/rgi-policy-cases.json` holds both to the
+ *  same keys. */
 export const MIN_INDEX_RGS = 512;
 const AVAIL_DAY_RUNG = /^avail-v6\/[^/]+\/\d+d\//;
 export const minIndexRgs = (key: string): number => (key.startsWith('rides/') || AVAIL_DAY_RUNG.test(key) ? 0 : MIN_INDEX_RGS);

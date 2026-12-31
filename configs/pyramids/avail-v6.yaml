@@ -22,11 +22,17 @@ storage:
 # registering it (`ctbk/pyramid_cascade/rgi.py`; the engine via
 # `PYRMTS_RGI_SINK`), and the api refuses an unindexed footer over
 # `maxFooterBytes` (`gbfs/api/src/rg_index.ts`'s `MAX_FOOTER_BYTES`, which
-# must equal it). `statsCols`: the bin column and the cell column, which the
-# api's lookups prune by.
+# must equal it). `alwaysIndexShards: 1d`: tiles of a day or longer are
+# indexed at any footer size. They're written once their period closes, then
+# only by a repair, and a 1-year station chart on the `1d` tier reads three of
+# them (`256d`, `64d`, `16d`), all with small footers that would otherwise be
+# parsed on every cold read. The sub-day tip tiles, superseded within hours,
+# go by footer size. `statsCols`: the bin column and the cell column, which
+# the api's lookups prune by.
 rowGroupIndex:
   indexMinFooterBytes: 262144
   maxFooterBytes: 1048576
+  alwaysIndexShards: 1d
   statsCols: [dt, s2_cell]
 
 # Per-tier row-group size. Default 2k rows: keeps single-cell scans tight

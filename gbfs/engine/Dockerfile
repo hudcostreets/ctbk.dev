@@ -8,7 +8,7 @@
 # from the ctbk REPO ROOT (the context needs ctbk/ + configs/):
 #   docker build --platform linux/arm64 -f $c/pyrmts/python/pyrmts_engine/Dockerfile -t pyrmts-engine:<rev> $c/pyrmts   # pyrmts at <rev>
 #   docker build --platform linux/arm64 -f gbfs/engine/Dockerfile -t ctbk-engine:$(git rev-parse --short=8 HEAD) .
-ARG PYRMTS=147e151
+ARG PYRMTS=fcb036d
 FROM pyrmts-engine:${PYRMTS}
 
 # `station_chain` vocab expansion (ctbk_vocab).

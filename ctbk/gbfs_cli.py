@@ -250,7 +250,7 @@ def gbfs_rgi() -> None:
 	pass
 
 
-@gbfs_rgi.command('schema', help='Create the index\'s three tables (`CREATE TABLE IF NOT EXISTS`, so idempotent; `gbfs/d1/schema.sql`).')
+@gbfs_rgi.command('schema', help='Create the index\'s tables (`CREATE TABLE IF NOT EXISTS`, so idempotent; `gbfs/d1/schema.sql`).')
 @option('-e', '--env', 'env_name', **_ENV_OPT)
 def gbfs_rgi_schema(env_name: str) -> None:
 	print(json.dumps(_registry_post(env_name, {'op': 'rgi_schema'})))

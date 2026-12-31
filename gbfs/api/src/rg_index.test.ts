@@ -125,11 +125,11 @@ const tables = (sqlite: InstanceType<typeof DatabaseSync>) =>
 afterEach(resetFooterSlotsForTest);
 
 describe('rg_index', () => {
-	it('creates its three tables, idempotently', async () => {
+	it('creates its four tables, idempotently', async () => {
 		const { sqlite, db } = await setup();
-		expect(await createRgIndexTables(db)).toBe(3);
-		expect(await createRgIndexTables(db)).toBe(3);
-		expect(tables(sqlite)).toEqual(['pyramid_rg_files', 'pyramid_rg_schemas', 'pyramid_row_groups']);
+		expect(await createRgIndexTables(db)).toBe(4);
+		expect(await createRgIndexTables(db)).toBe(4);
+		expect(tables(sqlite)).toEqual(['pyramid_rg_fences', 'pyramid_rg_files', 'pyramid_rg_schemas', 'pyramid_row_groups']);
 	});
 
 	it('indexes a rides shard and a 1d avail tile, skips a sub-day avail one under the floor, and reports a missing one', async () => {
@@ -304,7 +304,7 @@ describe('rg_index', () => {
 });
 
 describe('row-group index policy, shared with the writers', () => {
-	it('indexes the same shards at any size as `ctbk/pyramid_cascade/rgi.py`', () => {
+	it("indexes the same shards at any size as the writers' configs (`ctbk/pyramid_cascade/tests/test_rgi.py`)", () => {
 		expect([...policy.always, ...policy.bySize].map((k) => [k, minIndexRgs(k)])).toEqual([
 			...policy.always.map((k) => [k, 0]),
 			...policy.bySize.map((k) => [k, MIN_INDEX_RGS]),

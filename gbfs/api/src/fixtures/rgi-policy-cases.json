@@ -1,5 +1,5 @@
 {
-  "about": "Shards the row-group index takes at any footer size: the api's `minIndexRgs` 0 (gbfs/api/src/rg_index.ts) and the writers' `should_index` (ctbk/pyramid_cascade/rgi.py). Both test against these keys.",
+  "about": "Shards the row-group index takes at any footer size: the api's `minIndexRgs` 0 (gbfs/api/src/rg_index.ts) and the writers' config policy (`rowGroupIndex.indexMinFooterBytes: 0` for rides, `alwaysIndexShards: 1d` for avail-v6, in configs/pyramids/). Both test against these keys.",
   "always": [
     "rides/start/15m/1d/2025-06-10.0123456789ab.parquet",
     "rides/end/1d/1y/2024-01-01.abcdef012345.parquet",
