@@ -311,3 +311,43 @@ describe('row-group index policy, shared with the writers', () => {
 		]);
 	});
 });
+
+// 24 rows in 12 row groups of 2, sorted by `cell` (`s:00`…`s:11`, one per row group), `dt` as in `SHARD`.
+const SORTED = new Uint8Array(readFileSync(new URL('./fixtures/rides-12rg.parquet', import.meta.url)));
+const SORTED_KEY = 'rides/start/15m/1d/2025-06-11.0123456789ab.parquet';
+
+describe('row-group fences', () => {
+	it("records a sorted shard's fences when filled, and seeks them to read one cell", async () => {
+		const { sqlite, db, storage } = await setup();
+		await createRgIndexTables(db);
+		await storage.put(SORTED_KEY, SORTED);
+		const etag = (await storage.head(SORTED_KEY))!.etag;
+		const { ms: _, ...fill } = await fillRgIndexKey(db, storage, SORTED_KEY);
+		expect(fill).toEqual({ key: SORTED_KEY, indexed: { n_rgs: 12, etag } });
+		expect(sqlite.prepare('SELECT etag, col, lo, rg FROM pyramid_rg_fences WHERE key = ? ORDER BY col, rg').all(SORTED_KEY)).toEqual(
+			Array.from({ length: 12 }, (_, rg) => ({ etag, col: 'cell', lo: `s:${String(rg).padStart(2, '0')}`, rg })),
+		);
+
+		const log: string[] = [];
+		const errors: RowGroupIndexPhase[] = [];
+		const stats = newIndexedReadStats();
+		const query: RowGroupQuery = { ...QUERY_B, filters: [{ col: 'cell', values: ['s:07'] }] };
+		const read = () => fetchSegmentIndexed({
+			index: rgIndex(db, (_e, phase) => errors.push(phase)),
+			storage: traced(storage, log),
+			keys: [SORTED_KEY],
+			query,
+			waitUntil: () => {},
+			stats,
+		});
+		const rows = await read();
+		expect(rows).toEqual(await fetchShardData(storage, SORTED_KEY, query));
+		expect(rows.map((r) => r.cell)).toEqual(['s:07', 's:07']);
+		expect([log, errors, statShape(stats)]).toEqual([[], [], { hits: 1, footers: 0, smallFooters: 0, lookup: true, slotWaited: true, footer: true }]);
+
+		// It sought them rather than scanning (both return the same rows): with row group 7's fence moved past `s:07`,
+		// the seek ends at row group 6, so the read finds nothing.
+		sqlite.prepare("UPDATE pyramid_rg_fences SET lo = 's:99' WHERE key = ? AND rg = 7").run(SORTED_KEY);
+		expect([await read(), errors]).toEqual([[], []]);
+	});
+});

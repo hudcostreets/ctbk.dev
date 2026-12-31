@@ -36,10 +36,14 @@ const logIndexError: NonNullable<D1RowGroupIndexOptions['onError']> = (e, phase,
 	console.warn(`rg_index ${phase} failed for ${what}: ${e instanceof Error ? e.message : String(e)}`);
 };
 
+/** `fences`: a fill also records, for each column a shard is sorted by, its row groups' first values
+ *  (`pyramid_rg_fences`), so a lookup on a big sorted shard seeks the row groups a filter can match instead of
+ *  scanning them all (pyrmts `specs/done/row-group-fences.md`). Avail tiles are sorted by `(s2_cell, dt)`. */
 export function rgIndex(db: D1Database, onError: D1RowGroupIndexOptions['onError'] = logIndexError): D1RowGroupIndex {
 	return new D1RowGroupIndex(db, {
 		statsCols: RG_INDEX_STATS_COLS,
 		shouldFill: (key, metadata) => metadata.row_groups.length >= minIndexRgs(key),
+		fences: true,
 		onError,
 	});
 }
