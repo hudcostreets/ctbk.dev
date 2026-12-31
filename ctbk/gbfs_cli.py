@@ -121,7 +121,7 @@ def gbfs_d1_drop(env_name: str, pyramids: tuple[str, ...], yes: bool) -> None:
 _READ_ONLY_SQL = re.compile(r'^\s*(SELECT|WITH|EXPLAIN|PRAGMA)\b', re.IGNORECASE)
 
 
-@gbfs_d1.command('query', help='Run SQL against the D1 database; each result row prints to stdout as a JSON line, each statement\'s rows read/written to stderr. Reads only (`SELECT` / `WITH` / `EXPLAIN` / `PRAGMA` statements) unless `-w`.')
+@gbfs_d1.command('query', help='Run SQL against the D1 database; each result row prints to stdout as a JSON line, each statement\'s rows read/written and SQL time to stderr. Reads only (`SELECT` / `WITH` / `EXPLAIN` / `PRAGMA` statements) unless `-w`.')
 @option('-C', '--wrangler-cwd', 'wrangler_cwd', default=str(DEFAULT_WRANGLER_CWD), show_default=True, help='Directory containing a `wrangler` binary (in `node_modules/.bin`).')
 @option('-D', '--db', default=DEFAULT_DB, show_default=True, help='D1 database name.')
 @option('-w', '--write', is_flag=True, help='Allow statements that write (billed per row written).')
@@ -134,7 +134,7 @@ def gbfs_d1_query(wrangler_cwd: str, db: str, write: bool, sql: str) -> None:
 		for row in rs['results']:
 			print(json.dumps(row))
 		meta = rs['meta']
-		err(f'statement {i + 1}: {len(rs["results"])} rows, {meta.get("rows_read")} read, {meta.get("rows_written")} written')
+		err(f'statement {i + 1}: {len(rs["results"])} rows, {meta.get("rows_read")} read, {meta.get("rows_written")} written, {meta.get("duration", 0):.1f} ms in SQL')
 
 
 @gbfs_d1.command('shards', help='Tabulate `pyramid_shards` grouped by (tier, shard_dur).')
