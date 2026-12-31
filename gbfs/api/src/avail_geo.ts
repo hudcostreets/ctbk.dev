@@ -39,8 +39,7 @@ import {
 	type Tier,
 } from 'pyrmts';
 import { parquetBackend } from 'pyrmts';
-import { r2Storage } from 'pyrmts-cfw';
-import { shardIndex, WATERMARK_TTL_MS } from './shard_index';
+import { D1ShardIndex, r2Storage } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
 import { busyResponse, FetchBusyError } from './fetch_guard';
 import { fetchSegmentIndexed, newIndexedReadStats, rgIndex } from './rg_index';
@@ -83,12 +82,9 @@ const DEFAULT_REDUCER: Reducer = 'mean';
  *  data is only ~2 months old — those tiers would have 0-2 bins each.
  *  Add them back here when the YAML grows them.
  *
- *  Base tier `/1m` (bin=1min, shard=1d) is fed by the cascading CFW's
- *  partial sub-shards (#130). pyrmts now supports per-(tier, cadence)
- *  earliest-watermark gating without cross-tier propagation (pyrmts
- *  #135 / `specs/per-cadence-earliest.md`), so /1m partials are trusted
- *  only for windows after cascade-start; coarser tiers' canonical
- *  coverage is preserved for older windows. */
+ *  Every tier is built from `AVAIL_GENESIS` on (the tick Lambda's tail rungs
+ *  extend coverage forward, never start it), so no tier's history begins
+ *  after a coarser one's, and the planner needs no earliest-coverage gate. */
 export const TIERS: Tier[] = [
 	// Each tier's tail rungs are the YAML's `lambda_shards` extensions,
 	// built and maintained by the `ctbk-avail-cascade-v5` tick Lambda.
@@ -311,76 +307,6 @@ function parseInstant(s: string | null): Date | null {
 	return Number.isNaN(d.getTime()) ? null : d;
 }
 
-// ─── ShardIndex-driven per-(tier, cadence) watermarks ─────────────────
-//
-// Watermarks live in D1 (`pyramid_watermarks` table). Updates come from `pyramid-cascade` (canonical shards) and the /5m sub-shard
-// CFW (partials, ctbk task #130) via `D1ShardIndex.recordShard`.
-//
-// `shardIndex` caches the D1 read per isolate with a 60s TTL + in-flight
-// dedupe, so concurrent requests share one D1 round-trip, and runs each
-// query on the calling request's binding (`shard_index.ts`). See pyrmts
-// `specs/done/partial-shards.md` §Watermark index.
-
-async function loadWatermarks(db: D1Database, pyramidName: string): Promise<Record<string, Date>> {
-	try {
-		const map = await shardIndex(db).getWatermarks(pyramidName);
-		return Object.fromEntries(map);
-	} catch {
-		// On any D1 fetch failure, return empty (no watermark gating).
-		// Better to over-trust shards than to crash queries on a transient D1 error.
-		return {};
-	}
-}
-
-// ─── Per-(tier, cadence) earliest watermarks ─────────────────────────
-//
-// Forward-rolling partials (#130 cascade) need per-cadence "available
-// since" gating so the planner doesn't emit partial keys for periods
-// before the cascade started writing. See pyrmts
-// `specs/per-cadence-earliest.md`. Source: `MIN(period_start)` from
-// the D1 `pyramid_shards` inventory grouped by (tier, cadence).
-// Cached per-isolate alongside the watermark cache.
-
-interface EarliestCache {
-	map: Record<string, Date>;
-	ts: number;
-}
-const _earliestCaches = new Map<string, EarliestCache>();
-
-async function loadEarliestPerShard(db: D1Database, pyramidName: string): Promise<Record<string, Date>> {
-	const now = Date.now();
-	const cached = _earliestCaches.get(pyramidName);
-	if (cached && (now - cached.ts) < WATERMARK_TTL_MS) {
-		return cached.map;
-	}
-	try {
-		// D1 column is still `cadence` pre-P3 rename. Legacy canonical
-		// rows have `cadence = ''`; pyrmts's new unified-ladder API expects
-		// every entry keyed `${tier}@${shardDur}` (no bare-tier sentinel),
-		// so canonical rows translate to the tier's largest configured shard.
-		const rs = await db.prepare(
-			`SELECT tier, cadence, MIN(period_start) AS earliest_ms
-			 FROM pyramid_shards
-			 WHERE pyramid = ?
-			 GROUP BY tier, cadence`
-		).bind(pyramidName).all<{ tier: string; cadence: string; earliest_ms: number }>();
-		const largestPerTier: Record<string, string> = Object.fromEntries(
-			TIERS.map((t) => [t.name, t.shards[t.shards.length - 1]!])
-		);
-		const map: Record<string, Date> = {};
-		for (const row of rs.results ?? []) {
-			const shardDur = row.cadence === '' ? largestPerTier[row.tier] : row.cadence;
-			if (!shardDur) continue;  // unknown tier; skip
-			map[`${row.tier}@${shardDur}`] = new Date(row.earliest_ms);
-		}
-		_earliestCaches.set(pyramidName, { map, ts: now });
-		return map;
-	} catch {
-		_earliestCaches.set(pyramidName, { map: {}, ts: now });
-		return {};
-	}
-}
-
 // ─── vocab covers (bbox → frozen-vocabulary terms) ───────────
 //
 // Rows live only at the frozen station-cell vocabulary + `s:<name>`
@@ -517,8 +443,8 @@ async function serveGeoReduced(
 	if (from === null || to === null) {
 		return errorResponse(400, 'from and to query params required (ISO-8601)', cors);
 	}
-	const userBinBudget = parsePositiveInt(url.searchParams.get('bin_budget'), 1024);
-	if (userBinBudget === null) return errorResponse(400, 'invalid bin_budget', cors);
+	const binBudget = parsePositiveInt(url.searchParams.get('bin_budget'), 1024);
+	if (binBudget === null) return errorResponse(400, 'invalid bin_budget', cors);
 	const cellBudget = parsePositiveInt(url.searchParams.get('cell_budget'), 1024);
 	if (cellBudget === null) return errorResponse(400, 'invalid cell_budget', cors);
 
@@ -583,43 +509,6 @@ async function serveGeoReduced(
 		? (hasIdKeys || userCoverLevels.length > 1 || userCellsExclude.length > 0 ? -1 : userCoverLevels[0]!)
 		: null;
 
-	// Watermark fall-through: the planner clips each tier to its
-	// `pyramid-cascade`-emitted manifest watermark (latest complete shard
-	// end), then walks finer tiers to fill the post-watermark tail.
-	// Empty `watermarks` = trust all shards (legacy behavior pre-manifest).
-	//
-	// Per-(tier, cadence) earliest gating: forward-rolling /1m partials
-	// (#130) only have coverage from the cascade's first write onward.
-	// pyrmts #135 (`earliestPerShard`) gates per-entry without cross-
-	// tier propagation, so old queries fall through cleanly to /2m+
-	// canonical. Source from D1 `MIN(period_start) GROUP BY tier, cadence`.
-	// Independent D1 reads (each cached per isolate): one round trip, not two.
-	const [watermarks, earliestPerShard] = await timer.time('meta', () => Promise.all([
-		loadWatermarks(db, pyramidName),
-		loadEarliestPerShard(db, pyramidName),
-	]));
-
-	// pickTier doesn't know about `earliestPerShard` — it picks the
-	// finest tier that fits the bin budget without considering whether
-	// that tier's data covers the query window. If pickTier lands on /1m
-	// for a query starting before /1m's earliest, the segment loop walks
-	// /1m only (outputIdx=0; no fall-through to coarser indices), all
-	// entries get gated out → 0 segments. Workaround: cap binBudget below
-	// /1m's bin count when the query window extends before /1m's earliest
-	// available data, forcing pickTier to /2m+ where canonical coverage
-	// reaches further back.
-	const oneMEarliest = earliestPerShard['1m@5min']
-		?? earliestPerShard['1m@10min']
-		?? earliestPerShard['1m@30min']
-		?? earliestPerShard['1m@1h']
-		?? earliestPerShard['1m@3h']
-		?? earliestPerShard['1m@12h'];
-	const queryStartsBefore1mEarliest = oneMEarliest && from < oneMEarliest;
-	const rangeMinutes = Math.ceil((to.getTime() - from.getTime()) / 60_000);
-	const binBudget = queryStartsBefore1mEarliest
-		? Math.min(userBinBudget, rangeMinutes - 1)
-		: userBinBudget;
-
 	// Inventory-driven planning (min-cover-aware): reads pick tiles from
 	// the D1 `pyramid_shards` inventory rather than synthesizing keys from
 	// ladder × watermarks — under min-cover maintenance a rung's watermark
@@ -645,9 +534,9 @@ async function serveGeoReduced(
 	let plan: GeoQueryPlan;
 	try {
 		const input = userCells !== null
-			? { range: { from, to }, binBudget, outputCells: { res: userOutputRes!, cells: userCells }, watermarks, earliestPerShard, limits: AVAIL_LIMITS }
-			: { range: { from, to }, binBudget, bbox: bbox!, cellBudget, watermarks, earliestPerShard, limits: AVAIL_LIMITS };
-		plan = await timer.time('plan', () => planGeoQueryFromIndex(pyramid, input, shardIndex(db), pyramidName, { tiersPerRound: AVAIL_LIST_TIERS_PER_ROUND }));
+			? { range: { from, to }, binBudget, outputCells: { res: userOutputRes!, cells: userCells }, limits: AVAIL_LIMITS }
+			: { range: { from, to }, binBudget, bbox: bbox!, cellBudget, limits: AVAIL_LIMITS };
+		plan = await timer.time('plan', () => planGeoQueryFromIndex(pyramid, input, new D1ShardIndex(db), pyramidName, { tiersPerRound: AVAIL_LIST_TIERS_PER_ROUND }));
 	} catch (err) {
 		if (err instanceof PlanLimitError) {
 			return errorResponse(413, `plan too large: ${err.limit} ${err.requested} > ${err.allowed}`, cors);

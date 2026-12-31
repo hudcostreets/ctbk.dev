@@ -45,8 +45,7 @@ import {
 	type Tier,
 } from 'pyrmts';
 import { parquetBackend } from 'pyrmts';
-import { r2Storage } from 'pyrmts-cfw';
-import { shardIndex } from './shard_index';
+import { D1ShardIndex, r2Storage } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
 import { acquireFooterSlot, busyResponse, FetchBusyError } from './fetch_guard';
 import { fetchSegmentIndexed, rgIndex } from './rg_index';
@@ -429,7 +428,7 @@ export async function serveRides(
 
 	const pyramid = ridesPyramid(bucket, variant, anchor, cellsRoute);
 	const pyramidName = `${variant.registry?.() ?? variant.prefix}-${anchor}`;
-	const registered = await shardIndex(db).listShards(pyramidName, { range: { from, to } });
+	const registered = await new D1ShardIndex(db).listShards(pyramidName, { range: { from, to } });
 	// One planner for both modes: pyrmts-geo forwards `targetBin` as of
 	// `69de58b`, so explicit-width queries no longer need the time-only
 	// planner detour (which cost `outputRes` and per-segment cells).
