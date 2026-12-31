@@ -1445,12 +1445,14 @@ def _ym_month(ym: str) -> tuple[str, datetime]:
 @gbfs.command('rides-extend', help='Monthly `rides` cadence for one freshly-ingested month: (1) mirror `normalized/<YM>.parquet` from the DVX cache to its plain key, within R2 (the Batch factory lists that prefix); (2) journal the previous month on `rides-start` (spillback refold); (3) `engine submit -f` both anchors on HCCS Batch, capped at the first of the month after YM; (4) canonicalize [prev month, month-end) through each manifest (new hashed keys); (5) `engine register` each manifest into D1; (6) row-group index fill of the new keys (`rgi backfill`) + prune of superseded keys\' entries. Station-map/vocab/canonicalize-map regen for new stations is NOT covered — a canonicalize-map change needs a full-range `engine canonicalize`. Needs HCCS AWS creds (Batch), R2 RW creds, CLOUDFLARE_ACCOUNT_ID, and CTBK_REGISTRY_SECRET.')
 @option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker whose registry proxy registers + indexes + prunes (shared D1).')
 @option('-n', '--dry-run', is_flag=True, help='Print planned actions (and engine commands); no writes or submits.')
+@option('-U', '--upload-config', is_flag=True, help='Upload this checkout\'s anchor configs to R2 where they differ (`engine submit -U`); without -U, a difference fails before any write.')
 @argument('ym', metavar='YM')
 @click.pass_context
 def rides_extend(
 	ctx: click.Context,
 	env_name: str,
 	dry_run: bool,
+	upload_config: bool,
 	ym: str,
 ) -> None:
 	from ctbk.pyramid_cascade.lite import RIDES_GENESIS
@@ -1459,6 +1461,9 @@ def rides_extend(
 	m1 = datetime(m0.year + 1, 1, 1, tzinfo=timezone.utc) if m0.month == 12 else m0.replace(month=m0.month + 1)
 	os.environ.setdefault('CTBK_REGISTRY_URL', API_URLS[env_name])
 	_use_r2_rw_env()
+	if not dry_run:
+		for config_name, prefix, _ in RIDES_ANCHOR_SPECS:
+			_engine_config_sync(config_name, prefix, upload_config)
 
 	# 1. Plain-key mirror: the engine's rides factory discovers months by
 	# listing `normalized/` — DVX pushes only content-addressed blobs.
@@ -1519,6 +1524,7 @@ def rides_extend(
 @option('-f/-F', '--fine/--no-fine', default=True, help='Minute-first serving cadence (default); -F selects the legacy hourly prefix.')
 @option('-n', '--dry-run', is_flag=True, help='Print repair, submits, and finality publication; no writes.')
 @option('-t', '--timeout', type=float, default=3600, show_default=True, help='`engine watch` deadline, seconds (both anchors run concurrently).')
+@option('-U', '--upload-config', is_flag=True, help='Upload this checkout\'s anchor configs to R2 where they differ (`engine submit -U`); without -U, a difference fails before any write.')
 @argument('ym', metavar='YM')
 @click.pass_context
 def rides_tl_extend(
@@ -1526,6 +1532,7 @@ def rides_tl_extend(
 	fine: bool,
 	dry_run: bool,
 	timeout: float,
+	upload_config: bool,
 	ym: str,
 ) -> None:
 	from ctbk.pyramid_cascade.engine_check import config_rg_size
@@ -1537,6 +1544,9 @@ def rides_tl_extend(
 	from ctbk.pyramid_cascade.engine_check import load_pyramid
 	from pyrmts_engine.invalidation import invalidate, load_invalidations
 	specs = RIDES_TL_FINE_ANCHOR_SPECS if fine else RIDES_TL_ANCHOR_SPECS
+	if not dry_run:
+		for config_name, prefix, _ in specs:
+			_engine_config_sync(config_name, prefix, upload_config)
 	p0 = datetime(m0.year - 1, 12, 1, tzinfo=timezone.utc) if m0.month == 1 else m0.replace(month=m0.month - 1)
 	if dry_run:
 		err(f'invalidate: would journal [{p0:%Y-%m-%d}, {m0:%Y-%m-%d}) on {specs[0][0]}')
@@ -1958,6 +1968,11 @@ def gbfs_engine_jobdef(dry_run: bool, seed_secrets: bool, image: str) -> None:
 	err(f"registered rev {out['revision']}: {image}")
 
 
+def _engine_prefix(config_name: str, scratch_prefix: str | None) -> str:
+	"""The key prefix an engine build writes under (and reads `config.yaml` from)."""
+	return scratch_prefix or f'{config_name}-engine-check'
+
+
 def _engine_submit_cmd(
 	config_name: str,
 	*,
@@ -1985,7 +2000,7 @@ def _engine_submit_cmd(
 	on_demand: bool = False,
 ) -> list[str]:
 	"""The `pyrmts-engine batch submit` command for one build."""
-	prefix = scratch_prefix or f'{config_name}-engine-check'
+	prefix = _engine_prefix(config_name, scratch_prefix)
 	bucket = os.environ.get('R2_BUCKET', 'ctbk')
 	from ctbk.pyramid_cascade.engine_check import _rides_anchor
 	sort = _engine_sort(config_name)
@@ -2052,13 +2067,63 @@ def _redact_cmd(cmd: list[str]) -> list[str]:
 	return [re.sub(r'^([A-Z0-9_]*(?:KEY|SECRET)[A-Z0-9_]*)=.+', r'\1=<redacted>', a) for a in cmd]
 
 
-def _engine_submit(config_name: str, *, dry_run: bool = False, **kwargs) -> int:
-	"""Build + run the `pyrmts-engine batch submit` command; returns its
-	exit code (0 for dry-run, which prints the command instead)."""
+def _engine_config_yaml(config_name: str, prefix: str) -> str:
+	"""The config an engine build under `prefix` should read: the merged
+	ladder at the config's own prefix, else re-keyed under the scratch
+	prefix (what `engine config [-R] -u` and `engine seed` upload)."""
+	from ctbk.pyramid_cascade.engine_check import config_prefix, merged_yaml, scratch_yaml
+	merged = merged_yaml(config_name)
+	return merged if prefix == config_prefix(merged) else scratch_yaml(config_name, prefix)
+
+
+def _engine_config_sync(config_name: str, prefix: str, upload: bool) -> None:
+	"""Check that `<prefix>/config.yaml` on R2, which an engine job reads, is
+	the one this checkout generates: a config change that's never uploaded
+	builds with the old one (without `rowGroupIndex`, the engine writes
+	unindexed shards). On a mismatch, print the diff, then PUT the
+	checkout's version if `upload` (CI, where main is the source of truth),
+	else raise."""
+	import difflib
+	want = _engine_config_yaml(config_name, prefix)
+	client, bucket = _r2_client(rw=True)
+	key = f'{prefix}/config.yaml'
+	src = f'r2://{bucket}/{key}'
+	try:
+		have = client.get_object(Bucket=bucket, Key=key)['Body'].read().decode()  # type: ignore[attr-defined]
+	except client.exceptions.NoSuchKey:  # type: ignore[attr-defined]
+		have = None
+	if have == want:
+		return
+	if have is None:
+		err(f'{src}: missing')
+	else:
+		err(''.join(difflib.unified_diff(
+			have.splitlines(keepends=True),
+			want.splitlines(keepends=True),
+			fromfile=src,
+			tofile=f'configs/pyramids/{config_name}.yaml',
+		)), end='')
+	if not upload:
+		raise click.ClickException(f"{src} isn't this checkout's {config_name} config; pass -U to upload it")
+	client.put_object(Bucket=bucket, Key=key, Body=want.encode(), ContentType='application/yaml')  # type: ignore[attr-defined]
+	err(f'→ {src} ({len(want):,} B)')
+
+
+def _engine_submit(
+	config_name: str,
+	*,
+	dry_run: bool = False,
+	upload_config: bool = False,
+	**kwargs,
+) -> int:
+	"""Build + run the `pyrmts-engine batch submit` command, after checking
+	the R2 config it names (`_engine_config_sync`); returns its exit code (0
+	for dry-run, which prints the command instead)."""
 	cmd = _engine_submit_cmd(config_name, **kwargs)
 	if dry_run:
 		print(' '.join(_redact_cmd(cmd)))
 		return 0
+	_engine_config_sync(config_name, _engine_prefix(config_name, kwargs.get('scratch_prefix')), upload_config)
 	return subprocess.run(cmd).returncode
 
 
@@ -2096,6 +2161,7 @@ def _engine_submit_job(cmd: list[str]) -> str:
 @option('-r', '--range', 'range_', default=None, help='Half-open build range `[FROM]/TO` (UTC ISO; FROM defaults to genesis).')
 @option('-s', '--source', 'source_rung', default='1m', show_default=True, help='Source tier, `tier` (min-cover: read the tier as stored) or `tier@shard_dur` (pin one rung, e.g. seeded scratch).')
 @option('-t', '--max-missing', type=float, default=None, help='Fraction of source periods allowed to be absent before the build fails (build --max-missing). An uncapped `-f` fill expects a cover reaching `now`, so the in-progress month\'s unpublished source is a legitimate miss. Open/future periods no longer count (either side of the ratio) unless `--strict-open-periods`, so the in-progress month needs no tolerance. NOTE the denominator is the sources THIS fill reads, not all history: a gap-fill touching 8 closed source months fails at 1/8=0.125.')
+@option('-U', '--upload-config', is_flag=True, help='If `<prefix>/config.yaml` on R2 differs from this checkout\'s, upload the checkout\'s first (CI: main is the source of truth); without -U, a difference fails the submit.')
 @option('-u', '--resume', is_flag=True, help='Skip shards already in the manifest (resume after a Spot reclaim).')
 @option('-V', '--vcpus', type=int, default=None, help='Override job vCPUs.')
 @option('-W', '--watch', is_flag=True, help='Tail the job log stream; exit with its status.')
@@ -2122,6 +2188,7 @@ def gbfs_engine_submit(
 	range_: str | None,
 	source_rung: str,
 	max_missing: float | None,
+	upload_config: bool,
 	resume: bool,
 	vcpus: int | None,
 	watch: bool,
@@ -2148,7 +2215,7 @@ def gbfs_engine_submit(
 		dry_run=dry_run, on_demand=on_demand, scratch_prefix=scratch_prefix, range_=range_,
 		source_rung=source_rung, max_missing=max_missing, resume=resume, vcpus=vcpus,
 		watch=watch, window=window, source_spec=source_spec,
-		ignore_invalidations=ignore_invalidations,
+		ignore_invalidations=ignore_invalidations, upload_config=upload_config,
 	))
 
 

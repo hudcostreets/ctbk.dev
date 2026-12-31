@@ -127,7 +127,10 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CTBK_REGISTRY_SECRET: ${{ secrets.CTBK_REGISTRY_SECRET }}
-        run: .github/scripts/hccs-aws.sh ctbk gbfs engine submit -C smg-v1 -p smg-v1 -x ctbk_engine_src:smg_daily -f -W -w 1h
+          # `-U`: sync R2's `smg-v1/config.yaml` (what the job reads) to main's.
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: .github/scripts/hccs-aws.sh ctbk gbfs engine submit -C smg-v1 -p smg-v1 -x ctbk_engine_src:smg_daily -f -U -W -w 1h
 
       # Last per-day output: its presence is what marks a day done for `pending-days`.
       - name: Build /day raw bundle for the days

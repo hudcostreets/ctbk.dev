@@ -263,7 +263,7 @@ jobs:
           HCCS_AWS_DURATION: '14400'
           CTBK_REGISTRY_SECRET: ${{ secrets.CTBK_REGISTRY_SECRET }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: .github/scripts/hccs-aws.sh ctbk gbfs rides-extend ${{ steps.args.outputs.ym }}
+        run: .github/scripts/hccs-aws.sh ctbk gbfs rides-extend -U ${{ steps.args.outputs.ym }}
 
       # ─── `rides-tl` monthly cadence (specs/timelapse-map.md, P4) ─────
       # The time-first transposes behind `/api/tl`: fill both anchors on
@@ -278,7 +278,7 @@ jobs:
         continue-on-error: true
         env:
           HCCS_AWS_DURATION: '14400'
-        run: .github/scripts/hccs-aws.sh ctbk gbfs rides-tl-extend ${{ steps.args.outputs.ym }}
+        run: .github/scripts/hccs-aws.sh ctbk gbfs rides-tl-extend -U ${{ steps.args.outputs.ym }}
 
       - name: Notify Slack — rides-tl extend outcome
         if: (steps.rides_tl.outcome == 'success' || steps.rides_tl.outcome == 'failure') && inputs.quiet != true
