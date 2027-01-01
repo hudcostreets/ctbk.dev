@@ -34,7 +34,7 @@ The streak's first post notifies; repeats don't (thread replies reach only threa
 
 ## Status
 
-Code done; awaiting live verification:
-- [ ] A workflow failure shows its emoji avatar and title as the sender; a repeat replies in its thread and the first post counts it; the next success posts "recovered" there.
-- [ ] Two consecutive site deploys share a thread.
-- [ ] A Worker incident shows 🚨 as its avatar, and its resolution edit shows the "Resolved" line.
+Done. Live checks, read back from #ctbk-bot through `conversations.history` on 2027-01-01:
+- [x] A workflow failure shows its emoji avatar and title as the sender (the Jan 1 compaction failure posted as `GBFS daily compaction (schedule) failed`, `:x:`); its repeat replied in the thread, and the first post ended `recovered 2027-01-01 15:10 UTC`.
+- [x] Consecutive site deploys share a thread (`ctbk.dev deployed`, `:rocket:`; `15 in a row · latest 2027-01-01 18:02 UTC`). Failed deploys get their own sender (`ctbk.dev deploy FAILED`, `:x:`) and streak.
+- [ ] A Worker incident shows 🚨 as its avatar. Unverified: the only incident since the Worker change (2026-12-11) predates the 2026-12-13 reinstall and still shows the app's identity. Its resolution edit does show the "Resolved" line. Check at the next incident.
