@@ -1,5 +1,9 @@
 # Materialized station canonicalization — ctbk side
 
+> **Closed (triage, 2027-01-01).** Tasks 1–6 are done: P1a/P1b (`37122f75`), canonical `c:` rows served by default with `?raw=1` for audit (`1a98dfee`, `gbfs/api/src/canon.ts`), the re-key (`specs/done/rides-rekey.md`), and the `/merge-review` page. Task 3's automatic per-shard invalidation became a manual step: a canonicalize-map change needs a full-range `ctbk gbfs engine canonicalize` (`gbfs_cli.py`). Leftovers:
+> - Task 7 (the same identity rollup for the avail and SMG pyramids) never started. Likely near-zero value, since GBFS history starts 2026-04; sizing it means counting merged clusters with ≥2 members active since 2026-04-07 (the canonicalize map × GBFS `station_information`).
+> - The human review of the 37 clusters whose members sit more than 1 km apart (`specs/done/rides-rekey.md`) has no record of being done.
+
 Status: proposed (2026-09-13, revised after pyrmts round-trip). ctbk-side
 companion to the pyrmts spec `pyrmts/specs/ctbk-serve-time-canonicalization.md`
 (the design rationale + the engine capability live there; this file is ctbk's

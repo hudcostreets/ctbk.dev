@@ -153,6 +153,10 @@ Left:
   - `?pies=1` / the `?api=1` pie overlay and the `t=` tile-style picker exist only on Leaflet. GL follows the theme (light / dark raster).
   - `/s/:id` still uses Leaflet.
 - Fan default on GL, tilt, and ribbons (see Stage 3 "Open").
+- From `specs/done/map-modes-and-ranges.md` (merged 2027-01-01):
+  - Range-driven counts (`/api/totals?kind=trips&scope=stations`) and the start/end side toggle as the default on the GL map and the Home embed, instead of the latest month's static JSON (today only under `?api=1`). Belongs to step 4's shared `(sel, range)` model. About a day.
+  - Pies on GL: half a day to a day.
+  - 3D columns (`ColumnLayer`, stage 4): one to two days.
 
 #### Flow encoding v2 + phone layout (2026-09-29)
 

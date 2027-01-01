@@ -1,5 +1,7 @@
 # ctbk pipeline audit (2026-08-30): what runs, what's stored where, what's safe to move/delete
 
+> **Closed (triage, 2027-01-01).** The plan ran: the frontend reads R2 (`0ebf1138`), the DVX remote is R2 (`73eed89d`; S3 remote dropped in `43efde8a`), `normalized/` is on R2 (`1dac7b5f`), and the frozen prefixes were archived to R2 rather than deleted (`specs/done/rac-ctbk-shutdown.md`), so §4's deletion gate no longer blocks anything. Nothing has to happen before `s3://ctbk` expires on 2027-02-01: every `s3://ctbk` reference in code uses the R2 endpoint. Step 4 (provenance) continues as `batch-pipeline.md` Phase 2. Step 6's last cleanups landed with this note: the root `index.html` (a 2021 S3 bucket-listing page) and `www/fix-mime-type.sh` are gone, and `Pipeline.mdx` points at `specs/done/`. Open question for Ryan: delete `csvs/` (43 GB) from the R2 archive.
+
 Status: reference + plan (2026-08-30). Written before completing the S3→R2 migration (`s3-to-r2-migration.md`) and before any archival deletion, because the deletion touches data that is partly still live and whose DVX provenance is incomplete. Synthesized from a code+docs+www+session-history audit (four parallel passes) and a `/read` of the `dvx` session's reproducibility work.
 
 The point: establish the *actual* current-state model (docs are materially stale), classify every `s3://ctbk` prefix, and define the reproducibility test that must pass before we retire anything.

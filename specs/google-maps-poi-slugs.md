@@ -5,6 +5,8 @@
 Proposed. Low priority — the current `?q=lat,lon` link works; this is a polish
 improvement.
 
+Still open (triage, 2027-01-01): `StationDetail.tsx` still builds `google.com/maps?q=${lat},${lon}`, and `place_id` appears nowhere. First step: spot-check by hand whether Citi Bike docks have Google Places entries at all (about 30 minutes). If they don't, close this as obsolete.
+
 ## Motivation
 
 The Google Maps link on `/s/:slug` currently uses a raw lat/lon query:

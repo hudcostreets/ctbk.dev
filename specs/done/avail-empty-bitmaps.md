@@ -1,5 +1,11 @@
 # avail: empty/full bitmaps — exact station-set reliability over strided time windows
 
+> **Closed (triage, 2027-01-01).** Increment 2 shipped in `0ae30dec` (2026-09-06): the worker's `/api/empty` with the `series` reduction (`gbfs/api/src/empty.ts`), though nothing in `www` calls it. The SMG states pyramid (`specs/done/avail-smg-pyramid.md`) answers the per-station questions in Goal 1: `SmgPanel` on `/`, `/s/:slug` and `?sel=`, and `SmgByHour` (by hour, with a weekdays filter, `4dc6a3a8`). The daily `empty build` stays: it also writes the SMG source parquet. Optional leftovers, none planned:
+> - Goal 2, "all K stations empty at the same minute": the `window` reduction (`index.ts` rejects every `reduce` but `series`) plus a set view in the frontend. About 2 days.
+> - `SmgByHour` for station groups (it's on the station page only). A few hours.
+> - The tail rungs and heatmap: dropped.
+> - `empty-v1p` → `empty` is in `deversion-clean-slate.md` phase 5.
+
 Status: in progress — increment 1 landed 2026-09-04 (builder + backfill, packed layout, forward-filled planes, coverage artifacts; bake-off in §9); the §9.2 coverage/health thread shipped and deployed 2026-09-06 (`/api/coverage`, `/health` history, `/health/feed`). Next: **increment 2** — worker `/api/empty` (Zarr reader ported to TS) with the two reductions in §4.1; the `series` reduction powers the over-time chart (§5), embedded on the homepage as the K = all case (no whole-system special-casing). Supersedes [`avail-outage-aggregations.md`] (the `/api/avail-v3/stats` + `n_empty`-per-cell + keyed week-hour-pyramid line of thinking); see "What this retires" below. Experiments in §1 are done (`tmp/empty-bitmap-exp.py`, output in `tmp/empty-bitmap-exp.out`).
 
 ## Goal

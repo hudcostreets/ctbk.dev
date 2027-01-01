@@ -1,5 +1,7 @@
 # Spec: stations map — arbitrary date ranges + mode toggle (circles | pies | cylinders3d)
 
+> **Merged into `unified-page-architecture.md` (triage, 2027-01-01).** Phase 1 shipped only behind `?api=1` (`bec7c9f6`); the default map still reads the monthly static JSON. Phase 2's pies are still Leaflet-only (`?pies=1`). Phase 3 (deck.gl as a Leaflet overlay) is moot now that the GL map is the default, and phase 4 is done. What's left (range-driven counts and the side toggle by default, pies on GL, 3D columns) moved to that spec's "Left" list. `/stations` also stopped fetching `/api/totals` on every load when it only uses the result under `?api=1`.
+
 Status: **open** (2026-05-02).
 
 ## Goals

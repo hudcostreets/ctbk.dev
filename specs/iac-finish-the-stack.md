@@ -1,6 +1,11 @@
 # Finish the ctbk infra stack: all cloud resources under Pulumi
 
-Status: proposed (2026-08-29, rev 2). Rev 2 adopts the explicit goal — **Pulumi covering every cloud resource, AWS and CF** — and reorders the increments (loop before breadth) after the finding that the stall was an automation gap, not a coverage gap. Companion to `s3-to-r2-migration.md` (the "where it serves" change) and the pyrmts session's `specs/pyrmts-iac-answer.md` / pyrmts `specs/iac-boundary.md` (which argued the shape). First increment is landed.
+Status (triage, 2027-01-01): increment 0 (drift detection, `90a50fbb`) runs on HCCS, and AWS coverage landed in `infra/aws_hccs.py` (Lambda, tick rule, ECR, Batch for the engine and `ctbk-reproc`, IAM and the GHA OIDC role, Secrets Manager) plus Cloudflare R2 CORS, the data cache rule and the www redirect. Moot: the S3 bucket and RAC Lambdas, `deploy-image.py` (CI builds the image; Pulumi ignores `image_uri`), the cascade Worker, and ctbk's own movie Batch stack. Remaining, none user-visible:
+- Increment 1, the CI loop: state is still `file://./state`, nothing in CI runs Pulumi, and changes go out as targeted `pulumi up` from the laptop. A scheduled `pulumi preview --expect-no-changes` needs the passphrase and Cloudflare/OIDC secrets in CI (half a day to a day).
+- Import the custom domains (`ctbk.dev`, attached in the dashboard; `data.ctbk.dev`), and add `ctbk-clock`, `ctbk-gbfs-compactor`, `ctbk-gbfs-api-dev` and `ctbk-dev` to `WORKERS` (`infra/__main__.py`). About half a day.
+- Retire the `dev` stack, whose state still describes RAC Cloudflare R2, D1 and a Queue. First check the RAC Cloudflare dashboard: `s3-to-r2-hccs.md` kept RAC R2 and D1 "as backup — purge later", and nothing records that purge.
+
+Earlier: Status: proposed (2026-08-29, rev 2). Rev 2 adopts the explicit goal — **Pulumi covering every cloud resource, AWS and CF** — and reorders the increments (loop before breadth) after the finding that the stall was an automation gap, not a coverage gap. Companion to `s3-to-r2-migration.md` (the "where it serves" change) and the pyrmts session's `specs/pyrmts-iac-answer.md` / pyrmts `specs/iac-boundary.md` (which argued the shape). First increment is landed.
 
 ## The goal
 
