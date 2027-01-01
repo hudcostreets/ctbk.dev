@@ -144,3 +144,23 @@ def test_head_ts_gives_up_after_attempts(monkeypatch):
     with pytest.raises(ReadTimeoutError):
         r2_with(cli).head_ts(KEY)
     assert len(cli.calls) == gbfs_raw_gc.BODY_READ_ATTEMPTS
+
+
+class RecordingDeleter:
+    def __init__(self):
+        self.calls: list[list[str]] = []
+
+    def delete_objects(self, Bucket: str, Delete: dict) -> dict:
+        assert (Bucket, Delete['Quiet']) == ('ctbk', True)
+        self.calls.append([o['Key'] for o in Delete['Objects']])
+        return {}
+
+
+def test_delete_sends_chunks_through_the_long_timeout_client(monkeypatch):
+    monkeypatch.setattr(gbfs_raw_gc, '_r2_creds', lambda rw: ('acct', 'akid', 'sk'))
+    r2 = R2(4)
+    assert (r2.cli.meta.config.read_timeout, r2.deleter.meta.config.read_timeout) == (20, gbfs_raw_gc.DELETE_READ_TIMEOUT)
+    r2.deleter = RecordingDeleter()
+    keys = [f'k{i:04d}' for i in range(1201)]
+    r2.delete(keys)
+    assert [(c[0], c[-1], len(c)) for c in r2.deleter.calls] == [('k0000', 'k0499', 500), ('k0500', 'k0999', 500), ('k1000', 'k1200', 201)]

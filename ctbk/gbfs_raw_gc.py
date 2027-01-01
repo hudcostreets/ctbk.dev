@@ -29,7 +29,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from time import sleep
+from time import monotonic, sleep
 
 from click import argument, option
 from utz import err
@@ -49,6 +49,11 @@ VARIANT_RE = re.compile(r'(\d+)-[0-9a-f]{64}\.json')
 DAY_RE = re.compile(r'\d{4}-\d\d-\d\d')
 HEAD_TS_RE = re.compile(rb'\{\s*"ts"\s*:\s*(\d+)')
 BODY_READ_ATTEMPTS = 4
+# `DeleteObjects` answers only once R2 has processed every key in the request,
+# so the 20s stall timeout suited to range GETs cut off slow-but-live deletes:
+# run 53102027924 failed on one after 8 attempts, 50 days into a 60-day GC.
+DELETE_CHUNK = 500
+DELETE_READ_TIMEOUT = 120
 
 
 def manifest_key(day: str) -> str:
@@ -171,6 +176,10 @@ class R2:
             's3', endpoint_url=self.endpoint, aws_access_key_id=akid, aws_secret_access_key=sk,
             region_name='auto', config=Config(max_pool_connections=max(jobs, 10), read_timeout=20, retries={'max_attempts': 8, 'mode': 'adaptive'}),
         )
+        self.deleter = boto3.client(
+            's3', endpoint_url=self.endpoint, aws_access_key_id=akid, aws_secret_access_key=sk,
+            region_name='auto', config=Config(read_timeout=DELETE_READ_TIMEOUT, retries={'max_attempts': 5, 'mode': 'standard'}),
+        )
         self.pool = ThreadPoolExecutor(jobs)
 
     def day_prefixes(self, prefix: str) -> set[str]:
@@ -240,14 +249,18 @@ class R2:
             raise RuntimeError(f'copy {src} → {dst}: etag/size mismatch')
 
     def delete(self, keys: list[str]) -> None:
-        for i in range(0, len(keys), 1000):
-            chunk = keys[i:i + 1000]
-            resp = self.cli.delete_objects(Bucket=self.bucket, Delete={'Objects': [{'Key': k} for k in chunk], 'Quiet': True})
+        for i in range(0, len(keys), DELETE_CHUNK):
+            chunk = keys[i:i + DELETE_CHUNK]
+            resp = self.deleter.delete_objects(Bucket=self.bucket, Delete={'Objects': [{'Key': k} for k in chunk], 'Quiet': True})
             if errs := resp.get('Errors'):
                 raise RuntimeError(f'delete_objects: {len(errs)} errors, e.g. {errs[0]}')
 
 
-def gc_day(r2: R2, day: str, dry_run: bool) -> tuple[DayPlan, int]:
+def gc_day(r2: R2, day: str, dry_run: bool) -> tuple[DayPlan, int, dict[str, float]]:
+    """GC one day: verify, then copy variants, write the manifest, delete.
+    Returns the plan, the bytes it deletes, and seconds spent verifying and deleting."""
+    t0 = monotonic()
+    secs = {'verify': 0.0, 'delete': 0.0}
     listings = {p: r2.ls(f'{p}/{day}/') for p in RAW_PREFIXES}
     wal_keys = [k for k in listings[WAL_PREFIX] if k.endswith('.json')]
     pq = r2.parquet_ts(day)
@@ -255,14 +268,17 @@ def gc_day(r2: R2, day: str, dry_run: bool) -> tuple[DayPlan, int]:
     plan = plan_day(day, pq[0] if pq else None, wal, list(listings[GENERATION_PREFIX]), list(listings[V11_PREFIX]))
     doomed = set(plan.delete)
     nbytes = sum(size for listing in listings.values() for k, size in listing.items() if k in doomed)
+    secs['verify'] = monotonic() - t0
     if plan.problems or dry_run or not plan.delete:
-        return plan, nbytes
+        return plan, nbytes, secs
     for k in plan.variants:
         r2.copy_verified(k, variant_key(day, k.rsplit('/', 1)[1]))
     now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     r2.put_json(manifest_key(day), merge_manifest(r2.get_json(manifest_key(day)), plan, pq[1], nbytes, now))
+    t1 = monotonic()
     r2.delete(plan.delete)
-    return plan, nbytes
+    secs['delete'] = monotonic() - t1
+    return plan, nbytes, secs
 
 
 @gbfs.command('raw-gc', help='Delete raw GBFS minute JSONs (WAL aliases, generations, 1.1 backup polls) for days older than the retention window, each day only after verifying its daily `gbfs/status/<day>.parquet` holds every LU they recorded; same-LU content variants move to `gbfs/status-variants/`, and a `gbfs/raw-gc/<day>.json` manifest records each deletion. Exits 1 if any day fails verification (that day is left untouched). `ctbk/gbfs_raw_gc.py`.')
@@ -284,18 +300,18 @@ def raw_gc(jobs: int, keep_days: int, max_days: int | None, dry_run: bool, days:
         todo = todo[:max_days]
     err(f'{len(todo)} day(s) to GC (keep {keep_days}d, cutoff {today - timedelta(days=keep_days)}){" [dry run]" if dry_run else ""}')
     failed, total = [], 0
-    print('day\tstatus\twal\tgenerations\tv11\tvariants\tfilled\tGB')
+    print('day\tstatus\twal\tgenerations\tv11\tvariants\tfilled\tGB\tverify_s\tdelete_s')
     for day in todo:
-        plan, nbytes = gc_day(r2, day, dry_run)
+        plan, nbytes, secs = gc_day(r2, day, dry_run)
         if plan.problems:
             failed.append(day)
             err(f'{day}: {len(plan.problems)} problem(s), e.g. {plan.problems[:3]}')
-            print(f'{day}\tFAIL\t\t\t\t\t\t')
+            print(f'{day}\tFAIL\t\t\t\t\t\t\t{secs["verify"]:.0f}\t')
             continue
         total += nbytes
         c = plan.counts
         status = 'empty' if not plan.delete else ('ok' if dry_run else 'deleted')
-        print(f'{day}\t{status}\t{c.get("wal", 0)}\t{c.get("generations", 0)}\t{c.get("v11", 0)}\t{len(plan.variants)}\t{len(plan.filled)}\t{nbytes / 1e9:.2f}', flush=True)
+        print(f'{day}\t{status}\t{c.get("wal", 0)}\t{c.get("generations", 0)}\t{c.get("v11", 0)}\t{len(plan.variants)}\t{len(plan.filled)}\t{nbytes / 1e9:.2f}\t{secs["verify"]:.0f}\t{secs["delete"]:.0f}', flush=True)
     err(f'{"would free" if dry_run else "freed"} {total / 1e9:.1f} GB over {len(todo) - len(failed)} day(s); {len(failed)} failed{": " + " ".join(failed) if failed else ""}')
     if failed:
         raise SystemExit(1)
