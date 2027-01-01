@@ -86,9 +86,9 @@ describe('io_timing', () => {
 		const map = await ((await r2.get('m')) as R2ObjectBody).json();
 		const precondition = (await r2.get('b'))!;
 		const head = await r2.head('c');
-		// 'héllo' is 6 bytes (é is 2), read 3 times; the map 13 bytes.
+		// 'héllo' is 6 bytes (é is 2), read 3 times; the map 13 bytes. Four binding calls: body reads aren't calls.
 		expect([a.key, reads, map, 'arrayBuffer' in precondition, head, io.times().r2]).toEqual([
-			'a', [6, 'héllo', 6], { 's:1': 'c:1' }, false, { key: 'c' }, { ms: 0, calls: 8, bytes: 31 },
+			'a', [6, 'héllo', 6], { 's:1': 'c:1' }, false, { key: 'c' }, { ms: 0, calls: 4, bytes: 31 },
 		]);
 	});
 

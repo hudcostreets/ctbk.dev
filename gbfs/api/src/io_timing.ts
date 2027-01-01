@@ -1,7 +1,8 @@
 /**
  * Per-request I/O timing: wrap a request's D1 database and R2 bucket so every call they make is timed, then report,
  * per backend, the wall time during which at least one call was in flight (`ms`: parallel calls count once, so a
- * request's wall time splits into D1 wait, R2 wait, both, and neither), the call count, and what the backend itself
+ * request's wall time splits into D1 wait, R2 wait, both, and neither), the number of binding calls (an R2 body read
+ * adds to the wait and the bytes, not the calls: it is the same `get`), and what the backend itself
  * reports (D1: SQL time and rows read, from each result's `meta`; R2: body bytes read). Written into each data
  * request's `ctbk_perf` point (`perf.ts`) and its `Server-Timing` header.
  *
@@ -11,7 +12,7 @@
 
 type Clock = () => number;
 
-/** Wall time with ≥1 call in flight, and the number of calls. */
+/** Wall time with ≥1 call in flight, and the number of calls (`time(…, false)`: timed, not counted). */
 class Busy {
 	calls = 0;
 	private open = 0;
@@ -20,9 +21,9 @@ class Busy {
 
 	constructor(private readonly now: Clock) {}
 
-	async time<T>(call: () => Promise<T>): Promise<T> {
+	async time<T>(call: () => Promise<T>, count = true): Promise<T> {
 		if (this.open++ === 0) this.since = this.now();
-		this.calls++;
+		if (count) this.calls++;
 		try {
 			return await call();
 		} finally {
@@ -131,7 +132,7 @@ export function timedD1(db: D1Database, io: IoTiming): D1Database {
 function timedBody<T extends object>(obj: T, io: IoTiming): T {
 	const body = obj as unknown as Partial<Pick<R2ObjectBody, 'arrayBuffer' | 'bytes'>>;
 	const read = async (): Promise<ArrayBuffer> => {
-		const buf = await io.r2.time(() => body.arrayBuffer!.call(obj));
+		const buf = await io.r2.time(() => body.arrayBuffer!.call(obj), false);
 		io.r2Bytes += buf.byteLength;
 		return buf;
 	};
