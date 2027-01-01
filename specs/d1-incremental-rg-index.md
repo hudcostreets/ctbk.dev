@@ -22,7 +22,7 @@ Stable keys and what can change:
 
 Statements, replacing today's delete-all and insert-all (the pyrmts spec has the details):
 - Row groups: an upsert per chunk whose `DO UPDATE` runs only where a column differs, plus `DELETE … WHERE rg >= n_rgs` for a file that lost row groups.
-- Fences: delete the key's fences of other etags and of columns no longer fenced, then `INSERT OR IGNORE` each chunk. A change to the fence definition must force a rewrite, e.g. through a version that the delete also matches on.
+- Fences: delete the key's fences of other etags, of columns no longer fenced, and of row groups past n_rgs, then `INSERT OR IGNORE` each chunk. A change to the fence definition must force a rewrite, e.g. through a version that the delete also matches on.
 - Files row: an upsert that writes only when `etag`, `size`, `schema_fp` or `n_rgs` differ. `filled_at` then means the last fill that changed the index.
 - `put` returns rows written, from the batch results' meta.
 
@@ -35,6 +35,8 @@ Rows a re-fill writes (file with n row groups and n fences; before counts delete
 | `statsCols` changed | 4n + 2 | n |
 | new etag, k row groups changed | 4n + 2 | k + 2n + 1 |
 
+A prototype of these statements on SQLite (`gbfs/api/tmp/diff-proto.mjs`) gave exactly the after column on the 12-row-group fixture: 0, 12, 12 and 27, plus 25 for a rewrite that lost its last 4 row groups. Each left the index identical to a fresh fill's, and replaying a fill wrote nothing.
+
 The new-etag row keeps rewriting every fence, because `etag` is in the fence key. Moving it out needs D1 DDL and buys little: a rewritten file's row-group boundaries usually shift, so most fences would change anyway. It's out of scope.
 
 ## Who does what
@@ -44,7 +46,7 @@ The new-etag row keeps rewriting every fence, because `etag` is in the fence key
   - Bump the pyrmts pin in `gbfs/api`.
   - `fillRgIndexKey` / `putRgIndexFill` (`gbfs/api/src/rg_index.ts`) return rows written. `rgi_fill` / `rgi_put` log it, and `ctbk gbfs rgi fill` prints it per key, with a total.
   - Add `rgi fill -n` (rows each key would write, nothing written) once pyrmts exposes the count. It's the estimate to show Ryan before a backfill.
-  - Tests in `gbfs/api/src/rg_index.test.ts` count writes through the `node:sqlite` stand-in (`total_changes()`). Cases: a first fill, an identical re-fill, a re-fill that adds fences, a `statsCols` change, a new etag, a file that lost row groups. They record the before numbers now, and assert the after numbers once the pin moves.
+  - Tests (done): `gbfs/api/src/rg_index.test.ts` "rows a fill writes" counts writes through the `node:sqlite` stand-in (`total_changes()`), and checks each re-fill leaves the index a fresh fill would. Cases: a first fill, an identical re-fill, a re-fill that adds fences, fewer stats columns, a rewrite with 2 row groups changed, and a rewrite that lost 4 row groups. They assert today's counts (26, 50, 38, 50, 50, 42); the pin bump changes them to the after column (26, 0, 12, 12, 27, 25).
 
 ## Writers
 

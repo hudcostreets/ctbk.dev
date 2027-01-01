@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parquetMetadata } from 'hyparquet';
-import { fetchShardData, FooterTooLarge, memStorage, parsePyramidYaml, rowGroupFill, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
+import { fetchShardData, FooterTooLarge, memStorage, parsePyramidYaml, rowGroupFill, type RowGroupFill, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
 	createRgIndexTables,
@@ -400,5 +400,65 @@ describe('row-group fences', () => {
 		// the seek ends at row group 6, so the read finds nothing.
 		sqlite.prepare("UPDATE pyramid_rg_fences SET lo = 's:99' WHERE key = ? AND rg = 7").run(SORTED_KEY);
 		expect([await read(), errors]).toEqual([[], []]);
+	});
+});
+
+describe('rows a fill writes', () => {
+	// The 12-row-group shard, fenced on `cell`: n = 12 row groups and 12 fences. Rows written are `total_changes()`,
+	// which is what D1 bills as rows written for these tables (no secondary indexes). Whatever a re-fill writes, it
+	// must leave the index a fresh fill of the same fill would.
+	type Row = [number, number, number, unknown, unknown];
+	type Fence = [string, number, unknown];
+	const metadata = () => parquetMetadata(SORTED.buffer.slice(SORTED.byteOffset, SORTED.byteOffset + SORTED.length));
+	const fillOf = async (opts: { etag?: string; statsCols?: string[] } = {}): Promise<RowGroupFill> =>
+		(await rowGroupFill(SORTED_KEY, { etag: opts.etag ?? 'e1', size: SORTED.length, metadata: metadata() }, { statsCols: opts.statsCols ?? RG_INDEX_STATS_COLS, now: () => 0 }))!;
+	const rows = (fill: RowGroupFill): Row[] => fill.rowGroups.flatMap((c) => JSON.parse(c) as Row[]);
+	const fences = (fill: RowGroupFill): Fence[] => (fill.fences ?? []).flatMap((c) => JSON.parse(c) as Fence[]);
+	const withoutFences = ({ fences: _, ...fill }: RowGroupFill): RowGroupFill => fill;
+	/** The file rewritten (`etag`): row groups `changed` hold one more row, and those from `keep` on are gone. */
+	const rewritten = (fill: RowGroupFill, etag: string, changed: number[], keep = fill.nRgs): RowGroupFill => ({
+		...fill,
+		etag,
+		nRgs: keep,
+		rowGroups: [JSON.stringify(rows(fill).filter(([rg]) => rg < keep).map(([rg, start, n, stats, chunks]) => [rg, start, changed.includes(rg) ? n + 1 : n, stats, chunks]))],
+		fences: [JSON.stringify(fences(fill).filter(([, rg]) => rg < keep))],
+	});
+
+	async function indexed(...fills: RowGroupFill[]) {
+		const sqlite = new DatabaseSync(':memory:');
+		const db = d1(sqlite);
+		await createRgIndexTables(db);
+		const changes = () => (sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+		const written: number[] = [];
+		for (const fill of fills) {
+			const before = changes();
+			await putRgIndexFill(db, fill);
+			written.push(changes() - before);
+		}
+		const dump = {
+			files: sqlite.prepare('SELECT scope, key, etag, size, schema_fp, n_rgs FROM pyramid_rg_files').all(),
+			rowGroups: sqlite.prepare('SELECT * FROM pyramid_row_groups ORDER BY rg').all(),
+			fences: sqlite.prepare('SELECT * FROM pyramid_rg_fences ORDER BY col, rg').all(),
+		};
+		return { written, dump };
+	}
+
+	it.each([
+		['identical', async (base: RowGroupFill) => base, 50],
+		['adding fences to an indexed file', async (base: RowGroupFill) => base, 38, withoutFences],
+		['with fewer stats columns', async () => fillOf({ statsCols: ['cell'] }), 50],
+		['of the file rewritten, 2 row groups changed', async (base: RowGroupFill) => rewritten(base, 'e2', [3, 7]), 50],
+		['of the file rewritten, the last 4 row groups gone', async (base: RowGroupFill) => rewritten(base, 'e2', [], 8), 42],
+	] as const)('re-fill %s', async (_name, next, expected, prior: (f: RowGroupFill) => RowGroupFill = (f) => f) => {
+		const base = await fillOf();
+		expect([rows(base).length, fences(base).length]).toEqual([12, 12]);
+		const fill = await next(base);
+		const { written, dump } = await indexed(prior(base), fill);
+		const fresh = await indexed(fill);
+		expect([written[1], dump]).toEqual([expected, fresh.dump]);
+	});
+
+	it('first fill: every row group and fence, the files row, and the schema', async () => {
+		expect((await indexed(await fillOf())).written).toEqual([26]);
 	});
 });
