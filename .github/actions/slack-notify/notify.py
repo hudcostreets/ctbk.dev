@@ -19,6 +19,8 @@ and the first one's last line counts them ("3 in a row · latest …"). A notice
 streak (its first message then says "recovered …" or "ended …") and starts a new one, unless it's sent with
 ``-c``: then it only replies in an open streak's thread, to close it, and is dropped when nothing is open (a
 workflow's quiet success). The streak is found again in the channel's recent history, so nothing else stores it.
+``-n`` adds a note (a diagnosis, the fix that landed) to the thread of the key's newest streak, open or closed,
+and changes nothing else.
 
 Slack fixes a message's sender when it's posted, and an edit can't change it: a streak's first message keeps its
 avatar after the streak ends. Its last line says how it ended.
@@ -141,6 +143,7 @@ def send(
     key: str | None = None,
     status: str | None = None,
     close_only: bool = False,
+    note: bool = False,
     replies: tuple[str, ...] = (),
     thread_ts: str | None = None,
     now: str | None = None,
@@ -148,14 +151,21 @@ def send(
     """Post ``text`` (and ``replies`` in its thread); returns the ts it posted at, ``None`` if nothing was posted."""
     notice = parse(text)
     if key is None:
-        if close_only:
-            raise ValueError('`close_only` needs a streak `key`')
+        if close_only or note:
+            raise ValueError('`close_only` / `note` need a streak `key`')
         ts = ch.post(message(notice), thread_ts)
         for reply in replies:
             ch.post(message(parse(reply)), ts)
         return ts
     if thread_ts is not None:
         raise ValueError('a streak `key` picks its own thread; drop `thread_ts`')
+    if note:
+        if close_only or replies:
+            raise ValueError('a `note` is one reply; drop `close_only` / `replies`')
+        head = ch.head(key)
+        if head is None:
+            raise LookupError(f'no streak with key {key!r} in the last {LOOKBACK_DAYS} days')
+        return ch.post(message(notice), head.ts)
     status = status or status_of(notice)
     now = now or now_utc()
     try:
@@ -232,13 +242,14 @@ def main() -> None:
     @option('-c', '--close-only', is_flag=True, help="Only end an open streak of another status (a recovery); drop the notice if none is open")
     @option('-C', '--channel', default=CHANNEL, help=f'Slack channel ID (default: #ctbk-bot, {CHANNEL})')
     @option('-k', '--key', help='Streak key: consecutive notices with this key and the same status share one thread')
+    @option('-n', '--note', is_flag=True, help="Reply in the thread of the key's newest streak, open or closed (a diagnosis, a fix); changes nothing else")
     @option('-r', '--reply', 'replies', multiple=True, help="A reply under the notice; folded into it when the notice continues a streak")
     @option('-s', '--status', help='Streak status (default from the leading emoji: :x: / :rotating_light: → fail, :warning: → warn, else ok)')
     @option('-t', '--thread-ts', help='Post as a reply in this thread (not with -k)')
     @argument('text')
-    def cli(close_only, channel, key, replies, status, thread_ts, text):
+    def cli(close_only, channel, key, note, replies, status, thread_ts, text):
         ch = SlackChannel(os.environ['SLACK_BOT_TOKEN'], channel)
-        ts = send(ch, text, key=key, status=status, close_only=close_only, replies=replies, thread_ts=thread_ts)
+        ts = send(ch, text, key=key, status=status, close_only=close_only, note=note, replies=replies, thread_ts=thread_ts)
         if ts:
             print(ts)
 

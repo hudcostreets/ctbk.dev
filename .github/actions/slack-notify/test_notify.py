@@ -222,8 +222,36 @@ def test_a_failed_lookup_still_posts_a_failure_and_drops_a_recovery(capsys):
     ]
 
 
+NOTE = ':mag: *Diagnosed* — R2 `DeleteObjects` timed out; fix `7053310`'
+
+
+def test_a_note_replies_in_the_newest_streak_and_changes_nothing_else():
+    ch = FakeChannel()
+    send(ch, FAILED, key='k', now=T1)
+    top = [dict(m) for m in ch.top]
+    assert send(ch, NOTE, key='k', note=True) == '2.0'
+    assert ch.top == top
+    send(ch, RECOVERED, key='k', close_only=True, now=T2)
+    assert send(ch, NOTE, key='k', note=True) == '4.0'
+    assert [(sender(m), body(m)) for m in ch.replies['1.0']] == [
+        ((':mag:', 'Diagnosed'), 'R2 `DeleteObjects` timed out; fix `7053310`'),
+        ((':white_check_mark:', 'GBFS daily compaction recovered'), RECOVERED),
+        ((':mag:', 'Diagnosed'), 'R2 `DeleteObjects` timed out; fix `7053310`'),
+    ]
+    assert [(state(m)['open'], body(m)) for m in ch.top] == [(False, f'{LOGS}\n_recovered {T2}_')]
+
+
+def test_a_note_without_a_streak_raises():
+    with pytest.raises(LookupError, match="no streak with key 'k' in the last 60 days"):
+        send(FakeChannel(), NOTE, key='k', note=True)
+
+
 def test_argument_conflicts_raise():
-    with pytest.raises(ValueError, match='`close_only` needs a streak `key`'):
+    with pytest.raises(ValueError, match='`close_only` / `note` need a streak `key`'):
         send(FakeChannel(), RECOVERED, close_only=True)
+    with pytest.raises(ValueError, match='`close_only` / `note` need a streak `key`'):
+        send(FakeChannel(), NOTE, note=True)
+    with pytest.raises(ValueError, match='a `note` is one reply'):
+        send(FakeChannel(), NOTE, key='k', note=True, close_only=True)
     with pytest.raises(ValueError, match='drop `thread_ts`'):
         send(FakeChannel(), FAILED, key='k', thread_ts='1.0')
