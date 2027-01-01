@@ -517,6 +517,7 @@ import { createRgIndexTables, fillRgIndexKey, putRgIndexFill, rgIndex, rgIndexPe
 import { dropPyramidRows } from './registry_drop';
 import { GcRequestError, gcCoverKeys, gcDelete, gcRows } from './registry_gc';
 import { serveTl } from './tl';
+import { IoTiming, timedD1, timedR2 } from './io_timing';
 import { perfDataPoint, requestColo, type PerfCache } from './perf';
 import { DEFAULT_ROWS_BUDGET, meterCronRowsRead, meterRowsRead } from 'tk-cfw';
 import { httpStorage } from './http_storage';
@@ -1268,8 +1269,11 @@ const handlers = {
 			const cellsRoute = route.endsWith('/cells');
 			const tStart = performance.now();
 			const colo = requestColo(request);
+			const io = new IoTiming();
+			const db = timedD1(env.DB, io);
+			const r2 = timedR2(env.R2, io);
 			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
-				route, colo, status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+				route, colo, status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV, io: io.times(),
 			}));
 			const cache = caches.default;
 			// Round a now-touching `to` DOWN to the last closed 5-min
@@ -1293,7 +1297,7 @@ const handlers = {
 			// pre-repair content past the journal prune.
 			const cacheUrl = availCacheUrl(url);
 			const t0 = performance.now();
-			cacheUrl.searchParams.set('gen', await repairGeneration(env.R2, cacheUrl.searchParams.get('pyramid')!));
+			cacheUrl.searchParams.set('gen', await repairGeneration(r2, cacheUrl.searchParams.get('pyramid')!));
 			const tGen = performance.now() - t0;
 			const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
 			const hit = await cache.match(cacheKey);
@@ -1307,8 +1311,8 @@ const handlers = {
 			let resp: Response;
 			try {
 				resp = cellsRoute
-					? await serveAvailCells(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p))
-					: await serveAvail(env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p));
+					? await serveAvailCells(r2, db, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p))
+					: await serveAvail(r2, db, request, env.CORS_ORIGIN ?? '*', (p) => ctx.waitUntil(p));
 			} catch (err: any) {
 				const msg = err.message ?? `${route} error`;
 				perf(500, 'error', msg);
@@ -1337,7 +1341,7 @@ const handlers = {
 				headers.set('X-Pyramid', cacheUrl.searchParams.get('pyramid')!);
 				// The handler's phases (`serveGeoReduced`'s `PhaseTimer`) follow the total.
 				const phases = resp.headers.get('Server-Timing');
-				headers.set('Server-Timing', [`worker;dur=${Math.round(performance.now() - tStart)}`, `gen;dur=${Math.round(tGen)}`, `cache;dur=${Math.round(tMatch)}`, phases].filter(Boolean).join(', '));
+				headers.set('Server-Timing', [`worker;dur=${Math.round(performance.now() - tStart)}`, `gen;dur=${Math.round(tGen)}`, `cache;dur=${Math.round(tMatch)}`, io.serverTiming(), phases].filter(Boolean).join(', '));
 				headers.set('Access-Control-Expose-Headers', 'X-Cache, X-Pyramid, Server-Timing');
 				resp = new Response(resp.body, { status: resp.status, headers });
 				ctx.waitUntil(cache.put(cacheKey, resp.clone()));
@@ -1355,8 +1359,9 @@ const handlers = {
 			const route = `/api/${variant.prefix}`;
 			const cellsRoute = !!ridesMatch[1];
 			const tStart = performance.now();
+			const io = new IoTiming();
 			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
-				route: `${route}${cellsRoute ? '/cells' : ''}`, colo: requestColo(request), status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+				route: `${route}${cellsRoute ? '/cells' : ''}`, colo: requestColo(request), status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV, io: io.times(),
 			}));
 			// Edge cache: rides-* cold queries are O(seconds) since they
 			// fan out to many R2 GETs + decode + filter + stitch. Mirroring
@@ -1380,7 +1385,7 @@ const handlers = {
 			let resp: Response;
 			try {
 				// Inventory-driven (D1 `pyramid_shards`) — see rides.ts.
-				resp = await serveRides(variant, env.R2, env.DB, request, env.CORS_ORIGIN ?? '*', cellsRoute, (p) => ctx.waitUntil(p));
+				resp = await serveRides(variant, timedR2(env.R2, io), timedD1(env.DB, io), request, env.CORS_ORIGIN ?? '*', cellsRoute, (p) => ctx.waitUntil(p));
 			} catch (err: any) {
 				const msg = err.message ?? `${variant.prefix} error`;
 				perf(500, 'error', msg);
@@ -1402,6 +1407,9 @@ const handlers = {
 					: 'public, max-age=3600';
 				const headers = new Headers(resp.headers);
 				headers.set('Cache-Control', cacheControl);
+				// Cache HITs replay these (X-Cache tells them apart), as on the avail routes.
+				headers.set('Server-Timing', [`worker;dur=${Math.round(performance.now() - tStart)}`, io.serverTiming()].join(', '));
+				headers.set('Access-Control-Expose-Headers', 'X-Cache, Server-Timing');
 				resp = new Response(resp.body, { status: resp.status, headers });
 				ctx.waitUntil(cache.put(cacheKey, resp.clone()));
 			}
@@ -1416,8 +1424,9 @@ const handlers = {
 		if (url.pathname === '/api/tl') {
 			const prefix = env.TL_PREFIX || 'rides-tl';
 			const tStart = performance.now();
+			const io = new IoTiming();
 			const perf = (status: number, cacheStatus: PerfCache, error?: string) => env.PERF?.writeDataPoint(perfDataPoint({
-				route: '/api/tl', colo: requestColo(request), status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV,
+				route: '/api/tl', colo: requestColo(request), status, cache: cacheStatus, ms: performance.now() - tStart, url, error, deployEnv: env.DEPLOY_ENV, io: io.times(),
 			}));
 			const cache = caches.default;
 			const cacheUrl = new URL(url.toString());
@@ -1431,7 +1440,7 @@ const handlers = {
 				perf(hit.status, 'hit');
 				return new Response(hit.body, { status: hit.status, headers });
 			}
-			const storage = env.TL_HTTP_BASE ? httpStorage(env.TL_HTTP_BASE) : retryingStorage(r2Storage(env.R2));
+			const storage = env.TL_HTTP_BASE ? httpStorage(env.TL_HTTP_BASE) : retryingStorage(r2Storage(timedR2(env.R2, io)));
 			let resp: Response;
 			try {
 				resp = await serveTl(storage, request, env.CORS_ORIGIN ?? '*', {

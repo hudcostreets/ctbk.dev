@@ -24,12 +24,16 @@ describe('binLabel', () => {
 });
 
 describe('perfDataPoint', () => {
-	it('lays out a miss', () => {
-		expect(perfDataPoint({ route: '/api/avail/cells', colo: 'EWR', status: 200, cache: 'miss', ms: 8047.26, url: avail, deployEnv: 'prod' })).toEqual({
+	it('lays out a miss, with its D1 and R2 times', () => {
+		const io = { d1: { ms: 41.26, calls: 7, sqlMs: 12.34, rowsRead: 2267 }, r2: { ms: 803.04, calls: 31, bytes: 5_242_880 } };
+		expect(perfDataPoint({ route: '/api/avail/cells', colo: 'EWR', status: 200, cache: 'miss', ms: 8047.26, url: avail, deployEnv: 'prod', io })).toEqual({
 			blobs: ['/api/avail/cells', 'EWR', '200', 'miss', 'budget=480', '', 'prod'],
-			doubles: [8047.3, 31593600],
+			doubles: [8047.3, 31593600, 41.3, 7, 12.3, 2267, 803, 31, 5_242_880],
 			indexes: ['/api/avail/cells'],
 		});
+	});
+	it('zeroes the I/O doubles without timings', () => {
+		expect(perfDataPoint({ route: '/api/tl', colo: 'EWR', status: 200, cache: 'hit', ms: 3, url: new URL('https://x/api/tl') }).doubles).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0]);
 	});
 	it('truncates an error message to 200 chars', () => {
 		const p = perfDataPoint({ route: '/api/rides', colo: 'EWR', status: 500, cache: 'error', ms: 15400, url: new URL('https://x/api/rides?bin=1d'), error: 'x'.repeat(300) });
