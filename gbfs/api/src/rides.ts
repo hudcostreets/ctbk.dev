@@ -47,7 +47,7 @@ import {
 import { FooterTooLarge, parquetBackend } from 'pyrmts';
 import { D1ShardIndex, r2Storage } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
-import { fetchSegmentIndexed, footerTooLargeResponse, recordFooterRefusal, rgIndex } from './rg_index';
+import { fetchSegmentsIndexed, footerTooLargeResponse, recordFooterRefusal, rgIndex } from './rg_index';
 import {
 	planGeoQueryFromInventory,
 	s2Index,
@@ -464,13 +464,15 @@ export async function serveRides(
 	try {
 		const index = rgIndex(db);
 		const storage = retryingStorage(r2Storage(bucket));
-		shardRows = await Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
+		shardRows = await fetchSegmentsIndexed({
 			index,
 			storage,
-			keys: seg.keys,
-			query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: 'cell', values: include }] },
+			segments: plan.segments.map((seg) => ({
+				keys: seg.keys,
+				query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: 'cell', values: include }] },
+			})),
 			waitUntil: defer,
-		})));
+		});
 	} catch (err) {
 		if (!(err instanceof FooterTooLarge)) throw err;
 		defer(recordFooterRefusal(bucket, err));

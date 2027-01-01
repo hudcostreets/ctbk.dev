@@ -41,7 +41,7 @@ import {
 import { FooterTooLarge, parquetBackend, type FetchOptions } from 'pyrmts';
 import { D1ShardIndex, r2Storage } from 'pyrmts-cfw';
 import { retryingStorage } from './r2_retry';
-import { fetchSegmentIndexed, footerTooLargeResponse, MAX_FOOTER_BYTES, newIndexedReadStats, recordFooterRefusal, rgIndex } from './rg_index';
+import { fetchSegmentsIndexed, footerTooLargeResponse, MAX_FOOTER_BYTES, newIndexedReadStats, recordFooterRefusal, rgIndex } from './rg_index';
 import {
 	buildVocabGraph,
 	filterCellsAndRes,
@@ -580,15 +580,17 @@ async function serveGeoReduced(
 			const index = rgIndex(db);
 			const storage = retryingStorage(r2Storage(bucket));
 			const stats = newIndexedReadStats();
-			shardRows = await timer.time('fetch', () => Promise.all(plan.segments.map((seg) => fetchSegmentIndexed({
+			shardRows = await timer.time('fetch', () => fetchSegmentsIndexed({
 				index,
 				storage,
-				keys: seg.keys,
-				query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: cellCol, values: userCells! }] },
+				segments: plan.segments.map((seg) => ({
+					keys: seg.keys,
+					query: { binCol: pyramid.binCol, range: { from: seg.from, to: seg.to }, filters: [{ col: cellCol, values: userCells! }] },
+				})),
 				waitUntil: defer,
 				stats,
-			}))));
-			// Summed over concurrent segments.
+			}));
+			// One batched lookup; the footer path's time is summed over concurrent keys.
 			timer.add('rgi', stats.lookupMs, `${stats.hits} hit`);
 			timer.add('footer', stats.footerMs, `${stats.footers} footer`);
 		} else {

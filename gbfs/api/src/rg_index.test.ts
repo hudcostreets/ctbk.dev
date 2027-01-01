@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
 	createRgIndexTables,
 	fetchSegmentIndexed,
+	fetchSegmentsIndexed,
 	fillRgIndexKey,
 	FOOTER_REFUSAL_RECORD_MS,
 	footerTooLargeResponse,
@@ -24,6 +25,7 @@ import {
 	RG_INDEX_STATS_COLS,
 } from './rg_index';
 import { FOOTER_REFUSALS_KEY, getFooterRefusals, type HealthR2 } from './health';
+import { IoTiming, timedD1 } from './io_timing';
 import policy from './fixtures/rgi-policy-cases.json';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
@@ -294,6 +296,46 @@ describe('rg_index', () => {
 		expect(await rows).toEqual(await fetchShardData(storage, RIDES_KEY, QUERY_B));
 		expect(log).toEqual([`head ${RIDES_KEY}`]);
 		expect(errors).toEqual(['lookup', 'fill']);
+	});
+
+	it("looks up every segment's keys in one D1 call", async () => {
+		const { db, storage } = await setup();
+		await createRgIndexTables(db);
+		await Promise.all([RIDES_KEY, AVAIL_KEY].map((k) => fillRgIndexKey(db, storage, k)));
+		const io = new IoTiming(() => 0);
+		const log: string[] = [];
+		const stats = newIndexedReadStats();
+		const queryC: RowGroupQuery = { ...QUERY_B, filters: [{ col: 'cell', values: ['s:c'] }] };
+		const rows = await fetchSegmentsIndexed({
+			index: rgIndex(timedD1(db, io)),
+			storage: traced(storage, log),
+			segments: [{ keys: [RIDES_KEY], query: QUERY_B }, { keys: [AVAIL_KEY], query: queryC }],
+			waitUntil: () => {},
+			stats,
+		});
+		expect(rows).toEqual([await fetchShardData(storage, RIDES_KEY, QUERY_B), await fetchShardData(storage, AVAIL_KEY, queryC)]);
+		expect(rows.map((seg) => seg.map((r) => r.cell))).toEqual([['s:b', 's:b'], ['s:c', 's:c']]);
+		expect([io.times().d1.calls, log, statShape(stats)]).toEqual([1, [], { hits: 2, footers: 0, lookup: true, footer: true }]);
+	});
+
+	it('reads every segment on the footer path when the batched lookup fails, reporting it once with all keys', async () => {
+		const { sqlite, db, storage } = await setup();
+		await createRgIndexTables(db);
+		await Promise.all([RIDES_KEY, AVAIL_KEY].map((k) => fillRgIndexKey(db, storage, k)));
+		sqlite.exec('DROP TABLE pyramid_row_groups');
+		const errors: [RowGroupIndexPhase, readonly string[]][] = [];
+		const log: string[] = [];
+		const rows = await fetchSegmentsIndexed({
+			index: rgIndex(db, (_e, phase, keys) => errors.push([phase, keys])),
+			storage: traced(storage, log),
+			segments: [{ keys: [RIDES_KEY], query: QUERY_B }, { keys: [AVAIL_KEY], query: QUERY_B }],
+			waitUntil: () => {},
+		});
+		expect(rows).toEqual([await fetchShardData(storage, RIDES_KEY, QUERY_B), await fetchShardData(storage, AVAIL_KEY, QUERY_B)]);
+		expect([log.sort(), errors.filter(([phase]) => phase === 'lookup')]).toEqual([
+			[`head ${AVAIL_KEY}`, `head ${RIDES_KEY}`],
+			[['lookup', [RIDES_KEY, AVAIL_KEY]]],
+		]);
 	});
 
 	it("stores a writer's fill as is: the same tables a read-side fill writes", async () => {

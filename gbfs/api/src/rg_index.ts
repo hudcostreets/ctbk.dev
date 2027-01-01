@@ -159,12 +159,20 @@ export async function rgIndexPending(db: D1Database, pyramids: readonly string[]
  *  falls through to, via `footerPath` (and its cap). */
 class IndexReadFailed extends Error {}
 
-export interface IndexedSegmentRead {
-	index: RowGroupIndex;
-	storage: Storage;
+/** The index calls a read makes: one batched lookup, then fills and drops for keys read on the footer path. */
+export type SegmentIndex = Pick<D1RowGroupIndex, 'lookupMany' | 'fill' | 'drop' | 'onError'>;
+
+/** One plan segment to read: its shard keys, and the bin range and cell filter, which prune row groups (in D1, then
+ *  again by the synthetic footer's stats). */
+export interface IndexedSegment {
 	keys: readonly string[];
-	/** The bin range and cell filter, which prune row groups (in D1, then again by the synthetic footer's stats). */
 	query: RowGroupQuery;
+}
+
+export interface IndexedSegmentsRead {
+	index: SegmentIndex;
+	storage: Storage;
+	segments: readonly IndexedSegment[];
 	/** `ctx.waitUntil`: index fills outlive the response. */
 	waitUntil: (p: Promise<unknown>) => void;
 	/** Accumulates where the read's time went, for the response's `Server-Timing`. */
@@ -173,8 +181,8 @@ export interface IndexedSegmentRead {
 	maxFooterBytes?: number;
 }
 
-/** Wall-clock ms per phase of indexed segment reads, summed over a request's segments (they run concurrently, so a
- *  sum can exceed the request's wall time); key counts by path. */
+/** Wall-clock ms per phase of indexed segment reads (the footer path's is summed over keys, which run concurrently,
+ *  so it can exceed the request's wall time); key counts by path. */
 export interface IndexedReadStats {
 	lookupMs: number;
 	hits: number;
@@ -186,18 +194,20 @@ export interface IndexedReadStats {
 
 export const newIndexedReadStats = (): IndexedReadStats => ({ lookupMs: 0, hits: 0, footers: 0, footerMs: 0 });
 
-/** Read one plan segment's shards through the row-group index. One D1 lookup covers the segment's keys. A hit reads
- *  only its candidate row groups, with no `head` and no footer, each range `If-Match` on the indexed etag. A miss,
- *  or a hit whose read fails (a shard rewritten since it was indexed), takes pyrmts' footer path, which refuses a
- *  footer over `maxFooterBytes` (`FooterTooLarge`) and otherwise parses it and refills the index via `waitUntil`. */
-export async function fetchSegmentIndexed({ index, storage, keys, query, waitUntil, stats, maxFooterBytes = MAX_FOOTER_BYTES }: IndexedSegmentRead): Promise<Row[]> {
-	let hits: Map<string, IndexedFile>;
+/** Read a plan's segments through the row-group index. One D1 batch (`lookupMany`) looks up every segment's keys,
+ *  so a request makes one index round trip, however many segments it has. A hit reads only its candidate row groups,
+ *  with no `head` and no footer, each range `If-Match` on the indexed etag. A miss, or a hit whose read fails (a
+ *  shard rewritten since it was indexed), takes pyrmts' footer path, which refuses a footer over `maxFooterBytes`
+ *  (`FooterTooLarge`) and otherwise parses it and refills the index via `waitUntil`. A failed batch makes every key
+ *  a miss. Returns each segment's rows, in order. */
+export async function fetchSegmentsIndexed({ index, storage, segments, waitUntil, stats, maxFooterBytes = MAX_FOOTER_BYTES }: IndexedSegmentsRead): Promise<Row[][]> {
+	let hits: Map<string, IndexedFile>[];
 	const tLookup = performance.now();
 	try {
-		hits = await index.lookup(keys, query);
+		hits = await index.lookupMany(segments.map(({ keys, query }) => ({ keys: [...keys], query })));
 	} catch (e) {
-		index.onError?.(e, 'lookup', keys);
-		hits = new Map();
+		index.onError?.(e, 'lookup', segments.flatMap((seg) => seg.keys));
+		hits = segments.map(() => new Map());
 	}
 	if (stats) stats.lookupMs += performance.now() - tLookup;
 	// The lookup is done: pyrmts' own `lookup` call gets this key's hit (or none); fills and drops go to the index.
@@ -207,8 +217,7 @@ export async function fetchSegmentIndexed({ index, storage, keys, query, waitUnt
 		drop: (ks) => index.drop(ks),
 		onError: (e, phase, ks) => index.onError?.(e, phase, ks),
 	});
-	const opts = { ...query, waitUntil, maxFooterBytes };
-	const footerPath = async (key: string): Promise<Row[]> => {
+	const footerPath = async (key: string, opts: object): Promise<Row[]> => {
 		const t = performance.now();
 		if (stats) stats.footers += 1;
 		try {
@@ -218,18 +227,27 @@ export async function fetchSegmentIndexed({ index, storage, keys, query, waitUnt
 		}
 	};
 	const noHead: Storage = { ...storage, head: async () => { throw new IndexReadFailed(); } };
-	const perKey = await Promise.all(keys.map(async (key) => {
-		const hit = hits.get(key);
-		if (hit === undefined) return footerPath(key);
-		if (stats) stats.hits += 1;
-		try {
-			return await fetchShardData(noHead, key, { ...opts, rowGroupIndex: known(hit) });
-		} catch (e) {
-			if (!(e instanceof IndexReadFailed)) throw e;
-			return footerPath(key);
-		}
+	return Promise.all(segments.map(async ({ keys, query }, i) => {
+		const opts = { ...query, waitUntil, maxFooterBytes };
+		const perKey = await Promise.all(keys.map(async (key) => {
+			const hit = hits[i].get(key);
+			if (hit === undefined) return footerPath(key, opts);
+			if (stats) stats.hits += 1;
+			try {
+				return await fetchShardData(noHead, key, { ...opts, rowGroupIndex: known(hit) });
+			} catch (e) {
+				if (!(e instanceof IndexReadFailed)) throw e;
+				return footerPath(key, opts);
+			}
+		}));
+		return perKey.flat();
 	}));
-	return perKey.flat();
+}
+
+/** One segment's `fetchSegmentsIndexed`. */
+export async function fetchSegmentIndexed({ keys, query, ...read }: Omit<IndexedSegmentsRead, 'segments'> & IndexedSegment): Promise<Row[]> {
+	const [rows] = await fetchSegmentsIndexed({ ...read, segments: [{ keys, query }] });
+	return rows;
 }
 
 /** An isolate records a key's refusal at most this often, so a refused shard costs one R2 read and write per isolate
