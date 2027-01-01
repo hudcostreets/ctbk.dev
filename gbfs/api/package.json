@@ -21,9 +21,9 @@
     "@rdub/file-tree": "https://github.com/runsascoded/file-tree#5731bbe913f3d7a1656867f99bda6ddec121057b",
     "@resvg/resvg-wasm": "^2.6.2",
     "hyparquet": "https://github.com/runsascoded/hyparquet#0fc22700f612f32c8a6ded303bfc8d4adcc57753",
-    "pyrmts": "https://github.com/runsascoded/pyrmts#78f4bfe0d90d270803cb207b5f087b11a1d75765&path:/js/packages/pyrmts",
-    "pyrmts-cfw": "https://github.com/runsascoded/pyrmts#78f4bfe0d90d270803cb207b5f087b11a1d75765&path:/js/packages/pyrmts-cfw",
-    "pyrmts-geo": "https://github.com/runsascoded/pyrmts#78f4bfe0d90d270803cb207b5f087b11a1d75765&path:/js/packages/pyrmts-geo",
+    "pyrmts": "https://github.com/runsascoded/pyrmts#b65214ce22fb14b80c39613261d0d8ca15c6ed30&path:/js/packages/pyrmts",
+    "pyrmts-cfw": "https://github.com/runsascoded/pyrmts#b65214ce22fb14b80c39613261d0d8ca15c6ed30&path:/js/packages/pyrmts-cfw",
+    "pyrmts-geo": "https://github.com/runsascoded/pyrmts#b65214ce22fb14b80c39613261d0d8ca15c6ed30&path:/js/packages/pyrmts-geo",
     "satori": "^0.26.0",
     "tk-cfw": "github:hudcostreets/tk#5e70c8930c6f209eea284ae9e38137e66ab39078&path:/js/packages/tk-cfw"
   }
