@@ -19,6 +19,6 @@ from . import r2_credentials as _r2_credentials  # noqa: F401 — registers `ctb
 from . import gbfs_empty as _gbfs_empty  # noqa: F401 — registers `ctbk gbfs empty` group
 from . import gbfs_raw_gc as _gbfs_raw_gc  # noqa: F401 — registers `ctbk gbfs raw-gc`
 from . import gbfs_pending as _gbfs_pending  # noqa: F401 — registers `ctbk gbfs pending-days`
-from . import gbfs_perf as _gbfs_perf  # noqa: F401 — registers `ctbk gbfs perf`
+from . import gbfs_perf as _gbfs_perf  # noqa: F401 — registers `ctbk gbfs perf`, `d1 top`, `rides-probe`
 from .stations import meta_hists, modes, pair_jsons, harmonize
 from .cli import yms

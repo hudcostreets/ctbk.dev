@@ -87,3 +87,40 @@ def test_d1_top_prints_one_line_per_statement(monkeypatch: pytest.MonkeyPatch) -
 		'      6           0         18        1.3     0.21  INSERT OR REPLACE INTO pyramid_shards VA',
 		'',
 	]
+
+
+ST = 'worker;dur=355, d1;dur=158;desc="2 calls, 1613 rows read, 13.9 ms SQL", r2;dur=245;desc="15 calls, 1039989 bytes"'
+
+
+def test_server_timing_keeps_commas_inside_descs() -> None:
+	assert gbfs_perf.server_timing(ST) == {
+		'worker': (355.0, ''),
+		'd1': (158.0, '2 calls, 1613 rows read, 13.9 ms SQL'),
+		'r2': (245.0, '15 calls, 1039989 bytes'),
+	}
+	assert gbfs_perf.server_timing('') == {}
+
+
+def test_tail_events_reads_back_to_back_objects_and_skips_a_partial_tail() -> None:
+	text = '{\n "cpuTime": 1,\n "event": {"request": {"url": "u1"}}\n}\n{"cpuTime": 2}\n{"cpuTi'
+	assert gbfs_perf.tail_events(text) == [{'cpuTime': 1, 'event': {'request': {'url': 'u1'}}}, {'cpuTime': 2}]
+	assert gbfs_perf.tail_events('  \n') == []
+
+
+def test_next_month_start_rolls_over_the_year() -> None:
+	from datetime import datetime, timezone
+	assert gbfs_perf.next_month_start(datetime(2026, 12, 31, 23, tzinfo=timezone.utc)) == '2027-01-01T00:00:00.000Z'
+	assert gbfs_perf.next_month_start(datetime(2027, 1, 1, tzinfo=timezone.utc)) == '2027-02-01T00:00:00.000Z'
+
+
+def test_probe_lines_align_timing_and_tail_columns() -> None:
+	timing = gbfs_perf.server_timing(ST)
+	probes = [
+		gbfs_perf.Probe('start 181', 'u1', 200, 'MISS', 537.4, timing, cpu=133, wall=390, colo='EWR'),
+		gbfs_perf.Probe('end 181', 'u2', 503, 'MISS', 80.2, {}),
+	]
+	assert gbfs_perf.probe_lines(probes) == [
+		'request       cache  first byte  worker  D1 calls  R2 calls  R2 KB  CPU  wall  colo',
+		'start 181      MISS         537     355         2        15  1,040  133   390   EWR',
+		'end 181    MISS 503          80       -         -         -      -    -     -     -',
+	]

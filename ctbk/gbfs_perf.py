@@ -3,15 +3,24 @@
 (`gbfs/api/src/io_timing.ts`), as weighted percentiles over a recent window (the dataset keeps ~3 months).
 
 `ctbk gbfs d1 top`: D1's own per-statement analytics (GraphQL `d1QueriesAdaptiveGroups`): which statements ran, how
-often, and what they read, wrote and cost in SQL time."""
+often, and what they read, wrote and cost in SQL time.
+
+`ctbk gbfs rides-probe`: cache-missing `/api/rides` requests timed from here, each joined to its `wrangler tail`
+event for the CPU and wall time the Workers runtime reports (which `performance.now()`, frozen during CPU, can't)."""
 from __future__ import annotations
 
 import json
 import os
 import re
+import subprocess
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import Thread
+from time import monotonic, perf_counter, sleep
 from urllib import request as urlrequest
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import click
 from click import option
@@ -140,18 +149,22 @@ def fmt(x, digits: int = 0) -> str:
     return f'{float(x):,.{digits}f}'
 
 
+def aligned(header: list[str], body: list[list[str]]) -> list[str]:
+    """Columns padded to their widest cell: the first left-justified, the rest right."""
+    widths = [max(len(row[i]) for row in [header, *body]) for i in range(len(header))]
+    return [
+        '  '.join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(row, widths))).rstrip()
+        for row in [header, *body]
+    ]
+
+
 def table(rows: list[dict]) -> list[str]:
     """Aligned lines: a header, then one line per route (ms rounded; means to 1 decimal, MB to 2)."""
-    body = [[
+    return aligned(HEADER, [[
         r['route'], fmt(r['n']),
         *(fmt(r[k]) for k in ('wall_p50', 'wall_p90', 'wall_p99', 'd1_p50', 'd1_p90', 'r2_p50', 'r2_p90')),
         fmt(r['d1_calls'], 1), fmt(r['d1_rows']), fmt(r['d1_sql_ms'], 1), fmt(r['r2_calls'], 1), fmt(r['r2_mb'], 2),
-    ] for r in rows]
-    widths = [max(len(row[i]) for row in [HEADER, *body]) for i in range(len(HEADER))]
-    return [
-        '  '.join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(row, widths))).rstrip()
-        for row in [HEADER, *body]
-    ]
+    ] for r in rows])
 
 
 @gbfs.command('perf', help='Latency of the api\'s data routes (`/api/avail[/cells]`, `/api/rides[/cells]`, `/api/tl`) over a recent window, from the `ctbk_perf` Analytics Engine points: per route, request count, worker wall-time percentiles (ms), the wall time spent waiting on D1 and on R2 (parallel calls counted once), and per-request means of D1 calls, rows read and SQL ms, and R2 calls and MB read. Points are sampled; counts and percentiles are weighted by `_sample_interval`. `gbfs/api/src/perf.ts`, `io_timing.ts`.')
@@ -189,4 +202,155 @@ def gbfs_d1_top(limit: int, order: str, since: str, until: str | None, width: in
     groups = data['viewer']['accounts'][0]['d1QueriesAdaptiveGroups']
     err(f'{len(groups)} statements, {variables["s"]} → {variables["u"]}')
     for line in top_lines(groups, width):
+        print(line)
+
+
+API = 'https://ctbk-gbfs-api.hccs-ctbk.workers.dev'
+API_DIR = Path(__file__).resolve().parent.parent / 'gbfs' / 'api'
+SERVER_TIMING_RE = re.compile(r'(\w+)(?:;dur=([\d.]+))?(?:;desc="([^"]*)")?')
+PROBE_HEADER = ['request', 'cache', 'first byte', 'worker', 'D1 calls', 'R2 calls', 'R2 KB', 'CPU', 'wall', 'colo']
+
+
+def server_timing(header: str) -> dict[str, tuple[float | None, str]]:
+    """`Server-Timing` entries: name → (dur ms, desc)."""
+    return {
+        m[1]: (float(m[2]) if m[2] else None, m[3] or '')
+        for m in SERVER_TIMING_RE.finditer(header)
+    }
+
+
+def desc_count(desc: str, unit: str) -> int | None:
+    """The `<n> <unit>` figure in a `Server-Timing` desc, e.g. `calls` in `"15 calls, 1613 rows read"`."""
+    m = re.search(rf'(\d+) {unit}', desc)
+    return int(m[1]) if m else None
+
+
+def tail_events(text: str) -> list[dict]:
+    """The objects `wrangler tail --format json` prints back to back (pretty-printed); a trailing partial one is skipped."""
+    dec, i, n, out = json.JSONDecoder(), 0, len(text), []
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            return out
+        try:
+            obj, i = dec.raw_decode(text, i)
+        except json.JSONDecodeError:
+            return out
+        out.append(obj)
+
+
+@dataclass
+class Probe:
+    label: str
+    url: str
+    status: int
+    cache: str
+    first_byte_ms: float
+    timing: dict[str, tuple[float | None, str]]
+    cpu: int | None = None
+    wall: int | None = None
+    colo: str | None = None
+
+
+def probe_lines(probes: list[Probe]) -> list[str]:
+    """One aligned line per probe: edge-cache outcome, ms to first byte (from here), `worker;dur`, D1 and R2 calls and
+    R2 KB (`Server-Timing`), and the tail event's CPU and wall ms."""
+    def cell(x, digits: int = 0) -> str:
+        return '-' if x is None else fmt(x, digits)
+    body = []
+    for p in probes:
+        d1 = p.timing.get('d1', (None, ''))[1]
+        r2 = p.timing.get('r2', (None, ''))[1]
+        r2_bytes = desc_count(r2, 'bytes')
+        body.append([
+            p.label, p.cache if p.status == 200 else f'{p.cache} {p.status}', cell(p.first_byte_ms), cell(p.timing.get('worker', (None,))[0]),
+            cell(desc_count(d1, 'calls')), cell(desc_count(r2, 'calls')), cell(None if r2_bytes is None else r2_bytes / 1e3),
+            cell(p.cpu), cell(p.wall), p.colo or '-',
+        ])
+    return aligned(PROBE_HEADER, body)
+
+
+def next_month_start(now: datetime) -> str:
+    y, m = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+    return f'{y:04d}-{m:02d}-01T00:00:00.000Z'
+
+
+@gbfs.command('rides-probe', help='Time cache-missing `/api/rides` requests (each anchor × bin budget, whole history by default) from here, and join each to its `wrangler tail` event for the CPU and wall ms the runtime reports. Per request: edge-cache outcome, ms to first byte, `worker;dur`, D1 and R2 calls and R2 KB (`Server-Timing`), CPU, wall, colo. A `probe` query param (ignored by the api, part of the cache key) makes every request a miss. Needs `CF_TOKEN` (tail) and `pnpm` deps in `gbfs/api`.')
+@option('-a', '--anchor', 'anchors', multiple=True, default=('start', 'end'), show_default=True, help='Anchors to request (repeatable).')
+@option('-b', '--bin-budget', 'budgets', multiple=True, type=int, default=(181, 182, 183), show_default=True, help='`bin_budget`s to request per anchor (repeatable).')
+@option('-c', '--cells', default='c:5542.04', show_default=True, help='`cells` param.')
+@option('-f', '--from', 'from_', default='2013-06-01T00:00:00Z', show_default=True, help='`from` param.')
+@option('-t', '--to', help='`to` param (default: the start of next month, UTC).')
+@option('-T', '--no-tail', is_flag=True, help='Skip `wrangler tail` (no CPU / wall / colo).')
+@option('-u', '--url', 'base', default=API, show_default=True, help='Api base URL.')
+@option('-w', '--wait', type=float, default=60, show_default=True, help='Max seconds to wait for tail events after the last request.')
+@option('-W', '--warmup', type=float, default=12, show_default=True, help='Seconds to let the tail connect before the first request.')
+def gbfs_rides_probe(
+    anchors: tuple[str, ...],
+    budgets: tuple[int, ...],
+    cells: str,
+    from_: str,
+    to: str | None,
+    no_tail: bool,
+    base: str,
+    wait: float,
+    warmup: float,
+) -> None:
+    now = datetime.now(timezone.utc)
+    nonce = now.strftime('%Y%m%dT%H%M%S')
+    tail = None
+    chunks: list[str] = []
+    if not no_tail:
+        token = os.environ.get('CF_TOKEN')
+        if not token:
+            raise click.ClickException('need CF_TOKEN (the repo `.envrc`) for `wrangler tail`; or pass -T')
+        tail = subprocess.Popen(
+            ['pnpm', 'exec', 'wrangler', 'tail', 'ctbk-gbfs-api', '--format', 'json'],
+            cwd=API_DIR, env={**os.environ, 'CLOUDFLARE_API_TOKEN': token},
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        reader = Thread(target=lambda: chunks.extend(tail.stdout), daemon=True)
+        reader.start()
+        err(f'tail started; waiting {warmup:g}s for it to connect')
+        sleep(warmup)
+    probes = []
+    try:
+        for anchor in anchors:
+            for budget in budgets:
+                params = {'cells': cells, 'bbox': '40.6,-74.1,40.9,-73.8', 'from': from_, 'to': to or next_month_start(now), 'anchor': anchor, 'bin_budget': budget, 'probe': nonce}
+                url = f'{base}/api/rides?{urlencode(params, safe=":,")}'
+                t0 = perf_counter()
+                req = urlrequest.Request(url, headers={'User-Agent': 'ctbk-rides-probe'})
+                try:
+                    with urlrequest.urlopen(req, timeout=60) as r:
+                        fb = (perf_counter() - t0) * 1e3
+                        r.read()
+                        status, headers = r.status, r.headers
+                except HTTPError as e:
+                    fb, status, headers = (perf_counter() - t0) * 1e3, e.code, e.headers
+                probes.append(Probe(f'{anchor} {budget}', url, status, headers.get('X-Cache', 'MISS'), fb, server_timing(headers.get('Server-Timing', ''))))
+                err(f'{anchor} {budget}: {status} in {fb:.0f} ms')
+        if tail:
+            by_label = {p.label: p for p in probes}
+            deadline = monotonic() + wait
+            while True:
+                for ev in tail_events(''.join(chunks)):
+                    req = (ev.get('event') or {}).get('request') or {}
+                    q = parse_qs(urlsplit(req.get('url', '')).query)
+                    if q.get('probe') != [nonce]:
+                        continue
+                    if (p := by_label.get(f'{q["anchor"][0]} {q["bin_budget"][0]}')) and p.cpu is None:
+                        p.cpu, p.wall, p.colo = ev.get('cpuTime'), ev.get('wallTime'), (req.get('cf') or {}).get('colo')
+                missing = sum(p.cpu is None for p in probes)
+                if not missing or monotonic() > deadline:
+                    break
+                sleep(2)
+            if missing:
+                err(f'{missing} request(s) got no tail event within {wait:g}s')
+    finally:
+        if tail:
+            tail.terminate()
+            tail.wait(10)
+    for line in probe_lines(probes):
         print(line)
