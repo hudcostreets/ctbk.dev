@@ -256,25 +256,47 @@ def gbfs_rgi_schema(env_name: str) -> None:
 	print(json.dumps(_registry_post(env_name, {'op': 'rgi_schema'})))
 
 
-def _rgi_fill_keys(env_name: str, keys: Sequence[str]) -> None:
-	"""One `rgi_fill` per key, a JSON line each on stdout and progress on stderr; raises if any failed."""
+def _fmt_writes(writes: dict[str, int]) -> str:
+	"""`rgi_fill`'s `writes` (rows per table) as `N rows (a row groups, b fences, c files, d schemas)`."""
+	return f'{sum(writes.values()):,} rows ({writes["rowGroups"]:,} row groups, {writes["fences"]:,} fences, {writes["files"]} files, {writes["schemas"]} schemas)'
+
+
+def _rgi_fill_keys(env_name: str, keys: Sequence[str], dry_run: bool = False) -> None:
+	"""One `rgi_fill` per key (`rgi_diff` with `dry_run`: the rows each would write, writing nothing), a JSON line each
+	on stdout, progress on stderr, then the rows written in all; raises if any failed."""
+	op, verb = ('rgi_diff', 'to write') if dry_run else ('rgi_fill', 'written')
 	failed = 0
+	total = {'rowGroups': 0, 'fences': 0, 'files': 0, 'schemas': 0}
 	for i, key in enumerate(keys, 1):
-		r = _registry_post(env_name, {'op': 'rgi_fill', 'key': key})
+		r = _registry_post(env_name, {'op': op, 'key': key})
 		print(json.dumps(r), flush=True)
-		indexed = r.get('indexed')
-		state = 'ERROR' if 'error' in r else 'gone' if r.get('gone') else f'{indexed["n_rgs"]} rgs' if indexed else 'skipped'
+		indexed, writes = r.get('indexed'), r.get('writes')
+		if 'error' in r:
+			state = 'ERROR'
+		elif r.get('gone'):
+			state = 'gone'
+		elif writes is None and not indexed:
+			state = 'skipped'
+		else:
+			state = f'{indexed["n_rgs"]} rgs indexed' if indexed else 'not indexed'
+			if writes is not None:
+				state += f'; {_fmt_writes(writes)} {verb}'
+				for t in total:
+					total[t] += writes[t]
 		err(f'[{i}/{len(keys)}] {key}: {state} ({r["ms"]}ms)')
 		failed += 'error' in r
+	rows = sum(total.values())
+	err(f'{len(keys)} keys: {_fmt_writes(total)} {verb}; ${rows / 1e6:.2f} at $1/M rows written (past the plan\'s 50M/month)')
 	if failed:
 		raise click.ClickException(f'{failed}/{len(keys)} fills failed')
 
 
-@gbfs_rgi.command('fill', help='Index shards, one per call: the worker reads the footer and writes its row groups in one D1 batch. Shards under 512 row groups are skipped (`indexed: null`), except `rides/` ones and day-or-longer `avail-v6` tiles (`avail-v6/<tier>/<N>d/…`). Prints one JSON line per key; exits 1 if any fill failed (D1\'s error in `error`). Billed ~1 row write per row group.')
+@gbfs_rgi.command('fill', help='Index shards, one per call: the worker reads the footer and, in one D1 batch, writes the rows that differ from what\'s indexed (`writes`, per table): a first fill writes one per row group and fence, an unchanged shard none. Shards under 512 row groups are skipped (`indexed: null`), except `rides/` ones and day-or-longer `avail-v6` tiles (`avail-v6/<tier>/<N>d/…`). Prints one JSON line per key, then the rows written in all; exits 1 if any fill failed (D1\'s error in `error`).')
 @option('-e', '--env', 'env_name', **_ENV_OPT)
+@option('-n', '--dry-run', is_flag=True, help='Count the rows each fill would write (`rgi_diff`); write nothing.')
 @argument('keys', nargs=-1, required=True)
-def gbfs_rgi_fill(env_name: str, keys: tuple[str, ...]) -> None:
-	_rgi_fill_keys(env_name, keys)
+def gbfs_rgi_fill(env_name: str, dry_run: bool, keys: tuple[str, ...]) -> None:
+	_rgi_fill_keys(env_name, keys, dry_run)
 
 
 @gbfs_rgi.command('backfill', help='Index every registered shard of the given pyramids that the index lacks (`rgi_pending`), one `rgi_fill` each, so their first requests skip the footer path. For pyramids whose every shard is indexed (rides; avail shards under the fill floor would stay pending). Rerunning resumes. Output as `fill`.')

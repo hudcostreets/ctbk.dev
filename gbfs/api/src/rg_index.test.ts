@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parquetMetadata } from 'hyparquet';
 import { fetchShardData, FooterTooLarge, memStorage, parsePyramidYaml, rowGroupFill, type RowGroupFill, type RowGroupIndexPhase, type RowGroupQuery, type Storage } from 'pyrmts';
+import type { FillWrites } from 'pyrmts-cfw';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
 	createRgIndexTables,
@@ -28,7 +29,7 @@ import policy from './fixtures/rgi-policy-cases.json';
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
 /** D1 over `node:sqlite`: what `D1RowGroupIndex` and `rg_index.ts` call, with `batch` as one transaction (as D1 runs
- *  it). */
+ *  it), each result's `meta.changes` the rows its statement changed. */
 function d1(db: InstanceType<typeof DatabaseSync>): D1Database {
 	type Stmt = { bind: (...a: unknown[]) => Stmt; all: () => Promise<{ results: unknown[] }>; first: () => Promise<unknown>; run: () => Promise<{ meta: object }> };
 	const stmt = (sql: string, args: unknown[] = []): Stmt => ({
@@ -40,10 +41,15 @@ function d1(db: InstanceType<typeof DatabaseSync>): D1Database {
 	return {
 		prepare: (sql: string) => stmt(sql),
 		batch: async (stmts: Stmt[]) => {
+			const changes = () => (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
 			db.exec('BEGIN');
 			try {
 				const out = [];
-				for (const s of stmts) out.push(await s.all());
+				for (const s of stmts) {
+					const before = changes();
+					const { results } = await s.all();
+					out.push({ results, meta: { changes: changes() - before } });
+				}
 				db.exec('COMMIT');
 				return out;
 			} catch (e) {
@@ -140,12 +146,14 @@ describe('rg_index', () => {
 		await createRgIndexTables(db);
 		const etag = (await storage.head(RIDES_KEY))!.etag;
 		const fills = await Promise.all([RIDES_KEY, AVAIL_KEY, AVAIL_SUBDAY_KEY, 'rides/missing.parquet'].map((k) => fillRgIndexKey(db, storage, k)));
-		expect(fills.map(({ ms: _, ...f }) => f)).toEqual([
-			{ key: RIDES_KEY, indexed: { n_rgs: 3, etag } },
-			{ key: AVAIL_KEY, indexed: { n_rgs: 3, etag } },
-			{ key: AVAIL_SUBDAY_KEY, indexed: null },
+		// Both indexed shards have the same schema; whichever fill's batch runs first writes its row.
+		const schemas = fills.map((f) => ('writes' in f && f.writes ? f.writes.schemas : 0));
+		expect([fills.map(({ ms: _, ...f }) => ('writes' in f && f.writes ? { ...f, writes: { ...f.writes, schemas: null } } : f)), schemas.reduce((a, b) => a + b)]).toEqual([[
+			{ key: RIDES_KEY, indexed: { n_rgs: 3, etag }, writes: { files: 1, schemas: null, rowGroups: 3, fences: 0 } },
+			{ key: AVAIL_KEY, indexed: { n_rgs: 3, etag }, writes: { files: 1, schemas: null, rowGroups: 3, fences: 0 } },
+			{ key: AVAIL_SUBDAY_KEY, indexed: null, writes: null },
 			{ key: 'rides/missing.parquet', gone: true },
-		]);
+		], 1]);
 		expect(await rgIndexStatus(db)).toEqual([
 			{ prefix: 'avail-v6', files: 1, row_groups: 3 },
 			{ prefix: 'rides', files: 1, row_groups: 3 },
@@ -296,7 +304,7 @@ describe('rg_index', () => {
 		await createRgIndexTables(written.db);
 		const etag = (await written.storage.head(RIDES_KEY))!.etag!;
 		const fill = await rowGroupFill(RIDES_KEY, { etag, size: SHARD.length, metadata: parquetMetadata(SHARD.buffer.slice(SHARD.byteOffset, SHARD.byteOffset + SHARD.length)) }, { statsCols: ['dt', 'cell', 's2_cell'], now: () => 0 });
-		expect(await putRgIndexFill(written.db, fill!)).toEqual({ key: RIDES_KEY, n_rgs: 3 });
+		expect(await putRgIndexFill(written.db, fill!)).toEqual({ key: RIDES_KEY, n_rgs: 3, writes: { files: 1, schemas: 1, rowGroups: 3, fences: 0 } });
 		const dump = (sqlite: InstanceType<typeof DatabaseSync>) => ({
 			files: sqlite.prepare('SELECT scope, key, etag, size, schema_fp, n_rgs FROM pyramid_rg_files').all(),
 			rowGroups: sqlite.prepare('SELECT * FROM pyramid_row_groups ORDER BY rg').all(),
@@ -374,7 +382,7 @@ describe('row-group fences', () => {
 		await storage.put(SORTED_KEY, SORTED);
 		const etag = (await storage.head(SORTED_KEY))!.etag;
 		const { ms: _, ...fill } = await fillRgIndexKey(db, storage, SORTED_KEY);
-		expect(fill).toEqual({ key: SORTED_KEY, indexed: { n_rgs: 12, etag } });
+		expect(fill).toEqual({ key: SORTED_KEY, indexed: { n_rgs: 12, etag }, writes: { files: 1, schemas: 1, rowGroups: 12, fences: 12 } });
 		expect(sqlite.prepare('SELECT etag, col, lo, rg FROM pyramid_rg_fences WHERE key = ? ORDER BY col, rg').all(SORTED_KEY)).toEqual(
 			Array.from({ length: 12 }, (_, rg) => ({ etag, col: 'cell', lo: `s:${String(rg).padStart(2, '0')}`, rg })),
 		);
@@ -404,9 +412,10 @@ describe('row-group fences', () => {
 });
 
 describe('rows a fill writes', () => {
-	// The 12-row-group shard, fenced on `cell`: n = 12 row groups and 12 fences. Rows written are `total_changes()`,
-	// which is what D1 bills as rows written for these tables (no secondary indexes). Whatever a re-fill writes, it
-	// must leave the index a fresh fill of the same fill would.
+	// The 12-row-group shard, fenced on `cell`: n = 12 row groups and 12 fences. A fill writes only the rows that differ
+	// from what's indexed (pyrmts `specs/done/d1-rg-index-diff-put.md`; before it, every re-fill deleted and re-inserted
+	// all 4n + 2). `put` reports them per table, and they add up to `total_changes()`, which is what D1 bills as rows
+	// written for these tables (no secondary indexes). Whatever a re-fill writes, it leaves the index a fresh fill would.
 	type Row = [number, number, number, unknown, unknown];
 	type Fence = [string, number, unknown];
 	const metadata = () => parquetMetadata(SORTED.buffer.slice(SORTED.byteOffset, SORTED.byteOffset + SORTED.length));
@@ -429,11 +438,12 @@ describe('rows a fill writes', () => {
 		const db = d1(sqlite);
 		await createRgIndexTables(db);
 		const changes = () => (sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
-		const written: number[] = [];
+		const written: FillWrites[] = [];
 		for (const fill of fills) {
 			const before = changes();
-			await putRgIndexFill(db, fill);
-			written.push(changes() - before);
+			const { writes } = await putRgIndexFill(db, fill);
+			expect(Object.values(writes).reduce((a, b) => a + b)).toBe(changes() - before);
+			written.push(writes);
 		}
 		const dump = {
 			files: sqlite.prepare('SELECT scope, key, etag, size, schema_fp, n_rgs FROM pyramid_rg_files').all(),
@@ -443,12 +453,15 @@ describe('rows a fill writes', () => {
 		return { written, dump };
 	}
 
+	const w = (files: number, rowGroups: number, fences: number): FillWrites => ({ files, schemas: 0, rowGroups, fences });
 	it.each([
-		['identical', async (base: RowGroupFill) => base, 50],
-		['adding fences to an indexed file', async (base: RowGroupFill) => base, 38, withoutFences],
-		['with fewer stats columns', async () => fillOf({ statsCols: ['cell'] }), 50],
-		['of the file rewritten, 2 row groups changed', async (base: RowGroupFill) => rewritten(base, 'e2', [3, 7]), 50],
-		['of the file rewritten, the last 4 row groups gone', async (base: RowGroupFill) => rewritten(base, 'e2', [], 8), 42],
+		['identical', async (base: RowGroupFill) => base, w(0, 0, 0)],
+		// Dec 31 2026's refill of 312 avail-v6 tiles: 5.65M rows written, 1.56M of them fences.
+		['adding fences to an indexed file', async (base: RowGroupFill) => base, w(0, 0, 12), withoutFences],
+		['with fewer stats columns', async () => fillOf({ statsCols: ['cell'] }), w(0, 12, 0)],
+		// `etag` is in the fences' key, so a rewritten file's fences are all deleted and inserted again.
+		['of the file rewritten, 2 row groups changed', async (base: RowGroupFill) => rewritten(base, 'e2', [3, 7]), w(1, 2, 24)],
+		['of the file rewritten, the last 4 row groups gone', async (base: RowGroupFill) => rewritten(base, 'e2', [], 8), w(1, 4, 20)],
 	] as const)('re-fill %s', async (_name, next, expected, prior: (f: RowGroupFill) => RowGroupFill = (f) => f) => {
 		const base = await fillOf();
 		expect([rows(base).length, fences(base).length]).toEqual([12, 12]);
@@ -458,7 +471,29 @@ describe('rows a fill writes', () => {
 		expect([written[1], dump]).toEqual([expected, fresh.dump]);
 	});
 
-	it('first fill: every row group and fence, the files row, and the schema', async () => {
-		expect((await indexed(await fillOf())).written).toEqual([26]);
+	it('first fill: every row group and fence, the files row, and the schema; a replay writes nothing', async () => {
+		const base = await fillOf();
+		expect((await indexed(base, base)).written).toEqual([{ files: 1, schemas: 1, rowGroups: 12, fences: 12 }, w(0, 0, 0)]);
+	});
+
+	it('`rgi_diff` counts the rows `rgi_fill` would write, and writes none', async () => {
+		const { sqlite, db, storage } = await setup();
+		await createRgIndexTables(db);
+		await storage.put(SORTED_KEY, SORTED);
+		const etag = (await storage.head(SORTED_KEY))!.etag;
+		const dump = () => ['pyramid_rg_files', 'pyramid_row_groups', 'pyramid_rg_fences'].map((t) => sqlite.prepare(`SELECT * FROM ${t}`).all());
+		const diff = async (key: string, from: Storage = storage) => {
+			const { ms: _, ...res } = await fillRgIndexKey(db, from, key, true) as { ms: number };
+			return res;
+		};
+		const empty = dump();
+		expect([await diff(SORTED_KEY), dump()]).toEqual([{ key: SORTED_KEY, indexed: null, writes: { files: 1, schemas: 1, rowGroups: 12, fences: 12 } }, empty]);
+
+		await fillRgIndexKey(db, storage, SORTED_KEY);
+		const filled = dump();
+		expect([await diff(SORTED_KEY), dump()]).toEqual([{ key: SORTED_KEY, indexed: { n_rgs: 12, etag }, writes: w(0, 0, 0) }, filled]);
+
+		// Gone from storage: a fill drops its entries; a diff leaves them.
+		expect([await diff(SORTED_KEY, memStorage()), dump()]).toEqual([{ key: SORTED_KEY, gone: true }, filled]);
 	});
 });

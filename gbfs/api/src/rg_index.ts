@@ -6,7 +6,7 @@
  *  The registry proxy's `rgi_*` ops (`ctbk gbfs rgi`) create, fill, prune and report them, through this worker's D1
  *  binding. */
 import { fetchShardData, fillFromStorage, FooterTooLarge, type IndexedFile, type Row, type RowGroupFill, type RowGroupIndex, type RowGroupQuery, type Storage } from 'pyrmts';
-import { D1RowGroupIndex } from 'pyrmts-cfw';
+import { D1RowGroupIndex, type FillWrites } from 'pyrmts-cfw';
 import { FOOTER_REFUSALS_KEY, recentFooterRefusals, type FooterRefusal } from './health';
 
 /** A footer longer than this is never parsed while serving: a shard whose footer is over it and isn't in the index
@@ -48,15 +48,38 @@ const logIndexError: NonNullable<D1RowGroupIndexOptions['onError']> = (e, phase,
  *  (`pyramid_rg_fences`), so a lookup on a big sorted shard seeks the row groups a filter can match instead of
  *  scanning them all (pyrmts `specs/done/row-group-fences.md`). Avail tiles are sorted by `(s2_cell, dt)`. */
 export function rgIndex(db: D1Database, onError: D1RowGroupIndexOptions['onError'] = logIndexError): D1RowGroupIndex {
-	return new D1RowGroupIndex(db, {
+	return new D1RowGroupIndex(db, rgIndexOptions(onError));
+}
+
+function rgIndexOptions(onError: D1RowGroupIndexOptions['onError']): D1RowGroupIndexOptions {
+	return {
 		statsCols: RG_INDEX_STATS_COLS,
 		shouldFill: (key, metadata) => metadata.row_groups.length >= minIndexRgs(key),
 		fences: true,
 		onError,
-	});
+	};
 }
 
 type D1RowGroupIndexOptions = NonNullable<ConstructorParameters<typeof D1RowGroupIndex>[1]>;
+
+/** `rgIndex`, keeping the rows its last `put` wrote (pyrmts writes only the rows that differ from what's indexed).
+ *  With `dryRun`, `put` only counts them (`diffCounts`) and `drop` does nothing, so it writes nothing. */
+class CountingRgIndex extends D1RowGroupIndex {
+	writes: FillWrites | null = null;
+
+	constructor(db: D1Database, private readonly dryRun: boolean) {
+		super(db, rgIndexOptions(logIndexError));
+	}
+
+	override async put(fill: RowGroupFill): Promise<FillWrites> {
+		this.writes = this.dryRun ? await this.diffCounts(fill) : await super.put(fill);
+		return this.writes;
+	}
+
+	override async drop(keys: readonly string[]): Promise<void> {
+		if (!this.dryRun) await super.drop(keys);
+	}
+}
 
 /** Create the index's tables (`IF NOT EXISTS`, so idempotent). */
 export async function createRgIndexTables(db: D1Database): Promise<number> {
@@ -65,19 +88,22 @@ export async function createRgIndexTables(db: D1Database): Promise<number> {
 }
 
 export type RgIndexFill =
-	| { key: string; indexed: { n_rgs: number; etag: string } | null; ms: number }
+	| { key: string; indexed: { n_rgs: number; etag: string } | null; writes: FillWrites | null; ms: number }
 	| { key: string; gone: true; ms: number }
 	| { key: string; error: string; ms: number };
 
-/** Index one shard from storage (a `head`, a footer read, one D1 batch), and report what the index now holds for it:
- *  `indexed: null` when it's under the fill floor or not indexable (nested schema, codecs varying by row group). A
- *  failed fill is returned, not thrown, with D1's message as is. Uncapped (`MAX_FOOTER_BYTES` is for serving): this is
- *  the one place the worker parses a big footer, one per `rgi_fill` call, never on a user request. */
-export async function fillRgIndexKey(db: D1Database, storage: Storage, key: string): Promise<RgIndexFill> {
+/** Index one shard from storage (a `head`, a footer read, one D1 batch), and report what the index holds for it and
+ *  the rows the fill wrote, per table (`writes: null`: no fill, the shard being under the fill floor or not indexable,
+ *  e.g. a nested schema or codecs varying by row group). With `dryRun` (`rgi_diff`), the rows it would write, and
+ *  `indexed` as it stands: nothing is written, and a gone shard's entries stay. A failed fill is returned, not thrown,
+ *  with D1's message as is. Uncapped (`MAX_FOOTER_BYTES` is for serving): this is the one place the worker parses a
+ *  big footer, one per call, never on a user request. */
+export async function fillRgIndexKey(db: D1Database, storage: Storage, key: string, dryRun = false): Promise<RgIndexFill> {
 	const t0 = Date.now();
 	const ms = () => Date.now() - t0;
+	const index = new CountingRgIndex(db, dryRun);
 	try {
-		if (!(await fillFromStorage(rgIndex(db), storage, key))) return { key, gone: true, ms: ms() };
+		if (!(await fillFromStorage(index, storage, key))) return { key, gone: true, ms: ms() };
 	} catch (e) {
 		return { key, error: e instanceof Error ? e.message : String(e), ms: ms() };
 	}
@@ -85,15 +111,14 @@ export async function fillRgIndexKey(db: D1Database, storage: Storage, key: stri
 		.prepare("SELECT n_rgs, etag FROM pyramid_rg_files WHERE scope = '' AND key = ?1")
 		.bind(key)
 		.first<{ n_rgs: number; etag: string }>();
-	return { key, indexed, ms: ms() };
+	return { key, indexed, writes: index.writes, ms: ms() };
 }
 
 /** Store a fill a writer built from the footer it just wrote (`rgi_put`; Python `PostRowGroupIndexSink`): one D1
- *  batch, which checks `fp` against the schema. The writer's own size floor decided to send it, so the read-side
- *  `shouldFill` floor doesn't apply. */
-export async function putRgIndexFill(db: D1Database, fill: RowGroupFill): Promise<{ key: string; n_rgs: number }> {
-	await rgIndex(db).put(fill);
-	return { key: fill.key, n_rgs: fill.nRgs };
+ *  batch, which checks `fp` against the schema and writes only the rows that differ from what's indexed (`writes`,
+ *  per table). The writer's own size floor decided to send it, so the read-side `shouldFill` floor doesn't apply. */
+export async function putRgIndexFill(db: D1Database, fill: RowGroupFill): Promise<{ key: string; n_rgs: number; writes: FillWrites }> {
+	return { key: fill.key, n_rgs: fill.nRgs, writes: await rgIndex(db).put(fill) };
 }
 
 export interface RgIndexStatusRow {

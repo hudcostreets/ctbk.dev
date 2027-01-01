@@ -1123,15 +1123,17 @@ const handlers = {
 				if (body.op === 'rgi_schema') {
 					return jsonResponse({ statements: await createRgIndexTables(env.DB) }, env);
 				}
-				if (body.op === 'rgi_fill') {
+				if (body.op === 'rgi_fill' || body.op === 'rgi_diff') {
+					// `rgi_diff`: the rows `rgi_fill` would write, writing nothing. Its own op, not a flag, so a worker
+					// that predates it refuses it (`unknown op`) rather than filling.
 					if (!body.key) return errorResponse('key required', 400, env);
-					const res = await fillRgIndexKey(env.DB, retryingStorage(r2Storage(env.R2)), body.key);
-					console.log(`registry: rgi_fill ${JSON.stringify(res)}`);
+					const res = await fillRgIndexKey(env.DB, retryingStorage(r2Storage(env.R2)), body.key, body.op === 'rgi_diff');
+					console.log(`registry: ${body.op} ${JSON.stringify(res)}`);
 					return jsonResponse(res, env);
 				}
 				if (body.op === 'rgi_put') {
 					// A fill a writer built from the footer it just wrote (`ctbk/pyramid_cascade/rgi.py`, the engine's
-					// `ctbk_engine_src:rgi_sink`): pyrmts `RowGroupFill`, stored in one batch.
+					// `ctbk_engine_src:rgi_sink`): pyrmts `RowGroupFill`, stored in one batch, writing only what differs.
 					if (typeof body.fill?.key !== 'string') return errorResponse('fill required', 400, env);
 					const res = await putRgIndexFill(env.DB, body.fill);
 					console.log(`registry: rgi_put ${JSON.stringify(res)}`);

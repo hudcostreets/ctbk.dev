@@ -20,11 +20,12 @@ Stable keys and what can change:
 - `pyramid_rg_fences (scope, key, etag, col, lo, rg)`: every column is in the key. Fences are a function of the file's bytes (its etag), the column, and the fence definition. With the same etag, only the set of fenced columns can change. A new etag changes every row's key.
 - `pyramid_rg_files (scope, key)`: `etag`, `size`, `schema_fp`, `n_rgs`, `filled_at`.
 
-Statements, replacing today's delete-all and insert-all (the pyrmts spec has the details):
+Statements, replacing the delete-all and insert-all (as built in pyrmts `0c01a61`, `~/c/pyrmts/specs/done/d1-rg-index-diff-put.md`):
 - Row groups: an upsert per chunk whose `DO UPDATE` runs only where a column differs, plus `DELETE … WHERE rg >= n_rgs` for a file that lost row groups.
-- Fences: delete the key's fences of other etags, of columns no longer fenced, and of row groups past n_rgs, then `INSERT OR IGNORE` each chunk. A change to the fence definition must force a rewrite, e.g. through a version that the delete also matches on.
-- Files row: an upsert that writes only when `etag`, `size`, `schema_fp` or `n_rgs` differ. `filled_at` then means the last fill that changed the index.
-- `put` returns rows written, from the batch results' meta.
+- Fences: delete the key's fences of other etags, of columns no longer fenced, and of row groups past n_rgs. Then, per chunk, delete this etag's fences whose `(col, rg)` is in the chunk but whose `lo` differs, and `INSERT OR IGNORE` the chunk. So a changed fence definition rewrites only the fences it changes, with no version column.
+- Files row: an upsert that writes only when `etag`, `size`, `schema_fp` or `n_rgs` differ. `filled_at` now means when the index first held this version of the file; a fences-only or `statsCols` refill leaves it alone.
+- `put` returns rows written per table (`FillWrites`: `files`, `schemas`, `rowGroups`, `fences`), from each result's `meta.rows_written`, else `meta.changes`. `diffCounts(fill)` returns the same without writing.
+- An identical refill reads about 17 rows per row group with 2 fenced columns: linear in n, at 1/1000 the price of a write.
 
 Rows a re-fill writes (file with n row groups and n fences; before counts deletes and inserts):
 
@@ -35,18 +36,22 @@ Rows a re-fill writes (file with n row groups and n fences; before counts delete
 | `statsCols` changed | 4n + 2 | n |
 | new etag, k row groups changed | 4n + 2 | k + 2n + 1 |
 
-A prototype of these statements on SQLite (`gbfs/api/tmp/diff-proto.mjs`) gave exactly the after column on the 12-row-group fixture: 0, 12, 12 and 27, plus 25 for a rewrite that lost its last 4 row groups. Each left the index identical to a fresh fill's, and replaying a fill wrote nothing.
+On the 12-row-group fixture the tests measure exactly the after column: 0, 12, 12 and 27, plus 25 for a rewrite that lost its last 4 row groups. Each re-fill leaves the index identical to a fresh fill's, and a replay writes nothing. Under the new statements, Dec 31's refill would have written 1.56M rows instead of 5.65M.
 
 The new-etag row keeps rewriting every fence, because `etag` is in the fence key. Moving it out needs D1 DDL and buys little: a rewritten file's row-group boundaries usually shift, so most fences would change anyway. It's out of scope.
 
-## Who does what
+## As built
 
-- **pyrmts** (`~/c/pyrmts/specs/d1-rg-index-diff-put.md`): the statements in `D1RowGroupIndex.fillStatements` / `put`, rows written as `put`'s result, a diff count for dry runs, and pyrmts' own tests. The same treatment goes for the Python `fill_statements` if a D1 writer uses it; ctbk doesn't, since all its fills go through the worker.
+- **pyrmts** `0c01a61` (JS dist `78f4bfe`): the statements above in `D1RowGroupIndex.fillStatements` / `put`, `FillWrites`, `diffCounts`, and the Python `fill_statements` kept in step through shared goldens (ctbk doesn't use the Python path).
 - **ctbk**:
-  - Bump the pyrmts pin in `gbfs/api`.
-  - `fillRgIndexKey` / `putRgIndexFill` (`gbfs/api/src/rg_index.ts`) return rows written. `rgi_fill` / `rgi_put` log it, and `ctbk gbfs rgi fill` prints it per key, with a total.
-  - Add `rgi fill -n` (rows each key would write, nothing written) once pyrmts exposes the count. It's the estimate to show Ryan before a backfill.
-  - Tests (done): `gbfs/api/src/rg_index.test.ts` "rows a fill writes" counts writes through the `node:sqlite` stand-in (`total_changes()`), and checks each re-fill leaves the index a fresh fill would. Cases: a first fill, an identical re-fill, a re-fill that adds fences, fewer stats columns, a rewrite with 2 row groups changed, and a rewrite that lost 4 row groups. They assert today's counts (26, 50, 38, 50, 50, 42); the pin bump changes them to the after column (26, 0, 12, 12, 27, 25).
+  - Pins: `gbfs/api` on dist `78f4bfe`; `pyproject.toml` / `uv.lock` and the engine Dockerfile on `0c01a61`, kept paired (the writers need no new image: their fills go through the api's `put`).
+  - `gbfs/api/src/rg_index.ts`: `CountingRgIndex` subclasses `D1RowGroupIndex` to keep the rows its `put` wrote. With `dryRun`, `put` calls `diffCounts` and `drop` does nothing. `fillRgIndexKey` returns `writes` (null when the shard is under the fill floor); `putRgIndexFill` returns them too.
+  - Registry ops: `rgi_fill` and `rgi_put` return and log `writes`. New op `rgi_diff` returns what `rgi_fill` would write, writing nothing. It's an op rather than a flag, so a worker that predates it refuses it (`unknown op`) instead of filling.
+  - `ctbk gbfs rgi fill [-n]` prints each key's rows written (or to write, with `-n`) per table, then the total and its price at $1/M.
+  - Tests:
+    - `gbfs/api/src/rg_index.test.ts` "rows a fill writes" counts writes through the `node:sqlite` stand-in, whose batch reports each statement's `changes` as D1's meta does. It checks `put`'s per-table counts add up to `total_changes()`, and that each re-fill leaves the index a fresh fill would. Cases: first fill 26, identical 0, adding fences 12, fewer stats columns 12, rewrite with 2 row groups changed 27, rewrite losing 4 row groups 25. Before the pin bump the same tests measured 26, 50, 38, 50, 50, 42.
+    - An `rgi_diff` test: a diff writes nothing, and a gone shard's entries stay.
+    - `ctbk/tests/test_gbfs_rgi_fill.py` covers the CLI's output for `fill` and `fill -n`.
 
 ## Writers
 
