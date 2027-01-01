@@ -5,10 +5,14 @@ import { healthCardSvg } from '../lib/healthCard'
  *  Backed by a single `/api/health` snapshot endpoint on the worker.
  *  See `specs/gbfs-health-page.md`. */
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { CoverTimeline, coverageWindow } from 'pyrmts-react'
+import { useShardOmnibarEndpoint } from 'pyrmts-react/kbd'
+import 'pyrmts-react/styles.css'
+import { Link, useNavigate } from 'react-router-dom'
 import { Tip } from '../components/Tip'
 import type { CSSProperties } from 'react'
 import { localToPageHost } from '../lib/apiBase'
+import type { PyramidCoverRung, PyramidCoverSegment, PyramidCoverStatus, PyramidTierCoverStatus } from 'pyrmts'
 
 // Default to prod worker so `pnpm dev` works without a local api.
 // Override at build/dev time with `VITE_API_BASE=http://localhost:51896 pnpm dev`.
@@ -25,47 +29,11 @@ interface TripdataHealth {
   recentMonths: string[]
   totalZips: number
 }
-interface PyramidCoverRung {
-  shardDur: string
-  role: 'max' | 'dust'
-  expected: number
-  present: number
-  pending: number
-}
-interface PyramidCoverSegment {
-  start: string
-  end: string
-  shardDur: string
-  status: 'present' | 'pending' | 'missing'
-  key?: string
-  bytes?: number      // R2 object size (snapshot enrichment; present segments)
-}
-interface PyramidTierCoverStatus {
-  tier: string
-  bin: string
-  maxRung: string
-  rungs: PyramidCoverRung[]
-  segments: PyramidCoverSegment[]
-  totalExpected: number
-  totalPresent: number
-  totalPending: number
-  complete: boolean
-  firstMissingPeriod: string | null
-  lastMaxBoundary: string
-  dustAgeSec: number
-  staleShardCount: number
-}
-interface PyramidCoverStatus {
-  name: string
-  genesis: string
-  now: string
-  tiers: PyramidTierCoverStatus[]
-  totalMissing: number
-  totalPending: number
-  totalStale: number
-  allComplete: boolean
-}
-type PyramidsHealth = PyramidCoverStatus[]
+/** The api's snapshot adds each present segment's R2 object size to pyrmts' cover status. */
+type CoverSegment = PyramidCoverSegment & { bytes?: number }
+type CoverTier = PyramidTierCoverStatus & { segments: CoverSegment[] }
+type CoverStatus = PyramidCoverStatus & { tiers: CoverTier[] }
+type PyramidsHealth = CoverStatus[]
 interface BuildLayer {
   tier: string
   rung: string
@@ -130,6 +98,7 @@ export default function Health() {
     refetchInterval: 60_000, // refresh every minute
     staleTime: 30_000,
   })
+  useShardOmnibarEndpoint(data?.pyramids, { hrefFor: filesHref })
 
   if (isLoading) return <Page><Loading /></Page>
   if (error) return <Page><Err msg={String(error)} /></Page>
@@ -453,7 +422,7 @@ function PyramidsSection({ pyramids, defaultPyramid }: { pyramids: PyramidsHealt
   const primary = pyramids.find((p) => p.name === dflt)
   const successors = pyramids.filter((p) => p.name > dflt).sort((a, b) => b.name.localeCompare(a.name))
   const legacy = pyramids.filter((p) => p.name !== dflt && p.name <= dflt)
-  const collapsed = (p: PyramidCoverStatus, label: string) => (
+  const collapsed = (p: CoverStatus, label: string) => (
     <details key={p.name} style={{ marginBottom: '0.8em' }}>
       <summary style={{ cursor: 'pointer', opacity: 0.75, fontSize: '0.9em' }}>
         <code>{p.name}</code> ({label}) ·{' '}
@@ -482,7 +451,7 @@ function PyramidsSection({ pyramids, defaultPyramid }: { pyramids: PyramidsHealt
   )
 }
 
-function PyramidCoverGrid({ pyramid }: { pyramid: PyramidCoverStatus }) {
+function PyramidCoverGrid({ pyramid }: { pyramid: CoverStatus }) {
   const genesisD = pyramid.genesis.slice(0, 10)
   const nowD = pyramid.now.slice(0, 16).replace('T', ' ')
   return (
@@ -533,25 +502,6 @@ function PyramidCoverGrid({ pyramid }: { pyramid: PyramidCoverStatus }) {
   )
 }
 
-const SEGMENT_COLORS: Record<PyramidCoverSegment['status'], string> = {
-  present: '#2e9e44',
-  pending: '#d9a13b',
-  missing: '#e05252',
-}
-
-/** Cross-hatch for bar regions where no shard is expected (the tail
- *  shorter than the tier's smallest rung — finer tiers cover it). */
-const HATCH_BG = 'repeating-linear-gradient(45deg, transparent 0 3px, rgba(127,127,127,0.35) 3px 4px)'
-
-const DUR_UNIT_MIN: Record<string, number> = { min: 1, h: 60, d: 1440 }
-
-/** Fixed-width duration (`1min` / `12h` / `16d`) → minutes; null on
- *  anything else (calendar units never appear in the avail ladders). */
-function durMin(d: string): number | null {
-  const m = /^(\d+)(min|h|d)$/.exec(d)
-  return m ? Number(m[1]) * DUR_UNIT_MIN[m[2]] : null
-}
-
 function fmtBytes(n: number): string {
   if (n < 1000) return `${n} B`
   const units = ['kB', 'MB', 'GB']
@@ -588,21 +538,13 @@ function useShardMeta(key: string | undefined) {
 
 const TIP_ROW: CSSProperties = { display: 'flex', gap: '0.7em', justifyContent: 'space-between' }
 
-/** Tooltip body for one cover slot: rung + span + status, #bins, size,
- *  and (lazily) row/row-group counts read from the parquet footer. */
-function ShardTip({ tier, seg }: { tier: PyramidTierCoverStatus; seg: PyramidCoverSegment }) {
+/** Tooltip rows `CoverTimeline` doesn't have: the R2 object's size (from the snapshot) and its row and row-group
+ *  counts, read lazily from the parquet footer on first hover. */
+function ShardStats({ seg }: { seg: CoverSegment }) {
   const meta = useShardMeta(seg.key)
-  const bin = durMin(tier.bin)
-  const dur = durMin(seg.shardDur)
-  const bins = bin && dur ? Math.round(dur / bin) : null
-  const span = `${seg.start.slice(0, 16).replace('T', ' ')} → ${seg.end.slice(0, 16).replace('T', ' ')} UTC`
+  if (seg.bytes === undefined && !seg.key) return null
   return (
-    <div style={{ fontSize: '0.95em', fontVariantNumeric: 'tabular-nums', minWidth: '15em' }}>
-      <div style={{ fontWeight: 600, marginBottom: '0.2em' }}>
-        <code>/{tier.tier}@{seg.shardDur}</code>{' · '}{seg.status}
-      </div>
-      <div style={{ opacity: 0.85, marginBottom: '0.35em' }}>{span}</div>
-      {bins !== null && <div style={TIP_ROW}><span>bins</span><span>{bins.toLocaleString()}</span></div>}
+    <div style={{ fontVariantNumeric: 'tabular-nums', margin: '0.2em 0' }}>
       {seg.bytes !== undefined && <div style={TIP_ROW}><span>size</span><span>{fmtBytes(seg.bytes)}</span></div>}
       {seg.key && (
         meta.data ? (
@@ -616,118 +558,28 @@ function ShardTip({ tier, seg }: { tier: PyramidTierCoverStatus; seg: PyramidCov
           <div style={{ opacity: 0.6 }}>reading footer…</div>
         )
       )}
-      {seg.key && <div style={{ opacity: 0.6, marginTop: '0.35em' }}>click to preview</div>}
     </div>
   )
 }
 
-/** Per-tier horizontal timeline bars over `[genesis, now]`: one bar per
- *  tier, one box per min-cover slot (so tile boundaries are visible),
- *  green/grey/red for present/pending/missing, hairline gaps between
- *  slots, unified month ticks on top. */
-function CoverBars({ pyramid }: { pyramid: PyramidCoverStatus }) {
-  const t0 = Date.parse(pyramid.genesis)
-  const t1 = Date.parse(pyramid.now)
-  const span = t1 - t0
-  if (!(span > 0)) return null
-  const pct = (ms: number) => Math.max(0, Math.min(100, (ms - t0) / span * 100))
+/** A present slot's parquet, in the `/files` browser. */
+const filesHref = (key: string) => `/files/${key}`
 
-  // Month boundaries within (genesis, now] — unified x-ticks.
-  const ticks: Array<{ ms: number; label: string }> = []
-  const d = new Date(t0)
-  d.setUTCDate(1); d.setUTCHours(0, 0, 0, 0)
-  d.setUTCMonth(d.getUTCMonth() + 1)
-  while (d.getTime() < t1) {
-    ticks.push({
-      ms: d.getTime(),
-      label: d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }),
-    })
-    d.setUTCMonth(d.getUTCMonth() + 1)
-  }
-
-  const LABEL_W = '3.2em'
+/** Per-tier timeline bars over the pyramid's `[genesis, now)`: pyrmts-react's `CoverTimeline`, with ctbk's shard
+ *  stats in its tooltip and in-app navigation to `/files`. */
+function CoverBars({ pyramid }: { pyramid: CoverStatus }) {
+  const navigate = useNavigate()
+  const { genesis, now } = coverageWindow(Date.parse(pyramid.genesis), Date.parse(pyramid.now))
   return (
-    <div style={{ margin: '0.5em 0 1em', fontSize: '0.85em' }}>
-      {/* Tick labels + hairlines */}
-      <div style={{ display: 'flex', alignItems: 'center' }}>
-        <div style={{ width: LABEL_W, flexShrink: 0 }} />
-        <div style={{ position: 'relative', flex: 1, height: '1.3em' }}>
-          {ticks.map((tk) => (
-            <span key={tk.ms} style={{
-              position: 'absolute', left: `${pct(tk.ms)}%`,
-              transform: 'translateX(-50%)',
-              fontSize: '0.85em', opacity: 0.6,
-            }}>{tk.label}</span>
-          ))}
-        </div>
-      </div>
-      <div style={{ position: 'relative' }}>
-        {/* Vertical month gridlines behind the bars */}
-        <div style={{ position: 'absolute', left: LABEL_W, right: 0, top: 0, bottom: 0, pointerEvents: 'none' }}>
-          {ticks.map((tk) => (
-            <div key={tk.ms} style={{
-              position: 'absolute', left: `${pct(tk.ms)}%`, top: 0, bottom: 0,
-              width: 1, background: 'rgba(127,127,127,0.3)',
-            }} />
-          ))}
-        </div>
-        {pyramid.tiers.map((t) => {
-          const lastEnd = t.segments.reduce((mx, s) => Math.max(mx, Date.parse(s.end)), t0)
-          const tailL = pct(lastEnd)
-          return (
-            <div key={t.tier} style={{ display: 'flex', alignItems: 'center', marginBottom: 3 }}>
-              <div style={{ width: LABEL_W, flexShrink: 0, fontFamily: 'monospace', fontSize: '0.85em', opacity: 0.8 }}>
-                /{t.tier}
-              </div>
-              <div style={{ position: 'relative', flex: 1, height: 13, background: 'rgba(127,127,127,0.12)', borderRadius: 2, overflow: 'hidden' }}>
-                {/* No-shard-expected tail (shorter than this tier's smallest rung). */}
-                {tailL < 100 && (
-                  <div style={{
-                    position: 'absolute', top: 0, bottom: 0,
-                    left: `${tailL}%`, right: 0,
-                    background: HATCH_BG,
-                  }} />
-                )}
-                {t.segments.map((s, i) => {
-                  const l = pct(Date.parse(s.start))
-                  const r = pct(Date.parse(s.end))
-                  const seg = (
-                    <Tip content={<ShardTip tier={t} seg={s} />} arrow>
-                      <div
-                        style={{
-                          position: 'absolute', top: 0, bottom: 0,
-                          left: `${l}%`, width: `${Math.max(0, r - l)}%`,
-                          background: SEGMENT_COLORS[s.status],
-                          boxShadow: 'inset 1px 0 0 rgba(255,255,255,0.85)',
-                          ...(s.key ? { cursor: 'pointer' } : {}),
-                        }}
-                      />
-                    </Tip>
-                  )
-                  // Present segments deep-link into the /files browser's
-                  // parquet viewer (paginated table of the R2 object).
-                  return s.key ? <Link key={i} to={`/files/${s.key}`}>{seg}</Link> : <span key={i}>{seg}</span>
-                })}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.2em 1.2em', marginTop: '0.3em', marginLeft: LABEL_W, fontSize: '0.8em', opacity: 0.75 }}>
-        <span><Swatch color={SEGMENT_COLORS.present} /> present</span>
-        <span><Swatch color={SEGMENT_COLORS.pending} /> pending (just closed; cron writes shortly)</span>
-        <span><Swatch color={SEGMENT_COLORS.missing} /> missing</span>
-        <span><Swatch color={HATCH_BG} /> no shard expected (tail shorter than this tier's smallest rung; finer tiers cover it)</span>
-      </div>
-    </div>
+    <CoverTimeline
+      tiers={pyramid.tiers}
+      genesis={genesis}
+      now={now}
+      hrefFor={filesHref}
+      onShardClick={(key) => navigate(filesHref(key))}
+      tipExtra={(seg) => <ShardStats seg={seg} />}
+    />
   )
-}
-
-function Swatch({ color }: { color: string }) {
-  return <span style={{
-    display: 'inline-block', width: 10, height: 10, background: color,
-    borderRadius: 2, marginRight: 4, verticalAlign: 'baseline',
-  }} />
 }
 
 function PyramidTierRow({ tier }: { tier: PyramidTierCoverStatus }) {

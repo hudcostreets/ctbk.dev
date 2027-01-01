@@ -57,6 +57,23 @@
   --tk-tip-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
+/* `pyrmts-react`'s cover timelines (`/health`): the status colors ctbk's own bars used, and tooltips styled like
+   `tk-tooltip` (also in a portal under <body>); `:root` outranks the page chunk's later stylesheet. */
+:root {
+  --pyrmts-present: #2e9e44;
+  --pyrmts-pending: #d9a13b;
+  --pyrmts-missing: #e05252;
+  --pyrmts-tooltip-bg: var(--tk-tip-bg);
+  --pyrmts-tooltip-fg: var(--tk-tip-fg);
+  --pyrmts-text-primary: var(--text-primary);
+  --pyrmts-text-secondary: var(--text-secondary);
+}
+
+:root .tt-tooltip {
+  border: 1px solid var(--tk-tip-border);
+  box-shadow: var(--tk-tip-shadow);
+}
+
 /* `tk-multi-select`: its list is in a portal too. ctbk's theme variables resolve per theme on <html>. The button's
    border stays plain while the selection is filtered (tk's default turns it `currentColor`). */
 :root {
