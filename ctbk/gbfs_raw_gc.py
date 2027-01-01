@@ -267,7 +267,7 @@ def gc_day(r2: R2, day: str, dry_run: bool) -> tuple[DayPlan, int]:
 
 @gbfs.command('raw-gc', help='Delete raw GBFS minute JSONs (WAL aliases, generations, 1.1 backup polls) for days older than the retention window, each day only after verifying its daily `gbfs/status/<day>.parquet` holds every LU they recorded; same-LU content variants move to `gbfs/status-variants/`, and a `gbfs/raw-gc/<day>.json` manifest records each deletion. Exits 1 if any day fails verification (that day is left untouched). `ctbk/gbfs_raw_gc.py`.')
 @option('-j', '--jobs', type=int, default=48, help='Concurrent range GETs (WAL `ts` reads).')
-@option('-k', '--keep-days', type=int, default=90, help='Retain this many days of raw JSON before today (UTC).')
+@option('-k', '--keep-days', type=int, default=30, help='Retain this many days of raw JSON before today (UTC). 30: every recompaction so far reached back at most 7 days.')
 @option('-m', '--max-days', type=int, help='GC at most this many (oldest) days this run.')
 @option('-n', '--dry-run', is_flag=True, help='Verify and report; copy/write/delete nothing.')
 @argument('days', nargs=-1)
