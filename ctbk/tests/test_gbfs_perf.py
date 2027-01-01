@@ -57,3 +57,33 @@ def test_perf_prints_an_aligned_table(monkeypatch: pytest.MonkeyPatch) -> None:
 		'/api/avail/cells    9     1,312  2,480  2,480            5    7        1,101  2,204       3.0         40     1.2      31.0  18.10',
 		'',
 	]
+
+
+def test_since_iso_takes_durations_or_iso_times() -> None:
+	now = gbfs_perf.datetime(2027, 1, 1, 4, 0, 30, tzinfo=gbfs_perf.timezone.utc)
+	assert [gbfs_perf.since_iso(s, now) for s in ['15m', '6h', '2d', '2026-12-31T00:00:00Z']] == [
+		'2027-01-01T03:45:30Z', '2026-12-31T22:00:30Z', '2026-12-30T04:00:30Z', '2026-12-31T00:00:00Z',
+	]
+
+
+def test_d1_top_prints_one_line_per_statement(monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv('CLOUDFLARE_ACCOUNT_ID', 'acct')
+	calls: list[tuple[str, dict]] = []
+	groups = [
+		{'count': 73, 'sum': {'rowsRead': 219, 'rowsWritten': 0, 'queryDurationMs': 12.3}, 'dimensions': {'query': 'SELECT fp, schema\n  FROM "pyramid_rg_schemas" WHERE fp IN (SELECT value FROM json_each(?1))'}},
+		{'count': 6, 'sum': {'rowsRead': 0, 'rowsWritten': 18, 'queryDurationMs': 1.26}, 'dimensions': {'query': 'INSERT OR REPLACE INTO pyramid_shards VALUES (?, ?)'}},
+	]
+	monkeypatch.setattr(gbfs_perf, 'graphql', lambda q, v: calls.append((q, v)) or {'viewer': {'accounts': [{'d1QueriesAdaptiveGroups': groups}]}})
+	monkeypatch.setattr(gbfs_perf, 'err', lambda *a: None)
+	result = CliRunner().invoke(gbfs_perf.gbfs_d1_top, ['-s', '2026-12-31T00:00:00Z', '-u', '2026-12-31T01:00:00Z', '-o', 'written', '-n', '5', '-w', '40'])
+	assert result.exit_code == 0, result.output
+	assert [calls[0][1], calls[0][0].split('\n')[1]] == [
+		{'a': 'acct', 'db': '845e34bb-d138-4076-9955-5909e30d4323', 's': '2026-12-31T00:00:00Z', 'u': '2026-12-31T01:00:00Z'},
+		'  d1QueriesAdaptiveGroups(limit: 5, filter: {databaseId: $db, datetime_geq: $s, datetime_lt: $u}, orderBy: [sum_rowsWritten_DESC]) {',
+	]
+	assert result.stdout.split('\n') == [
+		'  calls   rows read    written     SQL ms  ms/call  statement',
+		'     73         219          0       12.3     0.17  SELECT fp, schema FROM "pyramid_rg_schem',
+		'      6           0         18        1.3     0.21  INSERT OR REPLACE INTO pyramid_shards VA',
+		'',
+	]
