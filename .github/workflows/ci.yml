@@ -354,7 +354,15 @@ jobs:
                   if rehearsal else
                   f":x: *tripdata {ym} processing failed* — <{run_url}|logs>"
               )
-          # Failures post top-level: a threaded :x: is invisible at channel
-          # level (the 202607 failures sat unnoticed in threads for a day).
-          post(text, thread_ts=os.environ['THREAD_TS'] if ok else None)
+          # Failures post top-level, as streaks a later success closes: a threaded :x:
+          # is invisible at channel level (the 202607 failures sat unnoticed in
+          # threads for a day). A rehearsal failure means the pipeline rotted, so any
+          # passing run closes it; a month's failure closes when that month processes.
+          keys = ['tripdata-rehearsal'] if rehearsal else [f'tripdata-process:{ym}', 'tripdata-rehearsal']
+          if ok:
+              post(text, thread_ts=os.environ['THREAD_TS'])
+              for key in keys:
+                  post(f'{text} <{run_url}|run>', key=key, close_only=True)
+          else:
+              post(text, key=keys[0])
           PY
