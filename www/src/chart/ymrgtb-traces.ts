@@ -5,7 +5,7 @@
  *
  * No React, no URL state — just data → traces.
  */
-import type { Trace } from 'pltly/svg'
+import { noteHoverTrace } from 'pltly/plotly'
 import {
   type Gender,
   type RideableType,
@@ -23,7 +23,8 @@ import {
   stackKeyDict,
   yAxisLabelDict,
 } from '../data'
-import { activeFractions, activeRollingAvg, inactiveSpans, spanDays, spanLabel, type InactiveSpan } from './inactive'
+import { activeFractions, activeRollingAvg, inactiveNotes, inactiveSpans, spanText, type InactiveSpan } from './inactive'
+import type { Trace } from 'pltly/svg'
 
 // Augmented row after lightweight preprocessing
 export type ProcessedRow = Row & {
@@ -315,16 +316,10 @@ export function buildTraces(data: ProcessedRow[] | null, cfg: BuildTracesConfig)
 
   // Hover-only note on months touched by an outage: a line in the unified
   // hoverbox, since closed months have no bars to hover.
-  const noted = months.flatMap((m, i) => {
-    const s = inactive.find((s) => s.from.slice(0, 7) <= m && m <= s.to.slice(0, 7))
-    return s ? [{ x: monthDates[i], text: `ⓘ Station inactive: no rides ${spanLabel(s)}${s.exact ? ` (${spanDays(s).toLocaleString()} days)` : ''}` }] : []
+  const noteTrace = noteHoverTrace(inactiveNotes(inactive), months, {
+    name: 'inactive',
+    text: (ns) => ns.map(({ span }) => `ⓘ Station inactive: ${spanText(span)}`).join('<br>'),
   })
-  const noteTrace: Trace[] = noted.length ? [{
-    x: noted.map((n) => n.x), y: noted.map(() => 0), text: noted.map((n) => n.text),
-    type: 'scatter', mode: 'markers', marker: { opacity: 0 },
-    name: 'inactive', showlegend: false,
-    hovertemplate: '%{text}<extra></extra>',
-  }] : []
 
-  return { traces: [...barTraces, ...rollingTraces, ...noteTrace] as Trace[], months, allMonths, inactive }
+  return { traces: [...barTraces, ...rollingTraces, ...(noteTrace ? [noteTrace] : [])] as Trace[], months, allMonths, inactive }
 }

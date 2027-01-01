@@ -1,9 +1,10 @@
 /**
  * Pure layout builder for the ymrgtb charts (used by Home + StationDetail).
  */
-import type { Layout } from 'pltly/svg'
+import { noteLayers } from 'pltly/plotly'
+import { inactiveNotes, spanText, type InactiveSpan } from './inactive'
 import { monthToDate } from './ymrgtb-traces'
-import { dayX, spanDays, spanLabel, type InactiveSpan } from './inactive'
+import type { Layout } from 'pltly/svg'
 
 export interface BuildLayoutConfig {
   /** Visible months (YYYY-MM strings). */
@@ -76,34 +77,18 @@ export function buildLayout(cfg: BuildLayoutConfig): Partial<Layout> {
 
   const xAxisRange = monthsXRange(months)
 
-  // Outages: a tinted band plus a ⓘ icon in its top-right corner (after
-  // `crashes`' `annotations/plot.ts`). Details show on hover: the icon's own
-  // hovertext, and an `inactive-note` line in the unified hoverbox (see
-  // `buildTraces`).
+  // Outages: pltly's plot notes, a tinted band with a ⓘ at its top right. Details show on hover: the marker's own
+  // hovertext, and an `inactive` line in the unified hoverbox (see `buildTraces`).
   const shown = inactive.filter(({ from, to }) => months.length && to.slice(0, 7) >= months[0] && from.slice(0, 7) <= months[months.length - 1])
-  const bands = shown.map((s) => ({ s, x0: dayX(s.from), x1: dayX(s.to, true) }))
-  const inactiveShapes = bands.map(({ x0, x1 }) => ({
-    type: 'rect' as const, layer: 'below' as const,
-    xref: 'x' as const, x0, x1,
-    yref: 'paper' as const, y0: 0, y1: 1,
-    fillcolor: 'rgba(96, 144, 216, 0.13)',
-    line: { width: 0 },
-  }))
-  const inactiveNotes = bands.map(({ s, x1 }) => {
-    const days = s.exact ? ` (${spanDays(s).toLocaleString()} days)` : ''
-    return {
-      xref: 'x' as const, x: x1, xanchor: 'right' as const,
-      yref: 'paper' as const, y: 0.99, yanchor: 'top' as const,
-      text: 'ⓘ', showarrow: false,
-      font: { size: 16, color: isDark ? '#a0c0f0' : '#4a78c0' },
-      hovertext: `<b>Station inactive</b>: no rides ${spanLabel(s)}${days}.<br>Citi Bike's own trip data has none starting or ending here<br>(out of service; not a gap in this site's data).`,
-      hoverlabel: { bgcolor: isDark ? 'rgba(32,32,36,0.95)' : 'rgba(255,255,255,0.95)', font: { color: tickcolor } },
-    }
+  const hoverlabel = { bgcolor: isDark ? 'rgba(32,32,36,0.95)' : 'rgba(255,255,255,0.95)', font: { color: tickcolor } }
+  const notes = noteLayers(inactiveNotes(shown), {
+    period: 'month', dark: isDark, xRange: xAxisRange,
+    hovertext: ({ span }) => `<b>Station inactive</b>: ${spanText(span)}.<br>Citi Bike's own trip data has none starting or ending here<br>(out of service; not a gap in this site's data).`,
   })
 
   return {
-    shapes: inactiveShapes,
-    annotations: inactiveNotes,
+    shapes: notes.shapes,
+    annotations: notes.annotations.map((a) => ({ ...a, hoverlabel })),
     barmode: 'stack',
     bargap: 0,
     dragmode: 'pan',

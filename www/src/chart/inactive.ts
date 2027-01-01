@@ -1,11 +1,10 @@
 /**
  * "Station inactive" bands on the monthly trips chart: exact-date closures
  * from `station-closures.json` (`ctbk station-harmonize gaps -o …`), plus any
- * whole-month gaps inferred from the rows that no closure covers. Bars sit on
- * month starts, so a date is placed proportionally within its month's slot
- * (midpoint to midpoint between adjacent month starts).
+ * whole-month gaps inferred from the rows that no closure covers. pltly's plot
+ * notes draw them (`inactiveNotes`).
  */
-import { monthToDate } from './ymrgtb-traces'
+import type { RangeNote } from 'pltly/core'
 
 export interface InactiveSpan {
   /** First and last day with no rides (`YYYY-MM-DD`, inclusive). */
@@ -17,25 +16,9 @@ export interface InactiveSpan {
 
 const ym = (iso: string) => iso.slice(0, 7)
 
-function addMonths(m: string, n: number): string {
-  const d = monthToDate(m)
-  d.setMonth(d.getMonth() + n)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
 const daysIn = (m: string) => {
   const [y, mo] = m.split('-').map(Number)
   return new Date(y, mo, 0).getDate()
-}
-
-/** Chart x (ms) of the start (or, with `end`, the end) of day `iso`. */
-export function dayX(iso: string, end = false): number {
-  const m = ym(iso)
-  const at = monthToDate(m).getTime()
-  const lo = (monthToDate(addMonths(m, -1)).getTime() + at) / 2
-  const hi = (at + monthToDate(addMonths(m, 1)).getTime()) / 2
-  const day = Number(iso.slice(8, 10)) - (end ? 0 : 1)
-  return lo + (hi - lo) * day / daysIn(m)
 }
 
 /** Exact `closures`, then inferred month runs (`[first, last]` `YYYY-MM`)
@@ -72,6 +55,21 @@ export function spanLabel({ from, to, exact }: InactiveSpan): string {
 /** Calendar days in `span`, inclusive. */
 export const spanDays = ({ from, to }: InactiveSpan) =>
   Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8)) - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8))) / 864e5) + 1
+
+/** "no rides Aug 31 – Oct 29, 2023 (60 days)"; whole months: "no rides Feb '24 – Nov '24". */
+export const spanText = (s: InactiveSpan) =>
+  `no rides ${spanLabel(s)}${s.exact ? ` (${spanDays(s).toLocaleString()} days)` : ''}`
+
+export type InactiveNote = RangeNote & { span: InactiveSpan }
+
+/** `spans` as pltly range notes: day precision when exact, else whole `YYYY-MM` months. */
+export const inactiveNotes = (spans: readonly InactiveSpan[]): InactiveNote[] => spans.map((span) => ({
+  id: span.from,
+  title: 'Station inactive',
+  x0: span.exact ? span.from : ym(span.from),
+  x1: span.exact ? span.to : ym(span.to),
+  span,
+}))
 
 /** Fraction of each `YYYY-MM` month not covered by `spans` (0 = inactive
  *  all month). */
