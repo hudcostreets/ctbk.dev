@@ -310,6 +310,7 @@ export default function Stations() {
     end: pieRange.timestamp,
     duration: pieRange.duration,
     filterSide: side === 'both' ? undefined : side as Side,
+    enabled: api,
   })
   const apiCountByShortName = useMemo(() => {
     if (!api) return null

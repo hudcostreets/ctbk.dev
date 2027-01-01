@@ -112,6 +112,8 @@ export interface TotalsQueryParams {
   /** Quantum to round `(fromS, toS)` to for cache hit-rate (seconds).
    *  Default: 60 (one minute). */
   quantumS?: number
+  /** Default true; false skips the fetch (a caller that only sometimes uses the counts). */
+  enabled?: boolean
 }
 
 export interface TotalsRow {
@@ -145,7 +147,7 @@ export function useTotalsQuery(
   const {
     kind, metric = 'count', scope, end, duration,
     filterShortName, filterRegion, filterSide, dims,
-    quantumS = DEFAULT_QUANTUM_S,
+    quantumS = DEFAULT_QUANTUM_S, enabled: wanted = true,
   } = params
 
   const endMs = end?.getTime() ?? null
@@ -170,7 +172,7 @@ export function useTotalsQuery(
 
   // Disable when scope=stations and short_name filter is requested but empty
   // (e.g. no visible stations on the map yet) — saves a useless round-trip.
-  const enabled = !(scope === 'stations' && filterShortName !== undefined && filterShortName.length === 0)
+  const enabled = wanted && !(scope === 'stations' && filterShortName !== undefined && filterShortName.length === 0)
 
   return useQuery<TotalsResponse>({
     queryKey: [
