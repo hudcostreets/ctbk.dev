@@ -315,6 +315,30 @@ jobs:
           recovered: ":white_check_mark: *Ride animation update recovered* for `${{ steps.args.outputs.ym }}`"
           text: ":warning: *Ride animation update failed* for `${{ steps.args.outputs.ym }}` — new animation data may be missing. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"
 
+      # Whole-network street flows (`/stations?network=1`, `flows/v1`): the
+      # extend above finalizes the previous month and adds this one
+      # provisionally, so assign both months' rides to streets (~2.5 min
+      # each). Same writer as `routes-system.yml` (manual one-month runs).
+      - name: Whole-network street flows
+        id: system_flows
+        if: steps.ride_animation.outcome == 'success'
+        continue-on-error: true
+        env:
+          YM: ${{ steps.args.outputs.ym }}
+        run: |
+          prev=$(date -ud "${YM:0:4}-${YM:4:2}-01 -1 month" +%Y%m)
+          for m in "$prev" "$YM"; do ctbk flow-routes system -d "$m"; done
+
+      - name: Notify Slack — street flows outcome
+        if: (steps.system_flows.outcome == 'success' || steps.system_flows.outcome == 'failure') && inputs.quiet != true
+        uses: ./.github/actions/slack-notify
+        with:
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          outcome: ${{ steps.system_flows.outcome }}
+          key: ${{ github.workflow }}/system-flows
+          recovered: ":white_check_mark: *Street flows update recovered* for `${{ steps.args.outputs.ym }}`"
+          text: ":warning: *Street flows update failed* for `${{ steps.args.outputs.ym }}` — `/stations?network=1` has no lines for the new month; re-run `ctbk flow-routes system -d <YYYYMM>` for it and the month before (idempotent), or dispatch `routes-system.yml`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|logs>"
+
       # One prod deploy at the very end, after `rides` has the month (the
       # screenshots render it). `www.yml` skips this pipeline's own mid-run
       # pushes to `main` for the same reason.
