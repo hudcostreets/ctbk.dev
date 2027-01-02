@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import type { ListShardsFilter, RecordedShard, ShardIndex } from 'pyrmts';
 import { describe, expect, it } from 'vitest';
-import { AliasedShardIndex, registryNames, rekeyShards, RekeyRequestError, type RekeyMove } from './registry_rename';
+import { AliasedShardIndex, indexedKeys, registryNames, rekeyShards, RekeyRequestError, type RekeyMove } from './registry_rename';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
@@ -45,8 +45,11 @@ function seed() {
 	fence('old/b.parquet', 'stale', 'x', 0);
 	file('other/a.parquet', 'e9', 1);
 
-	type Stmt = { sql: string; args: unknown[]; bind: (...a: unknown[]) => Stmt };
-	const stmt = (sql: string, args: unknown[] = []): Stmt => ({ sql, args, bind: (...a) => stmt(sql, a) });
+	type Stmt = { sql: string; args: unknown[]; bind: (...a: unknown[]) => Stmt; all: <T>() => Promise<{ results: T[] }> };
+	const stmt = (sql: string, args: unknown[] = []): Stmt => ({
+		sql, args, bind: (...a) => stmt(sql, a),
+		all: async <T>() => ({ results: db.prepare(sql).all(...(args as never[])) as T[] }),
+	});
 	const d1 = {
 		prepare: (sql: string) => stmt(sql),
 		// D1 runs a batch as one transaction.
@@ -70,7 +73,7 @@ function seed() {
 		rowGroups: db.prepare('SELECT key, COUNT(*) AS n FROM pyramid_row_groups GROUP BY 1 ORDER BY 1').all().map((r: any) => `${r.key} ${r.n}`),
 		fences: db.prepare('SELECT key, etag, lo FROM pyramid_rg_fences ORDER BY 1, 2, 3').all().map((r: any) => `${r.key} ${r.etag} ${r.lo}`),
 	});
-	return { d1, dump };
+	return { d1, dump, file };
 }
 
 const MOVES: RekeyMove[] = [
@@ -148,30 +151,45 @@ describe('rekeyShards', () => {
 	});
 });
 
+describe('indexedKeys', () => {
+	it("lists the index's keys under a prefix, and no others", async () => {
+		const { d1, file } = seed();
+		// Neighbors of `old/` in key order: `old-x/` sorts before it, `old0/` at its range's end.
+		file('old-x/a.parquet', 'e7', 1);
+		file('old0/a.parquet', 'e8', 1);
+		file('old/d.parquet', 'e4', 1);
+		expect(await indexedKeys(d1, 'old/')).toEqual(['old/a.parquet', 'old/b.parquet', 'old/d.parquet']);
+		expect(await indexedKeys(d1, 'other/')).toEqual(['other/a.parquet']);
+		await expect(indexedKeys(d1, 'old')).rejects.toThrow(new RekeyRequestError(`prefix must end in '/', got "old"`));
+	});
+});
+
 describe('AliasedShardIndex', () => {
 	const shard = (key: string, periodStart: number): RecordedShard => ({
 		tier: '1m', shardDur: '1d', periodStart: new Date(periodStart), periodEnd: new Date(periodStart + 1), key,
 	});
-	/** Registry rows by name: `smg` holds the moved slots 0 and 1, `smg-v1` the unmoved 2, plus slot 1 (a batch that
+	/** Registry rows by name: `new` holds the moved slots 0 and 1, `old` the unmoved 2, plus slot 1 (a batch that
 	 *  committed between the two listings). */
 	const byName: Record<string, RecordedShard[]> = {
-		smg: [shard('smg/0', 0), shard('smg/1', 1)],
-		'smg-v1': [shard('smg-v1/1', 1), shard('smg-v1/2', 2)],
+		new: [shard('new/0', 0), shard('new/1', 1)],
+		old: [shard('old/1', 1), shard('old/2', 2)],
 		'avail-v6': [shard('avail-v6/0', 0)],
 	};
 	const asked: string[] = [];
 	const inner: ShardIndex = {
-		getWatermarks: async (p) => new Map(p === 'smg' ? [['1m', new Date(5)]] : p === 'smg-v1' ? [['1m', new Date(9)], ['2m', new Date(3)]] : []),
+		getWatermarks: async (p) => new Map(p === 'new' ? [['1m', new Date(5)]] : p === 'old' ? [['1m', new Date(9)], ['2m', new Date(3)]] : []),
 		recordShard: async () => {},
 		listShards: async (p: string, _f?: ListShardsFilter) => (asked.push(p), byName[p] ?? []),
 	};
-	const index = new AliasedShardIndex(inner);
+	const ALIASES = { new: ['old'] };
+	const index = new AliasedShardIndex(inner, ALIASES);
 
 	it('lists a renamed pyramid under both names, a slot under both coming from the new name', async () => {
-		expect(registryNames('smg')).toEqual(['smg', 'smg-v1']);
+		expect(registryNames('new', ALIASES)).toEqual(['new', 'old']);
+		expect(registryNames('new')).toEqual(['new']);
 		asked.length = 0;
-		expect((await index.listShards('smg')).map((s) => s.key)).toEqual(['smg/0', 'smg/1', 'smg-v1/2']);
-		expect(asked).toEqual(['smg', 'smg-v1']);
+		expect((await index.listShards('new')).map((s) => s.key)).toEqual(['new/0', 'new/1', 'old/2']);
+		expect(asked).toEqual(['new', 'old']);
 	});
 
 	it('passes other pyramids through with one listing', async () => {
@@ -181,6 +199,6 @@ describe('AliasedShardIndex', () => {
 	});
 
 	it('merges watermarks, keeping the later of each', async () => {
-		expect(await index.getWatermarks('smg')).toEqual(new Map([['1m', new Date(9)], ['2m', new Date(3)]]));
+		expect(await index.getWatermarks('new')).toEqual(new Map([['1m', new Date(9)], ['2m', new Date(3)]]));
 	});
 });

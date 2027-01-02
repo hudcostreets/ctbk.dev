@@ -119,7 +119,7 @@ def gbfs_d1_drop(env_name: str, pyramids: tuple[str, ...], yes: bool) -> None:
 
 
 
-@gbfs_d1.command('rename', help='Rename a pyramid in the registry: move each shard registered under FROM (keys under `FROM/`) onto TO (the same key under `TO/`), with its row-group index rows, via the api worker\'s `rekey` op. Each call is one D1 batch, so a shard flips whole. Copy the R2 shards first (`ctbk gbfs r2 cp -r FROM TO`); a shard whose copy is missing or differs (etag, size) is refused. Rerunnable: moved shards drop out of the plan. Counts the rows that would move (reads only) unless `-y`. Billed per row moved; D1\'s rows_written is printed per batch.')
+@gbfs_d1.command('rename', help='Rename a pyramid in the registry: move each shard registered under FROM (keys under `FROM/`) onto TO (the same key under `TO/`), with its row-group index rows, via the api worker\'s `rekey` op. Index rows of shards under `FROM/` that aren\'t registered yet (an open period\'s, which reconcile registers once its period ends) move too. Each call is one D1 batch, so a shard flips whole. Copy the R2 shards first (`ctbk gbfs r2 cp -r FROM TO`); a shard whose copy is missing or differs (etag, size) is refused. Rerunnable: moved shards drop out of the plan. Counts the rows that would move (reads only) unless `-y`. Billed per row moved; D1\'s rows_written is printed per batch.')
 @option('-b', '--batch-rows', type=int, default=40_000, show_default=True, help='Rows to move per call (a shard\'s rows never split across calls).')
 @option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run on (shared D1).')
 @option('-n', '--limit', type=int, default=None, help='Move at most this many shards (e.g. 1, to check D1\'s rows_written per row moved).')
@@ -136,8 +136,9 @@ def gbfs_d1_rename(
 ) -> None:
 	src_pfx, dst_pfx = f'{from_pyramid}/', f'{to_pyramid}/'
 	keys = sorted(_registry_post(env_name, {'op': 'existing_keys', 'pyramid': from_pyramid})['keys'])
-	if not keys:
-		err(f'{from_pyramid}: no registry rows left')
+	indexed_only = sorted(set(_registry_post(env_name, {'op': 'rgi_keys', 'prefix': src_pfx})['keys']) - set(keys))
+	if not keys and not indexed_only:
+		err(f'{from_pyramid}: no registry or index rows left')
 		return
 	client, bucket = _r2_client()
 	paginator = client.get_paginator('list_objects_v2')  # type: ignore[attr-defined]
@@ -162,12 +163,25 @@ def gbfs_d1_rename(
 			problems.append(f'{to}: copy differs (etag, size) {dst[to]} vs {src[k]}')
 		else:
 			moves.append({'from': k, 'to': to, 'etag': src[k][0]})
+	n_registered = len(moves)
+	for k in indexed_only:
+		to = dst_pfx + k[len(src_pfx):]
+		if k not in src:
+			err(f'  {k}: indexed but not on R2 (skipped; `ctbk gbfs rgi prune` drops its index rows)')
+		elif to not in dst:
+			problems.append(f'{to}: not copied (indexed, unregistered)')
+		elif dst[to] != src[k]:
+			problems.append(f'{to}: copy differs (etag, size) {dst[to]} vs {src[k]} (indexed, unregistered)')
+		else:
+			moves.append({'from': k, 'to': to, 'etag': src[k][0]})
 	if problems:
 		for p in problems[:20]:
 			err(f'  {p}')
-		raise click.ClickException(f'{len(problems)} of {len(keys)} registered shards can\'t move (copy them first: `ctbk gbfs r2 cp -r {from_pyramid} {to_pyramid}`)')
+		raise click.ClickException(f'{len(problems)} of {len(keys) + len(indexed_only)} shards can\'t move (copy them first: `ctbk gbfs r2 cp -r {from_pyramid} {to_pyramid}`)')
 	if limit is not None:
 		moves = moves[:limit]
+		n_registered = min(n_registered, limit)
+	indexed_set = set(indexed_only)
 	tables = ('pyramid_shards', 'pyramid_rg_files', 'pyramid_row_groups', 'pyramid_rg_fences')
 	def post(chunk: list[dict], dry_run: bool) -> dict:
 		return _registry_post(env_name, {'op': 'rekey', 'from_pyramid': from_pyramid, 'to_pyramid': to_pyramid, 'moves': chunk, 'dry_run': dry_run})
@@ -179,7 +193,7 @@ def gbfs_d1_rename(
 			counts.append(sum(per.values()))
 			for t in tables:
 				totals[t] += per[t]
-	err(f'{from_pyramid} → {to_pyramid}: {len(moves)} of {len(keys)} registered shards; rows: ' + ', '.join(f'{t} {n:,}' for t, n in totals.items()))
+	err(f'{from_pyramid} → {to_pyramid}: {n_registered} of {len(keys)} registered shards, {len(moves) - n_registered} of {len(indexed_only)} indexed but unregistered; rows: ' + ', '.join(f'{t} {n:,}' for t, n in totals.items()))
 	if not yes:
 		err(f'(dry run: {sum(totals.values()):,} rows would move; pass -y to move them)')
 		return
@@ -199,8 +213,9 @@ def gbfs_d1_rename(
 		for t in tables:
 			moved[t] += res['rows'][t]
 		written += res['rowsWritten']
-		if res['unregistered']:
-			err(f'  batch {b}: {len(res["unregistered"])} shards no longer under {from_pyramid} (moved by an earlier run?): {res["unregistered"][:3]}')
+		gone = [k for k in res['unregistered'] if k not in indexed_set]
+		if gone:
+			err(f'  batch {b}: {len(gone)} shards no longer under {from_pyramid} (moved by an earlier run?): {gone[:3]}')
 		err(f'batch {b}/{len(batches)}: {len(idx)} shards, {sum(res["rows"].values()):,} rows moved, D1 rows_written {res["rowsWritten"]:,} (total {written:,}, {time.time() - t0:.0f}s)')
 	n_moved = sum(moved.values())
 	err(f'moved {n_moved:,} rows (' + ', '.join(f'{t} {n:,}' for t, n in moved.items()) + f'); D1 rows_written {written:,} ({written / max(n_moved, 1):.2f} per row)')

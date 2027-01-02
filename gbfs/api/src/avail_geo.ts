@@ -139,8 +139,6 @@ const PYRAMIDS: Record<string, ServedPyramid> = {
 	// since the bins are state ids.
 	smg: { name: 'smg', keyTemplate: 'smg/{tier}/{shard}/{period}.parquet', vocab: true, metrics: SMG_METRICS },
 };
-/** `?pyramid=` values kept for callers that predate a rename: `smg-v1` until the FE asks for `smg`. */
-const PYRAMID_PARAM_ALIASES: Record<string, string> = { 'smg-v1': 'smg' };
 
 /** The pyramid served when `?pyramid=` is absent. Also folded into the
  *  edge-cache key (`index.ts`) so flipping this constant rotates cache
@@ -658,7 +656,7 @@ async function serveGeoReduced(
 function pyramidParam(request: Request): ServedPyramid | null {
 	const v = new URL(request.url).searchParams.get('pyramid');
 	if (v === null) return PYRAMIDS[DEFAULT_PYRAMID]!;
-	return PYRAMIDS[PYRAMID_PARAM_ALIASES[v] ?? v] ?? null;
+	return PYRAMIDS[v] ?? null;
 }
 
 /** Shard reads through `pyramid.storage`: index first, refusing an unindexed footer over `MAX_FOOTER_BYTES`. */

@@ -7,21 +7,22 @@
  *  (serving, the tip query, the reconcile cron) read the union of `registryNames(name)`. */
 import type { ListShardsFilter, RecordedShard, RecordShardInput, ShardIndex } from 'pyrmts';
 
-/** Registry names a pyramid's rows may still carry mid-rename, by its new name. Empty outside a rename. */
-export const REGISTRY_ALIASES: Record<string, readonly string[]> = {
-	smg: ['smg-v1'],
-};
+export type RegistryAliases = Readonly<Record<string, readonly string[]>>;
+
+/** Registry names a pyramid's rows may still carry mid-rename, by its new name (`{ b: ['a'] }` while `a`'s rows move
+ *  to `b`). Empty outside a rename. */
+export const REGISTRY_ALIASES: RegistryAliases = {};
 
 /** Every registry name `name`'s rows may be under: itself first, then any name it's being renamed from. */
-export const registryNames = (name: string): string[] => [name, ...(REGISTRY_ALIASES[name] ?? [])];
+export const registryNames = (name: string, aliases: RegistryAliases = REGISTRY_ALIASES): string[] => [name, ...(aliases[name] ?? [])];
 
 /** A `ShardIndex` that lists a pyramid's shards under all of its `registryNames`. A slot listed under more than one
  *  (possible only while a batch commits mid-request) comes from the first, i.e. the new name. */
 export class AliasedShardIndex implements ShardIndex {
-	constructor(private readonly inner: ShardIndex) {}
+	constructor(private readonly inner: ShardIndex, private readonly aliases: RegistryAliases = REGISTRY_ALIASES) {}
 
 	async getWatermarks(pyramidName: string): Promise<Map<string, Date>> {
-		const names = registryNames(pyramidName);
+		const names = registryNames(pyramidName, this.aliases);
 		if (names.length === 1) return this.inner.getWatermarks(pyramidName);
 		const out = new Map<string, Date>();
 		for (const marks of await Promise.all(names.map((n) => this.inner.getWatermarks(n)))) {
@@ -38,7 +39,7 @@ export class AliasedShardIndex implements ShardIndex {
 	}
 
 	async listShards(pyramidName: string, filter?: ListShardsFilter): Promise<RecordedShard[]> {
-		const names = registryNames(pyramidName);
+		const names = registryNames(pyramidName, this.aliases);
 		if (names.length === 1) return this.inner.listShards(pyramidName, filter);
 		const seen = new Set<string>();
 		const out: RecordedShard[] = [];
@@ -117,6 +118,20 @@ const MOVES: [keyof RekeyRows, string, string][] = [
 		'UPDATE OR REPLACE pyramid_shards SET pyramid = ?4, key = ?2 WHERE pyramid = ?5 AND key = ?1',
 		'SELECT COUNT(*) AS n FROM pyramid_shards WHERE pyramid = ?5 AND key = ?1'],
 ];
+
+/** Keys the row-group index holds under `prefix` (e.g. `smg/`): a rename moves these as well as the registered
+ *  ones, since the fill indexes an open period's shards before reconcile registers them (once the period ends).
+ *  A range scan on the primary key. */
+export async function indexedKeys(
+	db: { prepare(sql: string): { bind(...args: unknown[]): { all<T>(): Promise<{ results?: T[] }> } } },
+	prefix: string,
+): Promise<string[]> {
+	if (typeof prefix !== 'string' || !prefix.endsWith('/')) throw new RekeyRequestError(`prefix must end in '/', got ${JSON.stringify(prefix)}`);
+	const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+	const { results } = await db.prepare("SELECT key FROM pyramid_rg_files WHERE scope = '' AND key >= ?1 AND key < ?2 ORDER BY key")
+		.bind(prefix, end).all<{ key: string }>();
+	return (results ?? []).map((r) => r.key);
+}
 
 const zeroRows = (): RekeyRows => ({ pyramid_shards: 0, pyramid_rg_files: 0, pyramid_row_groups: 0, pyramid_rg_fences: 0 });
 

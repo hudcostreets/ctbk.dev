@@ -390,12 +390,12 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT 1": 0,
 			  "SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?": 4,
 			  "SELECT MAX(updated_at) AS t FROM stations WHERE in_gbfs = 1": 2800,
-			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2885,
+			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2520,
 			  "SELECT tier, shard_dur AS sd, period_start FROM pyramid_shards WHERE pyramid = ?": 21237,
 			}
 		`);
 		// Under minute 0's budget (production reads ~95k here: its `pyramid_shards` has ~4× the seed's rows).
-		expect(rowsRead).toBe(26926);
+		expect(rowsRead).toBe(26561);
 		expect(rowsRead).toBeLessThan(TICK_BUDGET.hourly);
 	}, 120_000);
 });

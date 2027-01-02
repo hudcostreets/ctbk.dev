@@ -515,7 +515,7 @@ import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
 import { createRgIndexTables, fillRgIndexKey, putRgIndexFill, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
 import { dropPyramidRows } from './registry_drop';
-import { registryNames, rekeyShards, RekeyRequestError, type RekeyMove } from './registry_rename';
+import { indexedKeys, registryNames, rekeyShards, RekeyRequestError, type RekeyMove } from './registry_rename';
 import { GcRequestError, gcCoverKeys, gcDelete, gcRows } from './registry_gc';
 import { serveTl } from './tl';
 import { IoTiming, timedD1, timedR2 } from './io_timing';
@@ -1074,7 +1074,7 @@ const handlers = {
 			if (auth !== `Bearer ${env.REGISTRY_SECRET}`) return errorResponse('unauthorized', 403, env);
 			try {
 				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: unknown; fill?: RowGroupFill;
-					from_pyramid?: string; to_pyramid?: string; moves?: RekeyMove[]; rows?: {
+					from_pyramid?: string; to_pyramid?: string; moves?: RekeyMove[]; prefix?: string; rows?: {
 					pyramid: string; tier: string; shard_dur: string;
 					period_start: number; period_end: number; key: string; written_at: number;
 				}[] }>();
@@ -1122,6 +1122,9 @@ const handlers = {
 					console.log(`registry: rekey ${body.from_pyramid}→${body.to_pyramid} moves=${body.moves!.length} rows=${JSON.stringify(res.rows)} `
 						+ `unregistered=${res.unregistered.length} written=${res.rowsWritten}${res.dryRun ? ' (dry run)' : ''}`);
 					return jsonResponse(res, env);
+				}
+				if (body.op === 'rgi_keys') {
+					return jsonResponse({ keys: await indexedKeys(env.DB, body.prefix!) }, env);
 				}
 				// Min-cover GC ops (`registry_gc.ts`; `ProxyGcRegistry`, `ctbk gbfs gc`).
 				if (body.op === 'gc_rows') {
