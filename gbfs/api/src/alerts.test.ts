@@ -176,6 +176,9 @@ describe('pyramidTipAgeHours', () => {
 		expect(pyramidTipAgeHours(snap({ pyramidTips: { 'avail-v6': null } }), 'avail-v6')).toBe(Infinity);
 		expect(pyramidTipAgeHours(snap(), 'avail-v6')).toBe(0);
 	});
+	it('0 for a pyramid the snapshot predates (cached by the worker before a rename deployed)', () => {
+		expect(pyramidTipAgeHours(snap({ pyramidTips: tipsAt({ 'smg-v1': 3 }) }), 'smg')).toBe(0);
+	});
 });
 
 describe('stationsStaleHours / snapshotAgeMinutes', () => {

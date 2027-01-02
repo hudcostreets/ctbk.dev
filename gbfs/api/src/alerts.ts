@@ -130,11 +130,12 @@ export function hourlyCompactionStaleMinutes(s: HealthSnapshot): number {
 
 /** Hours between "now" and the pyramid's newest registered `period_end`
  *  (`pyramidTips`, dust rungs included) — how far its fill lags. Infinity
- *  if it has no shards; 0 for a snapshot that predates the field. (Not the
+ *  if it has no shards; 0 for a snapshot that predates the field or the
+ *  pyramid (cached by the worker before a rename deployed). (Not the
  *  cover `segments`: those mark only max-rung boundaries `present`, lagging
  *  a healthy 5-min fill by up to 12h — the 2026-09-25 false alarms.) */
 export function pyramidTipAgeHours(s: HealthSnapshot, name: string): number {
-	if (s.pyramidTips === undefined) return 0;
+	if (s.pyramidTips === undefined || !(name in s.pyramidTips)) return 0;
 	const t = s.pyramidTips[name];
 	return t ? (Date.now() - t) / 3_600_000 : Infinity;
 }
