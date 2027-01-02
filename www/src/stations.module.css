@@ -480,6 +480,75 @@ a.drawerDetails:focus-visible {
     color: #ccc;
 }
 
+.legendBarWrap {
+    position: relative;
+    cursor: crosshair;
+    touch-action: none;
+    padding: 4px 0;
+    margin: -4px 0;
+}
+
+/* The pick's span on the bar, and the value under the pointer. */
+.legendBand {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    border: 2px solid #111;
+    border-radius: 5px;
+    pointer-events: none;
+}
+
+.legendMark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: #111;
+    pointer-events: none;
+}
+
+:global([data-theme="dark"]) .legendBand {
+    border-color: #fff;
+}
+
+:global([data-theme="dark"]) .legendMark {
+    background: #fff;
+}
+
+/* Fixed width: the caption changes as the bar is scrubbed, and an
+ * auto-width (centered) legend would slide the bar under the pointer. */
+.ageLegend {
+    width: min(340px, calc(100vw - 2em));
+    box-sizing: border-box;
+}
+
+.legendCaption {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35em;
+    font-size: 0.8rem;
+    margin-top: 0.3em;
+    font-variant-numeric: tabular-nums;
+}
+
+.legendPickBtn, .legendClear {
+    font: inherit;
+    line-height: 1;
+    color: inherit;
+    background: rgba(127, 127, 127, 0.2);
+    border: 1px solid rgba(127, 127, 127, 0.5);
+    border-radius: 4px;
+    padding: 0.05em 0.35em;
+    cursor: pointer;
+}
+
+.legendPickBtn:focus-visible, .legendClear:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+}
+
 .legendNoBirth {
     display: flex;
     align-items: center;

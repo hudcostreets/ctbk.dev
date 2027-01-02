@@ -9,6 +9,7 @@ import {
   type Stations, type StationPairCounts, TILE_COLORS, resolveTileStyle,
 } from '../components/stationMapCommon'
 import { flowArcs, flowLens, type LensChannel, type FlowDirection } from '../components/flowLens'
+import AgeLegend, { type AgePreview, type AgeScale } from '../components/AgeLegend'
 import FlowLensLegend from '../components/FlowLensLegend'
 import StationRidesPanel from '../components/StationRidesPanel'
 import { RangeWidthControl } from '../components/RangeWidthControl'
@@ -21,7 +22,7 @@ import { useTotalsQuery, type Side } from '../query/rollups'
 import { assignRoutes, useFlowRoutes, useSystemFlows } from '../query/flowRoutes'
 import { timeRangeParam } from '../time-range'
 import { hasWebGL } from '../lib/webgl'
-import { birthColor, NO_BIRTH_COLOR, parseBirthDate } from '../lib/stationAge'
+import { agePicked, agePickRange, birthColor, NO_BIRTH_COLOR, parseBirthDate, type AgePick } from '../lib/stationAge'
 import css from "../stations.module.css"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -59,6 +60,21 @@ const lensParam: Param<LensChannel> = {
   encode: (v) => (v === 'cr' ? undefined : v),
   decode: (raw) => (raw === 'c' || raw === 'r' || raw === 'n' ? raw : 'cr'),
 }
+
+/** `?cbp=`: what scrubbing the age legend picks out (`near` default, `ge`, `le`). */
+const agePickParam: Param<AgePick> = {
+  encode: (v) => (v === 'above' ? 'ge' : v === 'below' ? 'le' : undefined),
+  decode: (raw) => (raw === 'ge' ? 'above' : raw === 'le' ? 'below' : 'near'),
+}
+
+/** `?cbv=`: the age legend's pinned birth month, `YYMM`. */
+const agePinParam: Param<string | undefined> = {
+  encode: (v) => v,
+  decode: (raw) => (raw && /^\d{4}$/.test(raw) ? raw : undefined),
+}
+
+/** Stations the age pick leaves out: dimmed toward the basemap. */
+const AGE_DIM = { dark: '#444', light: '#d4d4d4' }
 
 const MANIFEST_URL = '/assets/station-urls.json'
 const BIRTHS_URL = '/assets/station-births.json'
@@ -110,6 +126,9 @@ export default function Stations() {
 
   // URL parameters
   const [colorByAge, setColorByAge] = useUrlState('c', boolParam)
+  const [agePick, setAgePick] = useUrlState('cbp', agePickParam)
+  const [agePin, setAgePin] = useUrlState('cbv', agePinParam)
+  const [agePreview, setAgePreview] = useState<AgePreview | null>(null)
   const [view, setView] = useUrlState('ll', viewParam)
   const [selectedId, setSelectedId] = useUrlState('s', stringParam())
   const [month, setMonth] = useUrlState('m', monthParam)
@@ -333,27 +352,50 @@ export default function Stations() {
 
   const { toggleTheme, actualTheme } = useTheme()
 
-  // Compute per-station colors when color-by-age is active
-  const stationColors = useMemo(() => {
+  // Color by age: one scale (the month's stations' birth-date span) for the
+  // circles and the legend; the legend's pick (hovered, else pinned) dims
+  // the stations outside it.
+  const ageScale = useMemo<AgeScale | null>(() => {
     if (!colorByAge || !births || !stations) return null
-    const lightness = actualTheme === 'dark' ? 55 : 45
-    const stationIds = Object.keys(stations)
-    const timestamps: number[] = []
-    for (const id of stationIds) {
-      const b = births[id]
-      if (b) timestamps.push(parseBirthDate(b))
-    }
+    const timestamps = Object.keys(stations).flatMap((id) => (births[id] ? [parseBirthDate(births[id])] : []))
     if (timestamps.length === 0) return null
-    const minT = Math.min(...timestamps)
-    const maxT = Math.max(...timestamps)
+    return { minT: Math.min(...timestamps), maxT: Math.max(...timestamps) }
+  }, [colorByAge, births, stations])
+  const agePinned = useMemo<AgePreview | null>(() => {
+    if (!ageScale || !agePin) return null
+    const { minT, maxT } = ageScale
+    return { t: (parseBirthDate(`${agePin}01`) - minT) / (maxT - minT || 1), mode: agePick }
+  }, [ageScale, agePin, agePick])
+  const ageActive = agePreview ?? agePinned
+  const ageLightness = actualTheme === 'dark' ? 55 : 45
+  const { stationColors, ageMatched } = useMemo(() => {
+    if (!ageScale || !births || !stations) return { stationColors: null, ageMatched: 0 }
+    const { minT, maxT } = ageScale
     const range = maxT - minT || 1
+    const pick = ageActive && agePickRange(ageActive.t, ageActive.mode)
     const colors: Record<string, string> = {}
-    for (const id of stationIds) {
+    let matched = 0
+    for (const id of Object.keys(stations)) {
       const b = births[id]
-      colors[id] = b ? birthColor((parseBirthDate(b) - minT) / range, lightness) : NO_BIRTH_COLOR
+      const t = b ? (parseBirthDate(b) - minT) / range : Infinity
+      if (pick && !agePicked(t, pick)) {
+        colors[id] = AGE_DIM[actualTheme]
+        continue
+      }
+      if (pick) matched++
+      colors[id] = b ? birthColor(t, ageLightness) : NO_BIRTH_COLOR
     }
-    return colors
-  }, [colorByAge, births, stations, actualTheme])
+    return { stationColors: colors, ageMatched: matched }
+  }, [ageScale, births, stations, ageActive, ageLightness, actualTheme])
+  const pinAge = useCallback((p: AgePreview | null) => {
+    if (!p || !ageScale) {
+      setAgePin(undefined)
+      return
+    }
+    const d = new Date(ageScale.minT + p.t * (ageScale.maxT - ageScale.minT))
+    setAgePin(`${String(d.getFullYear() % 100).padStart(2, '0')}${String(d.getMonth() + 1).padStart(2, '0')}`)
+    setAgePick(p.mode)
+  }, [ageScale, setAgePin, setAgePick])
   const noBirthCount = useMemo(
     () => (births && stations ? Object.keys(stations).filter((id) => !births[id]).length : 0),
     [births, stations],
@@ -544,7 +586,18 @@ export default function Stations() {
               : 'Loading whole-network flows…'}
           </div>}
         </div>}
-        {colorByAge && births && !flowStyle && !tm && <ColorLegend births={births} noBirthCount={noBirthCount} actualTheme={actualTheme} />}
+        {ageScale && !flowStyle && !tm && <AgeLegend
+          scale={ageScale}
+          lightness={ageLightness}
+          noBirthCount={noBirthCount}
+          pick={agePick}
+          setPick={setAgePick}
+          active={ageActive}
+          pinned={!!agePinned}
+          matched={ageMatched}
+          onPreview={setAgePreview}
+          onPin={pinAge}
+        />}
         {(pies || api) && (
           <div className={css.piesControl}>
             <RangeWidthControl value={pieRange} onChange={setPieRange} />
@@ -638,37 +691,6 @@ export default function Stations() {
             : undefined}
         />
       )}
-    </div>
-  )
-}
-
-function ColorLegend({ births, noBirthCount, actualTheme }: { births: StationBirths; noBirthCount: number; actualTheme: 'light' | 'dark' }) {
-  const { minDate, maxDate, lightness } = useMemo(() => {
-    const timestamps = Object.values(births).map(parseBirthDate)
-    const lightness = actualTheme === 'dark' ? 55 : 45
-    return {
-      minDate: new Date(Math.min(...timestamps)),
-      maxDate: new Date(Math.max(...timestamps)),
-      lightness,
-    }
-  }, [births, actualTheme])
-
-  const gradient = `linear-gradient(to right, ${birthColor(0, lightness)}, ${birthColor(0.5, lightness)}, ${birthColor(1, lightness)})`
-
-  const fmt = (d: Date) => d.toLocaleDateString('default', { month: 'short', year: 'numeric' })
-
-  return (
-    <div className={css.legend}>
-      <div className={css.legendBar} style={{ background: gradient }} />
-      <div className={css.legendLabels}>
-        <span>{fmt(minDate)}</span>
-        <span>Station birth date</span>
-        <span>{fmt(maxDate)}</span>
-      </div>
-      {noBirthCount > 0 && <div className={css.legendNoBirth}>
-        <span className={css.legendSwatch} style={{ background: NO_BIRTH_COLOR }} />
-        {noBirthCount} newer station{noBirthCount === 1 ? '' : 's'} (birth dates end {fmt(maxDate)})
-      </div>}
     </div>
   )
 }

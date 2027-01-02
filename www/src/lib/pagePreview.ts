@@ -6,7 +6,7 @@ import { urlTheme } from '../contexts/theme'
 export const PUBLIC_PAGES = ['/', '/v2', '/stations', '/changes', '/timelapse', '/movie', '/health', '/health/feed', '/pipeline']
 /** Station pages, routed to the worker as `/s/*` and `/stations/*`. */
 const STATION_PAGE = /^\/(?:s|stations)\/[a-zA-Z0-9+._-]+$/
-const VISUAL_KEYS = new Set([SECTION_PARAM, ...('y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to k').split(' ')])
+const VISUAL_KEYS = new Set([SECTION_PARAM, ...('y s pct r pyramid u g rt d avg cc ar m sel ll mapSel mapLl gl flow network fan dir c cbp cbv side lens mark pies pr t tt tm b w wk st sz src sp len lru lp clr trail clip cfps mw mh mlen anim cap fpb tileBase tr tbin ts ty tpct tu tg trt tavg td tcc rollup rt_pair span wide from to k').split(' ')])
 export const PREVIEW_WIDTH = 1200
 export const PREVIEW_HEIGHT = 630
 export const PREVIEW_TTL = 3600
