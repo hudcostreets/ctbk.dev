@@ -22,7 +22,7 @@ import { useTotalsQuery, type Side } from '../query/rollups'
 import { assignRoutes, useFlowRoutes, useSystemFlows } from '../query/flowRoutes'
 import { timeRangeParam } from '../time-range'
 import { hasWebGL } from '../lib/webgl'
-import { agePicked, agePickRange, birthColor, NO_BIRTH_COLOR, parseBirthDate, type AgePick } from '../lib/stationAge'
+import { agePicked, agePickRange, birthColor, birthMonth, NO_BIRTH_COLOR, parseBirthDate, type AgePick } from '../lib/stationAge'
 import css from "../stations.module.css"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -392,8 +392,7 @@ export default function Stations() {
       setAgePin(undefined)
       return
     }
-    const d = new Date(ageScale.minT + p.t * (ageScale.maxT - ageScale.minT))
-    setAgePin(`${String(d.getFullYear() % 100).padStart(2, '0')}${String(d.getMonth() + 1).padStart(2, '0')}`)
+    setAgePin(birthMonth(ageScale.minT + p.t * (ageScale.maxT - ageScale.minT)))
     setAgePick(p.mode)
   }, [ageScale, setAgePin, setAgePick])
   const noBirthCount = useMemo(

@@ -16,7 +16,7 @@ test('scrubbing the age legend picks stations; a click pins the month', async ({
   await page.keyboard.up('Shift')
   await page.mouse.click(box.x + 0.6 * box.width, y)
   await page.mouse.move(box.x + box.width / 2, box.y + box.height + 45)
-  await expect(caption).toHaveText('≈ Aug 2020: 437 stations')
+  await expect(caption).toHaveText('≈ Aug 2020: 443 stations')
   expect(new URL(page.url()).searchParams.get('cbv')).toBe('2008')
   await page.getByRole('button', { name: 'Clear the picked date' }).click()
   await expect(caption).toHaveText('Station birth date')

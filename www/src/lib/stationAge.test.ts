@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { agePicked, agePickRange } from './stationAge'
+import { agePicked, agePickRange, birthMonth, parseBirthDate } from './stationAge'
+
+describe('parseBirthDate', () => {
+  it('is UTC midnight, so days are 24 h apart across a DST change', () => {
+    expect(parseBirthDate('200801')).toBe(Date.UTC(2020, 7, 1))
+    expect(parseBirthDate('200309') - parseBirthDate('200307')).toBe(2 * 86_400_000)
+  })
+})
+
+describe('birthMonth', () => {
+  it('is the UTC month, as YYMM', () => {
+    expect(birthMonth(Date.UTC(2020, 7, 1))).toBe('2008')
+    expect(birthMonth(Date.UTC(2020, 6, 31, 23, 59))).toBe('2007')
+    expect(birthMonth(Date.UTC(2009, 11, 31))).toBe('0912')
+  })
+})
 
 describe('agePickRange', () => {
   it('near: ±5% of the range, clamped to the bar', () => {

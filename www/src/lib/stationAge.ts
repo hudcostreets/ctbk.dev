@@ -4,12 +4,21 @@
  *  same neutral the flow lens gives non-destinations. */
 export const NO_BIRTH_COLOR = '#888'
 
-/** Parse a YYMMDD birth date string to a timestamp. */
+/** Parse a YYMMDD birth date string to a UTC-midnight timestamp. UTC, not
+ *  local time: local midnights are an hour apart across a DST change, which
+ *  moves a date at the edge of a pick in or out depending on the viewer's
+ *  time zone. */
 export function parseBirthDate(yymmdd: string): number {
   const yy = parseInt(yymmdd.substring(0, 2))
   const mm = parseInt(yymmdd.substring(2, 4)) - 1
   const dd = parseInt(yymmdd.substring(4, 6))
-  return new Date(2000 + yy, mm, dd).getTime()
+  return Date.UTC(2000 + yy, mm, dd)
+}
+
+/** A `parseBirthDate` timestamp's month, as YYMM (`?cbv=`). */
+export function birthMonth(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getUTCFullYear() % 100).padStart(2, '0')}${String(d.getUTCMonth() + 1).padStart(2, '0')}`
 }
 
 /** Map a normalized t ∈ [0,1] to an HSL color string, yellow (hue 60) → red (hue 0). */

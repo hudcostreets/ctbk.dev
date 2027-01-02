@@ -26,7 +26,7 @@ const PICK_TIP: Record<AgePick, string> = {
   below: 'Scrubbing the bar picks out stations born on or before a date (click: near it)',
 }
 
-const fmt = (ms: number) => new Date(ms).toLocaleDateString('default', { month: 'short', year: 'numeric' })
+const fmt = (ms: number) => new Date(ms).toLocaleDateString('default', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 
 /** A held modifier overrides the cycled pick: ⇧ = at or after, ⌥ / Ctrl = at or before. */
 function modeOf(e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean }, pick: AgePick): AgePick {
