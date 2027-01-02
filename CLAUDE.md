@@ -18,7 +18,7 @@ s3://tripdata (.csv.zip) → norm → cons ─┬→ agg (histograms: e_c, se_c,
                                         └→ smh → sm → spj
 ```
 
-The monthly driver is `ctbk update -S <YYYYMM>` (`ctbk/update.py`) — `norm` reads the `s3://tripdata` `.csv.zip`s **directly** (the old `csv` extract stage is orphaned). Stage outputs are content-addressed in the DVX cache (`.dvc/files/md5/…` in the HCCS R2 bucket `ctbk`, public at `data.ctbk.dev`).
+The monthly driver is `ctbk update <YYYYMM>` (`ctbk/update.py`) — `norm` reads the `s3://tripdata` `.csv.zip`s **directly** (the old `csv` extract stage is orphaned). Stage outputs are content-addressed in the DVX cache (`.dvc/files/md5/…` in the HCCS R2 bucket `ctbk`, public at `data.ctbk.dev`).
 
 Two serving stacks sit on top of these outputs:
 - **Rides** (homepage + `/s/:slug` charts): the **pyrmts** rollup-pyramid — `normalized/*.parquet` tiles built on AWS Batch, registered in Cloudflare D1, served by the CF api worker at `/api/rides` (`rides/{start,end}`: raw `s:<id>` station leaves + materialized `c:<canonical>` rollups, canonical by default, `?raw=1` audit; content-hashed shard keys; monthly `ctbk gbfs rides-extend` — `specs/rides-rekey.md`). Superseded the legacy `ymrgtb_cd.json` / per-station-JSON flow (still reachable via `?tsrc=legacy`). The pyramid rebuild runs separately from `ctbk update` (R2-only writes).
@@ -66,7 +66,7 @@ This installs the `ctbk` command (`pyproject.toml`'s `[project.scripts]`).
 ### Python Data Processing
 ```bash
 # Process a new month of data
-ctbk update -S 202506
+ctbk update 202506
 
 # Generate "station-pairs-json" data, locally, for all months
 ctbk station-pairs-json create
@@ -136,10 +136,10 @@ pnpm scrns          # Generate screenshots
 CI (`.github/workflows/ci.yml`) polls for new Citi Bike data monthly and runs the whole pipeline for the new month via a single driver, `ctbk update` (`ctbk/update.py`):
 
 ```bash
-ctbk update -S <YYYYMM>        # -S skips station-harmonize (whole-history; CI runs it separately)
+ctbk update <YYYYMM>
 ```
 
-which runs, in order: `norm` → `cons` → `smh -gil` / `smh -gin` → `agg` ×5 (`-ge -ac`, `-gse -ac`, `-g ymrgtb -acd`, `-g ymrgtbs -acd`, `-g ymrgtbe -acd`) → `sm` → `spj` → `node www/scripts/gen-station-urls.js` → `ctbk dag -fjson` (`www/public/assets/dag.json`). The rides rollup-pyramid rebuild (R2-only, no DVX artifacts) runs afterward as a separate best-effort CI step. The root `update.sh` is a thin deprecated pointer to this command.
+which runs, in order: `norm` → `cons` → `smh -gil` / `smh -gin` → `station-harmonize create -p` (whole-history but incremental: its observations cache's `.dvc` records each consolidated month's md5, so only new or changed months are pulled and re-read; writes the station id map, history and birth dates, copied to `www/public/assets/station-births.json`, plus `station-closures.json`) → `agg` ×5 (`-ge -ac`, `-gse -ac`, `-g ymrgtb -acd`, `-g ymrgtbs -acd`, `-g ymrgtbe -acd`) → `sm` → `spj` → `node www/scripts/gen-station-urls.js` → `ctbk dag -fjson` (`www/public/assets/dag.json`). The rides rollup-pyramid rebuild (R2-only, no DVX artifacts) runs afterward as a separate best-effort CI step. The root `update.sh` is a thin deprecated pointer to this command.
 
 ## Development Notes
 

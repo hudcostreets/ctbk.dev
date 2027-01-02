@@ -24,6 +24,7 @@ STAGE_DEPS = {
     'cons': ['norm'],
     'agg': ['cons'],
     'smh': ['cons'],
+    'station-harmonize': ['cons'],
     'sm': ['smh', 'agg'],
     'spj': ['sm', 'agg'],
     'ra': ['cons'],
@@ -38,6 +39,7 @@ STAGE_INFO = {
     'cons': ('ConsolidatedMonth', 'Consolidate by end month', '📦', '#2196F3'),
     'agg': ('AggregatedMonth', 'Histogram aggregations', '📈', '#FF9800'),
     'smh': ('StationMetaHist', 'Station metadata histograms', '🗺️', '#9C27B0'),
+    'station-harmonize': ('StationHarmonize', 'Station history, id map, birth dates (whole history)', '🧬', '#673AB7'),
     'sm': ('ModesMonthJson', 'Canonical station info', '📍', '#E91E63'),
     'spj': ('StationPairsJson', 'Station pair JSONs', '🔗', '#00BCD4'),
     'ra': ('RideAnimationMonth', 'Packed individual rides', '🚲', '#009688'),
@@ -58,6 +60,7 @@ PATH_PATTERNS = [
     (r's3/ctbk/normalized/v0/\d{6}\.parquet$', 'v0'),
     (r's3/ctbk/normalized/\d{6}$', 'norm'),
     (r's3/ctbk/stations/meta_hists/', 'smh'),
+    (r's3/ctbk/stations/station-observations\.parquet$', 'station-harmonize'),
 ]
 
 

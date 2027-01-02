@@ -53,7 +53,7 @@ jobs:
             ym=$(ls s3/ctbk/normalized/*.parquet.dvc | grep -oE '[0-9]{6}' | sort | tail -1)
             echo "ym=$ym" >> "$GITHUB_OUTPUT"
             echo "rehearsal=true" >> "$GITHUB_OUTPUT"
-            echo "args=update -S -ccda $ym" >> "$GITHUB_OUTPUT"
+            echo "args=update -ccda $ym" >> "$GITHUB_OUTPUT"
           elif [ -n "${{ inputs.args }}" ]; then
             echo "args=${{ inputs.args }}" >> "$GITHUB_OUTPUT"
             # Surface the month in Slack notifies too (else "month ?")
@@ -84,7 +84,7 @@ jobs:
               echo "::warning title=Tripdata month $ym incomplete::$missing zip(s) not yet published for $ym. Deferring processing; the daily sync will re-trigger this workflow when the missing region(s) arrive."
               exit 0
             fi
-            echo "args=update -S -ccda $ym" >> "$GITHUB_OUTPUT"
+            echo "args=update -ccda $ym" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: astral-sh/setup-uv@v7
@@ -232,6 +232,10 @@ jobs:
         if: steps.args.outputs.args
         env:
           HCCS_AWS_DURATION: '14400'
+          # `station-harmonize` reads one consolidated month at a time: a summer
+          # month's observations take several GB, and a catch-up over several
+          # months in parallel would exceed the runner's 16 GB.
+          CTBK_HARMONIZE_WORKERS: '1'
         run: .github/scripts/hccs-aws.sh ctbk ${{ steps.args.outputs.args }}
 
       # ─── R2 dual-push (specs/s3-to-r2-migration.md) ────────────────

@@ -1,7 +1,7 @@
 """Full pipeline update for a given month.
 
-Runs all stages in order: normalize → consolidate → meta-hists → aggregations →
-station-modes → station-pair-jsons → station-urls JSON.
+Runs all stages in order: normalize → consolidate → meta-hists → station-harmonize
+→ aggregations → station-modes → station-pair-jsons → station-urls JSON.
 
 Equivalent to the old `update.sh`, but as a proper CLI command with DVC integration.
 """
@@ -13,11 +13,12 @@ from utz.cli import flag
 
 from ctbk.cli.base import ctbk
 from ctbk.cli.git_dvc_cmd import git_dvc_cmd
+from ctbk.stations.harmonize import StationHarmonize
 
 
 @ctbk.command('update')
 @git_dvc_cmd
-@flag('-S', '--no-station-harmonize', help="Skip station-harmonize (requires all consolidated parquets)")
+@flag('-S', '--no-station-harmonize', help="Skip station-harmonize (whole-history, but incremental: pulls the meta_hists, the observations cache, and only the consolidated months the cache lacks)")
 @flag('-W', '--no-www', help="Skip www asset updates (station URLs and pipeline DAG)")
 @argument('ym')
 def update(
@@ -45,8 +46,9 @@ def update(
 
     if not no_station_harmonize:
         err(f"--- Station harmonize ---")
-        ctbk_run('station-harmonize', 'create')
+        ctbk_run('station-harmonize', 'create', '-p')
         if not no_www:
+            run('cp', StationHarmonize().births_url, 'www/public/assets/station-births.json', dry_run=dry_run)
             ctbk_run('station-harmonize', 'gaps', '-n', '0', '-o', 'www/public/assets/station-closures.json')
 
     err(f"--- Aggregations ---")

@@ -507,8 +507,11 @@ def build_union_find(
 def extract_day_observations(parquet_path: Path) -> DataFrame:
     """Extract station observations at day level from a consolidated parquet.
 
-    Returns DataFrame with columns: date, id, name, lat, lng
-    where date is YYMMDD string, and lat/lng are rounded to 4 decimal places.
+    Returns DataFrame with columns: date, id, name, lat, lng, ym
+    where date is YYMMDD string, lat/lng are rounded to 4 decimal places, and
+    ym is the source parquet's month (YYYYMM). A month's parquet holds the
+    rides *ending* in it, so its start times reach into earlier months: ym,
+    not date, says which parquet a row came from.
     """
     df = pd.read_parquet(parquet_path, columns=[
         'Start Time', 'Start Station ID', 'Start Station Name',
@@ -540,6 +543,7 @@ def extract_day_observations(parquet_path: Path) -> DataFrame:
     ).reset_index()
     grouped['lat'] = grouped['lat'].round(4)
     grouped['lng'] = grouped['lng'].round(4)
+    grouped['ym'] = parquet_path.stem
 
     return grouped
 
@@ -761,6 +765,26 @@ def compute_stats(
             err(f"  {id0} ({name}): {len(ids)} IDs → {ids}")
 
 
+CONS_DEP_RE = re.compile(r'(?:^|/)normalized/(\d{6})\.parquet$')
+
+
+@dataclass
+class ObservationsPlan:
+    """Consolidated months (YYYYMM) the observations cache reuses, (re-)extracts, and drops rows for."""
+    reuse: list[str]
+    extract: list[str]
+    drop: list[str]
+
+
+def file_md5(path: Path) -> str:
+    from hashlib import md5
+    h = md5()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 class StationHarmonize:
     """Station harmonization: global computation (not per-month)."""
     NAMES = ['station_harmonize', 'sh']
@@ -791,23 +815,145 @@ class StationHarmonize:
     def output_urls(self) -> list[str]:
         return [self.history_url, self.id_map_url, self.yaml_url, self.births_url]
 
-    def _cached_months(self, all_obs: DataFrame) -> set[str]:
-        """Extract YYYYMM months present in cached observations.
+    @property
+    def cons_dir(self) -> Path:
+        return Path(self.root, BKT, 'normalized')
 
-        Observations have `date` in YYMMDD format. Convert to YYYYMM:
-        - YY < 50 → 20YY (covers 2013–2049)
+    def cons_md5s(self) -> dict[str, str]:
+        """Each consolidated month's md5 (YYYYMM → md5), from the tracked `.dvc`s; the parquets needn't be local."""
+        from dvx.run.dvc_files import read_dvc_file
+        return {
+            dvc.name[:6]: read_dvc_file(dvc).md5
+            for dvc in sorted(self.cons_dir.glob('??????.parquet.dvc'))
+        }
+
+    def meta_hist_paths(self) -> list[Path]:
+        """Every tracked meta_hist parquet (`in_*` and `il_*`), local or not."""
+        return [
+            dvc.with_suffix('')
+            for dvc in sorted(Path(self.root, META_HIST_DIR).glob('i[ln]_*.parquet.dvc'))
+        ]
+
+    def observations_plan(self, full: bool) -> 'ObservationsPlan':
+        """Which consolidated months the observations cache can reuse, and which to (re-)extract.
+
+        The cache's `.dvc` records the md5 of every consolidated month it was
+        built from (`meta.computation.deps`). A month is reusable iff its
+        parquet still has that md5; new and changed months are extracted, and
+        rows from changed or removed months are dropped first.
         """
-        yymm = all_obs['date'].str[:4].unique()
-        months = set()
-        for ym in yymm:
-            yy, mm = int(ym[:2]), ym[2:]
-            yyyy = 2000 + yy if yy < 50 else 1900 + yy
-            months.add(f"{yyyy}{mm}")
-        return months
+        from dvx.run.dvc_files import read_dvc_file
+        cons = self.cons_md5s()
+        info = None if full else read_dvc_file(Path(self.observations_url))
+        if info is None:
+            return ObservationsPlan(reuse=[], extract=sorted(cons), drop=[])
+        built = {}
+        for dep, md5 in info.deps.items():
+            m = CONS_DEP_RE.search(dep)
+            if m:
+                built[m[1]] = md5
+        if not built:
+            raise click.ClickException(
+                f"{self.observations_url}.dvc records no consolidated-month deps, so the months its "
+                f"observations cover are unknown; rebuild with `-f`"
+            )
+        reuse = sorted(ym for ym, md5 in built.items() if cons.get(ym) == md5)
+        return ObservationsPlan(
+            reuse=reuse,
+            extract=sorted(set(cons) - set(reuse)),
+            drop=sorted(set(built) - set(reuse)),
+        )
 
-    def create(self, full: bool = False):
+    def pull_inputs(self, full: bool = False):
+        """`dvx pull` what `create` needs and lacks locally: every meta_hist, the observations cache, and the consolidated months to extract."""
+        from utz import run
+        plan = self.observations_plan(full)
+        paths = [p for p in self.meta_hist_paths() if not p.exists()]
+        obs = Path(self.observations_url)
+        if plan.reuse and not obs.exists():
+            paths.append(obs)
+        paths += [p for ym in plan.extract if not (p := self.cons_dir / f'{ym}.parquet').exists()]
+        if not paths:
+            err("All harmonize inputs are local")
+            return
+        err(f"Pulling {len(paths)} harmonize input(s)...")
+        run('dvx', 'pull', *[f'{p}.dvc' for p in paths])
+
+    def observations_artifact(self):
+        """The observations cache as a DVX artifact: deps on every consolidated month, so `dvx status` marks it stale when a month lands or changes."""
+        from dvx.run.artifact import Artifact, Computation
+        deps = [Artifact.from_dvc(str(self.cons_dir / f'{ym}.parquet')) for ym in sorted(self.cons_md5s())]
+        return Artifact(
+            path=Path(self.observations_url),
+            computation=Computation(cmd='ctbk station-harmonize create', deps=deps),
+        )
+
+    def observations(self, full: bool = False, workflow: int = 1) -> DataFrame:
+        """Day-level observations over every consolidated month: the cache's still-current months plus fresh extractions. Rewrites the cache (and its `.dvc`, per `workflow`) when anything changed."""
+        from ctbk.cli.workflow import Workflow, run_workflow
+        plan = self.observations_plan(full)
+        obs_path = self.observations_url
+        paths = [self.cons_dir / f'{ym}.parquet' for ym in plan.extract]
+        missing = [p for p in paths if not p.exists()]
+        if missing:
+            raise click.ClickException(
+                f"{len(missing)} consolidated month(s) to extract aren't local: "
+                f"{', '.join(p.stem for p in missing)}; `dvx pull` them, or pass `-p`"
+            )
+        cons = self.cons_md5s()
+        mismatched = [p for p in paths if file_md5(p) != cons[p.stem]]
+        if mismatched:
+            raise click.ClickException(
+                f"Local consolidated parquet(s) don't match their `.dvc`: "
+                f"{', '.join(p.stem for p in mismatched)}; `dvx pull -f` them"
+            )
+
+        cached = None
+        if plan.reuse:
+            err(f"Loading cached observations from {obs_path}...")
+            t_cache = time()
+            cached = pd.read_parquet(obs_path)
+            if plan.drop:
+                untagged = 'ym' not in cached or cached['ym'].isna().any()
+                if untagged:
+                    raise click.ClickException(
+                        f"Consolidated month(s) {', '.join(plan.drop)} changed since the observations cache was "
+                        f"built, and some cached rows predate per-month tagging (`ym`); rebuild with `-f`"
+                    )
+                cached = cached[~cached['ym'].isin(plan.drop)]
+            err(f"  {len(cached)} cached observations from {len(plan.reuse)} month(s) (loaded in {time() - t_cache:.1f}s)")
+
+        if not paths and not plan.drop:
+            err(f"  No new months to process (all {len(plan.reuse)} months cached)")
+            return cached
+
+        new_obs = None
+        if paths:
+            err(f"Extracting day-level observations from {len(paths)} consolidated month(s): {[p.stem for p in paths]}")
+            t_extract = time()
+            new_obs = _extract_observations_parallel(paths)
+            err(f"  {len(new_obs)} new observations ({time() - t_extract:.1f}s)")
+        all_obs = pd.concat([df for df in (cached, new_obs) if df is not None], ignore_index=True)
+
+        err(f"Saving observations cache to {obs_path}...")
+        parent = dirname(obs_path)
+        if not exists(parent):
+            Path(parent).mkdir(parents=True, exist_ok=True)
+        all_obs.to_parquet(obs_path, index=False)
+        run_workflow([obs_path], Workflow(min(workflow, Workflow.ADD)), artifacts=[self.observations_artifact()])
+        return all_obs
+
+    def create(self, full: bool = False, pull: bool = False, workflow: int = 1):
         t0 = time()
         root = self.root
+        if pull:
+            self.pull_inputs(full)
+        missing = [p for p in self.meta_hist_paths() if not p.exists()]
+        if missing:
+            raise click.ClickException(
+                f"{len(missing)} tracked meta_hist(s) aren't local (e.g. {missing[0]}); an id map built "
+                f"without them drops or mis-merges stations. `dvx pull` them, or pass `-p`"
+            )
         err(f"Loading meta_hists from {root}...")
         df_in, df_il = load_meta_hists(root)
         err(f"Loaded {len(df_in)} in_ rows, {len(df_il)} il_ rows")
@@ -839,59 +985,16 @@ class StationHarmonize:
             err(f"  Co-activity guard: {rejected} candidate merges rejected as distinct "
                 f"co-active stations, {len(review) - rejected} borderline flagged → {review_path}")
 
-        # Try to build day-level spans from consolidated parquets
-        norm_dir = Path(join(root, f'{BKT}/normalized'))
-        cons_parquets = sorted(norm_dir.glob('??????.parquet'))
-        if cons_parquets:
-            obs_path = self.observations_url
-            cached_obs = None
-
-            # Incremental: load cached observations if available
-            if not full and exists(obs_path):
-                err(f"Loading cached observations from {obs_path}...")
-                t_cache = time()
-                cached_obs = pd.read_parquet(obs_path)
-                err(f"  {len(cached_obs)} cached observations (loaded in {time() - t_cache:.1f}s)")
-                cached_months = self._cached_months(cached_obs)
-                new_parquets = [
-                    p for p in cons_parquets
-                    if p.stem not in cached_months
-                ]
-                if new_parquets:
-                    err(f"  {len(new_parquets)} new month(s) to process: {[p.stem for p in new_parquets]}")
-                    t_new = time()
-                    new_obs = _extract_observations_parallel(new_parquets)
-                    all_obs = pd.concat([cached_obs, new_obs], ignore_index=True)
-                    err(f"  {len(new_obs)} new + {len(cached_obs)} cached = {len(all_obs)} total observations ({time() - t_new:.1f}s)")
-                else:
-                    err(f"  No new months to process (all {len(cons_parquets)} months cached)")
-                    all_obs = cached_obs
-            else:
-                if full:
-                    err(f"Full rebuild requested")
-                else:
-                    err(f"No cached observations found; doing full extraction")
-                err(f"Extracting day-level observations from {len(cons_parquets)} consolidated parquets...")
-                t_extract = time()
-                all_obs = _extract_observations_parallel(cons_parquets)
-                err(f"  {len(all_obs)} total observations ({time() - t_extract:.1f}s)")
-
-            # Save observations cache
-            err(f"Saving observations cache to {obs_path}...")
-            t_save = time()
-            parent = dirname(obs_path)
-            if not exists(parent):
-                Path(parent).mkdir(parents=True, exist_ok=True)
-            all_obs.to_parquet(obs_path, index=False)
-            err(f"  Saved ({time() - t_save:.1f}s)")
-
-            spans = build_spans(all_obs, id_map)
+        # Day-level spans from the consolidated months' observations
+        has_cons = bool(self.cons_md5s())
+        if has_cons:
+            spans = build_spans(self.observations(full, workflow), id_map)
         else:
-            err("No consolidated parquets found; using meta_hist month-level spans")
+            err("No consolidated months tracked; using meta_hist month-level spans")
             spans = build_spans_from_meta_hists(summary, id_map)
 
         # Merge: use day-level spans where available, fill with meta_hist spans for other IDs
-        if cons_parquets:
+        if has_cons:
             day_ids = set(spans['id'].unique())
             missing_ids = set(summary.index) - day_ids
             if missing_ids:
@@ -943,11 +1046,13 @@ def urls():
         print(url)
 
 
-@station_harmonize.command(help="Create station history outputs (parquet, JSON, YAML)")
+@station_harmonize.command(help="Create station history outputs (parquet, JSON, YAML). Incremental: reuses the observations cache for every consolidated month whose md5 its `.dvc` recorded, and extracts the rest.")
 @option('-f', '--full', is_flag=True, help="Force full rebuild, ignoring cached observations")
-def create(full):
+@option('-p', '--pull', is_flag=True, help="`dvx pull` the inputs that aren't local first: meta_hists, the observations cache, and the consolidated months to extract")
+@option('-w', '--workflow', type=int, default=1, help="1 (default): record the observations cache's `.dvc` (hash + deps) and cache its bytes; 0: compute only")
+def create(full, pull, workflow):
     sh = StationHarmonize()
-    sh.create(full=full)
+    sh.create(full=full, pull=pull, workflow=workflow)
 
 
 @station_harmonize.command(help="Generate station-births.json from existing outputs")
