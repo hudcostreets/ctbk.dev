@@ -18,7 +18,8 @@ test('whole-network monthly flow is opt-in, keeps its viewport, and reports actu
   await page.goto('/stations?m=2506&ll=40.735-74.010+13.00')
   const checkbox = page.getByRole('checkbox', { name: 'Whole-network bike routes', exact: true })
   await expect(checkbox).not.toBeChecked({ timeout: 30000 })
-  expect(requests).toEqual([])
+  // Only the index, to know the month has flows; the month itself waits for opt-in.
+  expect(requests).toEqual(['index.json'])
   await checkbox.check()
   await waitForGLMap(page)
   await expect(page.getByTestId('network-legend')).toHaveText('Whole-network bike routes75% of non-roundtrip rides routed · inferred streets · width shows trips')
@@ -33,8 +34,17 @@ test('whole-network monthly flow is opt-in, keeps its viewport, and reports actu
   expect(errors).toEqual([])
 })
 
-test('an unbuilt month is explicit rather than displaying an empty complete network', async ({ page }) => {
-  await page.route('https://data.ctbk.dev/flows/v1/index.json', (route) => route.fulfill({ json: { version: 1, months: {} } }))
+test('an unbuilt month hides the toggle; a `?network` link to it names the nearest built month', async ({ page }) => {
+  await page.route('https://data.ctbk.dev/flows/v1/**', (route) => (route.request().url().endsWith('/index.json')
+    ? route.fulfill({ json: { version: 1, months: { '202609': { key: 'month.json', bytes: 1 } } } })
+    : route.fulfill({ status: 404 })))
+  const index = page.waitForResponse('https://data.ctbk.dev/flows/v1/index.json')
+  await page.goto('/stations?m=2506')
+  await index
+  await expect(page.getByText(/^Citi Bike rides by station, Jun '25/)).toBeVisible({ timeout: 30000 })
+  await expect(page.getByTestId('network-legend')).toHaveCount(0)
   await page.goto('/stations?m=2506&network=1')
-  await expect(page.getByTestId('network-legend')).toHaveText('Whole-network bike routesStreet flows have not been built for this month.', { timeout: 30000 })
+  await expect(page.getByTestId('network-legend')).toHaveText("Whole-network bike routesNo street flows for this month; nearest: Sep '26", { timeout: 30000 })
+  await page.getByRole('button', { name: "Sep '26" }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('m')).toBe('2609')
 })

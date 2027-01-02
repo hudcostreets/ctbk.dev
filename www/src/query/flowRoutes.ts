@@ -174,10 +174,12 @@ export function systemFlowPaths(graph: Pick<RouteSample, 'segments'>, volumes: [
   }).filter((p) => p.count >= maximum * floor).sort((a, b) => a.count - b.count || a.code - b.code)
 }
 
-export function useSystemFlows(enabled: boolean, month: string | undefined) {
+/** `flows/v1` for `month` once `enabled`. `probe` fetches just the (small)
+ *  index first, so the toggle only shows for months that have flows. */
+export function useSystemFlows(enabled: boolean, month: string | undefined, probe = false) {
   const base = 'https://data.ctbk.dev/flows/v1/'
   const index = useQuery({
-    queryKey: ['system-flow-index', base], enabled, staleTime: 60000,
+    queryKey: ['system-flow-index', base], enabled: enabled || probe, staleTime: 60000,
     queryFn: async () => {
       const response = await fetch(base + 'index.json')
       if (response.status === 404) return null
@@ -201,5 +203,6 @@ export function useSystemFlows(enabled: boolean, month: string | undefined) {
     queryFn: () => packed<Pick<RouteSample, 'segments'>>(`https://data.ctbk.dev/${data.data!.routesPrefix}/`, data.data!.graph.key),
   })
   const paths = useMemo(() => data.data && graph.data ? systemFlowPaths(graph.data, data.data.volumes) : undefined, [data.data, graph.data])
-  return { data: data.data, paths, missing: index.isSuccess && !meta, error: index.error ?? data.error ?? graph.error }
+  const months = useMemo(() => (index.data ? Object.keys(index.data.months).sort() : undefined), [index.data])
+  return { data: data.data, paths, months, missing: index.isSuccess && !meta, error: index.error ?? data.error ?? graph.error }
 }

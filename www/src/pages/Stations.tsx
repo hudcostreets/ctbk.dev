@@ -394,7 +394,13 @@ export default function Stations() {
   const visibleArcs = routed?.arcs ?? arcs
   const lineMax = Math.max(routed?.paths.length ? routed.paths[routed.paths.length - 1].count : 0, visibleArcs?.length ? visibleArcs[visibleArcs.length - 1].count : 0)
   const networkActive = gl && !tm && network && !sel.length
-  const system = useSystemFlows(networkActive, effectiveMonth)
+  const system = useSystemFlows(networkActive, effectiveMonth, gl && !tm && !sel.length)
+  // The built month nearest this one, for an unbuilt month's `?network` link.
+  const nearestFlowMonth = useMemo(() => {
+    if (!system.months?.length || !effectiveMonth) return undefined
+    const n = (ym: string) => 12 * +ym.slice(0, 4) + +ym.slice(4)
+    return system.months.reduce((a, b) => (Math.abs(n(b) - n(effectiveMonth)) < Math.abs(n(a) - n(effectiveMonth)) ? b : a))
+  }, [system.months, effectiveMonth])
   const effectiveColors = flowStyle?.colors ?? stationColors
   const effectiveRadii = flowStyle?.radii ?? null
 
@@ -525,13 +531,15 @@ export default function Stations() {
           <div className={css.loading}>Loading...</div>
         )}
         {flowStyle && wide && lensLegend(false)}
-        {gl && !tm && !sel.length && !flowStyle && <div className={`${css.legend} ${css.lensLegend}`} data-testid="network-legend">
+        {gl && !tm && !sel.length && !flowStyle && (network || (system.months && !system.missing)) && <div className={`${css.legend} ${css.lensLegend}`} data-testid="network-legend">
           <label className={css.lensArcsToggle}>
             <input type="checkbox" checked={network} onChange={(event) => setNetwork(event.target.checked)} />
             Whole-network bike routes
           </label>
           {network && <div className={css.keyTitle}>
-            {system.error ? `Street flows unavailable: ${system.error.message}` : system.missing ? 'Street flows have not been built for this month.' : system.data
+            {system.error ? `Street flows unavailable: ${system.error.message}` : system.missing
+              ? <>No street flows for this month{nearestFlowMonth && <>; nearest: <button type="button" className={css.linkButton} onClick={() => setMonthSmart(nearestFlowMonth)}>{formatMonth(nearestFlowMonth)}</button></>}</>
+              : system.data
               ? <>{Math.round(100 * system.data.routedRides / Math.max(1, system.data.encodedRides - system.data.roundTrips))}% of non-roundtrip rides routed · inferred streets · width shows trips{system.data.provisional ? ' · provisional month' : ''}</>
               : 'Loading whole-network flows…'}
           </div>}
