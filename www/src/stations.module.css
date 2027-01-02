@@ -480,6 +480,26 @@ a.drawerDetails:focus-visible {
     color: #ccc;
 }
 
+.legendNoBirth {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    font-size: 0.75rem;
+    margin-top: 0.25em;
+    color: #444;
+}
+
+:global([data-theme="dark"]) .legendNoBirth {
+    color: #ccc;
+}
+
+.legendSwatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex: none;
+}
+
 /* Flow-lens legend: pinned top-right so it clears the bottom rides panel
  * (always present while a source set is selected). Defined after `.legend`
  * so these overrides of its bottom-center positioning win (equal specificity

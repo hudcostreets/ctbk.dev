@@ -21,6 +21,7 @@ import { useTotalsQuery, type Side } from '../query/rollups'
 import { assignRoutes, useFlowRoutes, useSystemFlows } from '../query/flowRoutes'
 import { timeRangeParam } from '../time-range'
 import { hasWebGL } from '../lib/webgl'
+import { birthColor, NO_BIRTH_COLOR, parseBirthDate } from '../lib/stationAge'
 import css from "../stations.module.css"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -96,20 +97,6 @@ const monthParam: Param<string | undefined> = {
     if (raw.length === 6) return raw
     return `20${raw}`
   },
-}
-
-/** Parse YYMMDD birth date string to timestamp. */
-function parseBirthDate(yymmdd: string): number {
-  const yy = parseInt(yymmdd.substring(0, 2))
-  const mm = parseInt(yymmdd.substring(2, 4)) - 1
-  const dd = parseInt(yymmdd.substring(4, 6))
-  return new Date(2000 + yy, mm, dd).getTime()
-}
-
-/** Map a normalized t ∈ [0,1] to an HSL color string, yellow (hue 60) → red (hue 0). */
-function birthColor(t: number, lightness: number): string {
-  const hue = 60 * (1 - t)
-  return `hsl(${hue}, 100%, ${lightness}%)`
 }
 
 export default function Stations() {
@@ -363,13 +350,14 @@ export default function Stations() {
     const colors: Record<string, string> = {}
     for (const id of stationIds) {
       const b = births[id]
-      if (b) {
-        const t = (parseBirthDate(b) - minT) / range
-        colors[id] = birthColor(t, lightness)
-      }
+      colors[id] = b ? birthColor((parseBirthDate(b) - minT) / range, lightness) : NO_BIRTH_COLOR
     }
     return colors
   }, [colorByAge, births, stations, actualTheme])
+  const noBirthCount = useMemo(
+    () => (births && stations ? Object.keys(stations).filter((id) => !births[id]).length : 0),
+    [births, stations],
+  )
 
   // Flow lens: when a source set is selected (`?sel=`), restyle every other
   // station by the set's outbound flow. Computed over `effectiveStations` so
@@ -548,7 +536,7 @@ export default function Stations() {
               : 'Loading whole-network flows…'}
           </div>}
         </div>}
-        {colorByAge && births && !flowStyle && !tm && <ColorLegend births={births} actualTheme={actualTheme} />}
+        {colorByAge && births && !flowStyle && !tm && <ColorLegend births={births} noBirthCount={noBirthCount} actualTheme={actualTheme} />}
         {(pies || api) && (
           <div className={css.piesControl}>
             <RangeWidthControl value={pieRange} onChange={setPieRange} />
@@ -646,7 +634,7 @@ export default function Stations() {
   )
 }
 
-function ColorLegend({ births, actualTheme }: { births: StationBirths; actualTheme: 'light' | 'dark' }) {
+function ColorLegend({ births, noBirthCount, actualTheme }: { births: StationBirths; noBirthCount: number; actualTheme: 'light' | 'dark' }) {
   const { minDate, maxDate, lightness } = useMemo(() => {
     const timestamps = Object.values(births).map(parseBirthDate)
     const lightness = actualTheme === 'dark' ? 55 : 45
@@ -669,6 +657,10 @@ function ColorLegend({ births, actualTheme }: { births: StationBirths; actualThe
         <span>Station birth date</span>
         <span>{fmt(maxDate)}</span>
       </div>
+      {noBirthCount > 0 && <div className={css.legendNoBirth}>
+        <span className={css.legendSwatch} style={{ background: NO_BIRTH_COLOR }} />
+        {noBirthCount} newer station{noBirthCount === 1 ? '' : 's'} (birth dates end {fmt(maxDate)})
+      </div>}
     </div>
   )
 }

@@ -26,6 +26,7 @@ import { ARC_SRC_FRAC, arcAlpha, arcWidthPx, lensZoomScale, type FlowArc } from 
 import GLMap from './GLMap'
 import StationInfoDrawer from './StationInfoDrawer'
 import { useTheme } from '../contexts/ThemeContext'
+import { cssColorRgb } from '../lib/cssColor'
 import { stationsInRect, useSelectionGestures, type SelAction } from '../lib/mapSelection'
 import { useCanHover } from '../lib/useMediaQuery'
 import css from '../stations.module.css'
@@ -43,14 +44,6 @@ type RGBA = [number, number, number, number]
 /** Arc tilt (degrees): rotates each arc's plane off vertical so it reads as a
  *  curve from straight above (a 0-tilt arc is a straight line at pitch 0). */
 const ARC_TILT = 90
-
-/** Parse `#rrggbb` → `[r,g,b]`. Falls back to mid-grey on anything unexpected. */
-function hexToRgb(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
-  if (!m) return [136, 136, 136]
-  const n = parseInt(m[1], 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
 
 type StationDatum = {
   id: string
@@ -151,8 +144,8 @@ export default function StationMapGL({
     const out: StationDatum[] = []
     for (const [id, s] of Object.entries(stations)) {
       if (typeof s.lat !== 'number' || typeof s.lng !== 'number') continue
-      const hex = stationColors?.[id]
-      const color: RGBA = hex ? [...hexToRgb(hex), 210] : defaultColor
+      const cssColor = stationColors?.[id]
+      const color: RGBA = cssColor ? [...cssColorRgb(cssColor), 210] : defaultColor
       out.push({ id, name: s.name, ends: s.ends, position: [s.lng, s.lat], color, r: stationRadii?.[id] })
     }
     // Radius lens: draw big circles first, small ones over them (so the
