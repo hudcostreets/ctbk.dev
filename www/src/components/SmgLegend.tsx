@@ -2,7 +2,7 @@
  * The one legend for the station-state plots (`SmgChart`, `SmgGrid`,
  * `SmgByHour`): a swatch per state present in the window and, on
  * single-station pages, each state's share of the window's station-minutes
- * (folded from the same `smg-v1` bins the chart draws, `query/smgStats.ts`).
+ * (folded from the same `smg` bins the chart draws, `query/smgStats.ts`).
  *
  * Hovering an item brushes that state across every plot (`smgBrush`); click
  * solos it, shift-click toggles, double-click resets, and a click anywhere

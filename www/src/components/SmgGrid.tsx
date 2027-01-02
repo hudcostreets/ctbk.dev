@@ -1,5 +1,5 @@
 /**
- * Day × time-of-day grid of a station's `smg-v1` states: one row per ET day
+ * Day × time-of-day grid of a station's `smg` states: one row per ET day
  * (newest first, like `/health/feed`), one column per slot (5 minutes, or
  * coarser on long windows), each cell a tiny stack of that slot's state
  * minutes (same order + fills as the states chart). Unlike % rollups it shows how problem states actually

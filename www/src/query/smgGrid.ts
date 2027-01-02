@@ -1,5 +1,5 @@
 /**
- * Day × time-of-day layout for `smg-v1` bins (the station page's state grid):
+ * Day × time-of-day layout for `smg` bins (the station page's state grid):
  * each bin lands in the row of its Eastern-time calendar day, at the column
  * of its ET minute-of-day / bin width. DST days just leave a slot empty (spring)
  * or merge two bins into one slot (fall).

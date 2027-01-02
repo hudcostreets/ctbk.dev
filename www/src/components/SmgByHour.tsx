@@ -1,6 +1,6 @@
 /**
  * Hour-of-day profile of a station's states (`specs/avail-smg-pyramid.md`
- * "HH" view): `smg-v1` 1h bins over the page's window (the same `r` range
+ * "HH" view): `smg` 1h bins over the page's window (the same `r` range
  * the availability + states charts show), filtered to chosen days of week
  * (Eastern time), summed per ET hour, and drawn as each hour's share of
  * usable minutes (states 5–9) per state. Single-station pages only.

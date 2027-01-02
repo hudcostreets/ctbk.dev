@@ -643,7 +643,7 @@ function StationDetailPage() {
           )}
         </Box>
 
-        {/* Station-minute states (`smg-v1`): the same window as the chart
+        {/* Station-minute states (`smg`): the same window as the chart
           * above (`r`), its own auto bin; drag-pan moves both. */}
         {info?.short_name && (
           <Box sx={{ mt: 2, mx: { xs: -1, sm: -2, md: -3 } }}>

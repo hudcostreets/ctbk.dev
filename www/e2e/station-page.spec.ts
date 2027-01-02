@@ -73,7 +73,7 @@ test.describe('Station page', () => {
     // station is OK at least sometimes), each with its share; normalize the
     // numbers and assert the shape.
     const summary = page.getByTestId('smg-summary')
-    await expect(summary).toBeVisible({ timeout: 30_000 })  // live smg-v1; cold worker
+    await expect(summary).toBeVisible({ timeout: 30_000 })  // live smg; cold worker
     const text = (await summary.innerText()).replace(/\s+/g, ' ').trim()
     const m = text.match(/^(\w{3} \d+ – \w{3} \d+): (.*)$/)
     expect(m).not.toBeNull()
@@ -100,7 +100,7 @@ test.describe('Station page', () => {
   test('a soloed states legend survives clicks in the days list', async ({ page }) => {
     await page.goto('/s/herkimer+eastern')
     const summary = page.getByTestId('smg-summary')
-    await expect(summary).toBeVisible({ timeout: 30_000 })  // live smg-v1; cold worker
+    await expect(summary).toBeVisible({ timeout: 30_000 })  // live smg; cold worker
     const legendState = () => summary.locator('[class*=legendItem]').evaluateAll((els) => els.map((e) => ({
       label: e.textContent!.replace(/\s*<?[\d.]+%\s*$/, '').trim(),
       off: /legendOff/.test(e.className),

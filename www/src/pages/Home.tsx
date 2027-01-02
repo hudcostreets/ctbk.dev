@@ -130,7 +130,7 @@ export default function Home() {
   const showLegendValue = showLegend === null ? defaultShowLegend({ stackBy, rollingAvgs }) : showLegend
   const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 800)
 
-  // System-wide station-state chart (`smg-v1`; `specs/avail-smg-pyramid.md`
+  // System-wide station-state chart (`smg`; `specs/avail-smg-pyramid.md`
   // §5 "L"): own window param `ar` (Latest-anchored, default = since poller
   // v2, see `SMG_DEFAULT_DURATION_MS`). "Now" is 15-min quantized so the TSQ
   // key and the worker's edge-cache key stay stable across renders; the

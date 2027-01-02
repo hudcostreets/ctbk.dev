@@ -1,5 +1,5 @@
 /**
- * Folds over `smg-v1` state histograms (`specs/avail-smg-pyramid.md`):
+ * Folds over `smg` state histograms (`specs/avail-smg-pyramid.md`):
  * window totals → rider-facing shares, and an Eastern-time hour-of-day
  * profile filtered by day of week.
  *

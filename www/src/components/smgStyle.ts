@@ -1,4 +1,4 @@
-/** Fills for `smg-v1` states across the three renderers (uPlot canvas, CSS
+/** Fills for `smg` states across the three renderers (uPlot canvas, CSS
  *  swatches, `SmgByHour`'s bars): the base color, plus diagonal stripes: a
  *  light/dark hatch for the no-e-bike states (`SmgState.hatch`), or a second
  *  state's color (`SmgState.stripe`). */

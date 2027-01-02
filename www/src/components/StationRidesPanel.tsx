@@ -78,7 +78,7 @@ interface Props {
 }
 
 /** Which series the sheet shows for the set: rides (starts/ends) or the
- *  station-minute state partition (`smg-v1`). One at a time keeps the
+ *  station-minute state partition (`smg`). One at a time keeps the
  *  sheet's height; both share the window (`rr`). */
 type PanelView = 'rides' | 'states'
 const PANEL_VIEWS: [PanelView, string][] = [['rides', 'r'], ['states', 's']]

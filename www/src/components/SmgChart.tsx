@@ -1,6 +1,6 @@
 /**
  * Station-minute state chart ("L" view of `specs/avail-smg-pyramid.md` §5):
- * a stacked area of the 10-state partition per time bin, from the `smg-v1`
+ * a stacked area of the 10-state partition per time bin, from the `smg`
  * pyramid's `reducer=hist` rows (`useSmgHist`).
  *
  * Stack order (bottom → top) is `SMG_STATES`: the live states (`ok` on the

@@ -1,8 +1,8 @@
 /**
- * TSQ hook for the `smg-v1` pyramid: station-minute state histograms
+ * TSQ hook for the `smg` pyramid: station-minute state histograms
  * (`specs/avail-smg-pyramid.md`). One query shape serves all three
  * selections — the system (`bbox`), one station (`cells=s:<short_name>`),
- * or a `?sel=` set (several `s:` keys): `/api/avail?pyramid=smg-v1&reducer=hist`
+ * or a `?sel=` set (several `s:` keys): `/api/avail?pyramid=smg&reducer=hist`
  * sums the per-state minute counts across the covering cells, so every
  * record is one time bin with an 11-bucket partition of station-minutes.
  *
@@ -20,7 +20,7 @@ const { ceil, floor, max } = Math
 /** Request-edge step for live windows: the API worker's cache-key granularity. */
 const EDGE_STEP_S = 300
 
-/** `smg-v1` is classified once a day, about a day behind (the newest bins end
+/** `smg` is classified once a day, about a day behind (the newest bins end
  *  at the previous UTC midnight), so a window ending within this of now can be
  *  empty for that reason alone. */
 const SMG_LAG_S = 36 * 3600
@@ -33,7 +33,7 @@ export function smgEmptyNote(toS: number, fallback: string, nowS = Date.now() / 
     : fallback
 }
 
-/** First day the `smg-v1` cover starts (source parquets go back to
+/** First day the `smg` cover starts (source parquets go back to
  *  2026-04-07; the pyramid's genesis matches avail-v6's). */
 export const SMG_GENESIS_S = Date.UTC(2026, 3, 7) / 1000
 
@@ -123,7 +123,7 @@ export function smgCellsFor(shortNames: readonly string[]): SmgSelection {
   return { kind: 'cells', cells: shortNames.map((s) => `s:${s}`) }
 }
 
-/** Auto bin: the smg-v1 ladder's tier bins, picked so the window fits in
+/** Auto bin: the smg ladder's tier bins, picked so the window fits in
  *  about half the viewport's pixels (stacked areas read fine at 2px/bin,
  *  and it halves the rows the worker has to sum for wide windows). */
 export function pickSmgBinAuto(spanS: number, viewportPx: number): number {
@@ -168,7 +168,7 @@ async function fetchSmgHist(
   binS: number,
 ): Promise<SmgResult> {
   const url = new URL(`${API_BASE}/api/avail`)
-  url.searchParams.set('pyramid', 'smg-v1')
+  url.searchParams.set('pyramid', 'smg')
   url.searchParams.set('reducer', 'hist')
   if (sel.kind === 'bbox') url.searchParams.set('bbox', sel.bbox)
   else url.searchParams.set('cells', sel.cells.join(','))
@@ -176,7 +176,7 @@ async function fetchSmgHist(
   url.searchParams.set('to', new Date(toS * 1000).toISOString())
   url.searchParams.set('bin_budget', String(max(1, ceil((toS - fromS) / binS))))
   const res = await dbgFetch(url.toString())
-  if (!res.ok) throw new Error(`smg-v1: HTTP ${res.status}`)
+  if (!res.ok) throw new Error(`smg: HTTP ${res.status}`)
   const data = await res.json() as HistResponse
   // The rollup route already summed across the cover; a defensive merge on
   // `dt` keeps the chart correct if a response ever carries several rows
