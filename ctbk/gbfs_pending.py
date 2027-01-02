@@ -9,7 +9,7 @@ until its last per-day output, the `/day` raw bundle
 per-day steps skip what a previous attempt already built.
 
 A dispatch that names days builds the pending ones as well: the workflow's
-`smg-v1` fill covers every closed day, so it fails while any is unbuilt.
+`smg` fill covers every closed day, so it fails while any is unbuilt.
 """
 from __future__ import annotations
 

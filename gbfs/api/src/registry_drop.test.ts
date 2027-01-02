@@ -64,7 +64,7 @@ describe('dropPyramidRows', () => {
 
 	it('refuses live pyramids', async () => {
 		const { d1 } = seed();
-		expect(livePyramids()).toEqual(['avail-v6', 'smg-v1', 'rides-start', 'rides-end']);
+		expect(livePyramids()).toEqual(['avail-v6', 'smg', 'rides-start', 'rides-end']);
 		await expect(dropPyramidRows(d1, 'avail-v6')).rejects.toThrow('refusing to drop live pyramid avail-v6');
 	});
 });

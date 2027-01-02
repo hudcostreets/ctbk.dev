@@ -118,6 +118,94 @@ def gbfs_d1_drop(env_name: str, pyramids: tuple[str, ...], yes: bool) -> None:
 				break
 
 
+
+@gbfs_d1.command('rename', help='Rename a pyramid in the registry: move each shard registered under FROM (keys under `FROM/`) onto TO (the same key under `TO/`), with its row-group index rows, via the api worker\'s `rekey` op. Each call is one D1 batch, so a shard flips whole. Copy the R2 shards first (`ctbk gbfs r2 cp -r FROM TO`); a shard whose copy is missing or differs (etag, size) is refused. Rerunnable: moved shards drop out of the plan. Counts the rows that would move (reads only) unless `-y`. Billed per row moved; D1\'s rows_written is printed per batch.')
+@option('-b', '--batch-rows', type=int, default=40_000, show_default=True, help='Rows to move per call (a shard\'s rows never split across calls).')
+@option('-e', '--env', 'env_name', type=click.Choice(['dev', 'prod']), default='prod', show_default=True, help='api worker to run on (shared D1).')
+@option('-n', '--limit', type=int, default=None, help='Move at most this many shards (e.g. 1, to check D1\'s rows_written per row moved).')
+@option('-y', '--yes', is_flag=True, help='Actually move (default: count the rows that would move).')
+@argument('from_pyramid', metavar='FROM')
+@argument('to_pyramid', metavar='TO')
+def gbfs_d1_rename(
+	batch_rows: int,
+	env_name: str,
+	limit: int | None,
+	yes: bool,
+	from_pyramid: str,
+	to_pyramid: str,
+) -> None:
+	src_pfx, dst_pfx = f'{from_pyramid}/', f'{to_pyramid}/'
+	keys = sorted(_registry_post(env_name, {'op': 'existing_keys', 'pyramid': from_pyramid})['keys'])
+	if not keys:
+		err(f'{from_pyramid}: no registry rows left')
+		return
+	client, bucket = _r2_client()
+	paginator = client.get_paginator('list_objects_v2')  # type: ignore[attr-defined]
+	def listing(pfx: str) -> dict[str, tuple[str, int]]:
+		return {
+			c['Key']: (c['ETag'].strip('"'), int(c['Size']))
+			for page in paginator.paginate(Bucket=bucket, Prefix=pfx)
+			for c in page.get('Contents') or []
+		}
+	src, dst = listing(src_pfx), listing(dst_pfx)
+	moves, problems = [], []
+	for k in keys:
+		if not k.startswith(src_pfx):
+			problems.append(f'{k}: not under {src_pfx}')
+			continue
+		to = dst_pfx + k[len(src_pfx):]
+		if k not in src:
+			problems.append(f'{k}: registered but not on R2')
+		elif to not in dst:
+			problems.append(f'{to}: not copied')
+		elif dst[to] != src[k]:
+			problems.append(f'{to}: copy differs (etag, size) {dst[to]} vs {src[k]}')
+		else:
+			moves.append({'from': k, 'to': to, 'etag': src[k][0]})
+	if problems:
+		for p in problems[:20]:
+			err(f'  {p}')
+		raise click.ClickException(f'{len(problems)} of {len(keys)} registered shards can\'t move (copy them first: `ctbk gbfs r2 cp -r {from_pyramid} {to_pyramid}`)')
+	if limit is not None:
+		moves = moves[:limit]
+	tables = ('pyramid_shards', 'pyramid_rg_files', 'pyramid_row_groups', 'pyramid_rg_fences')
+	def post(chunk: list[dict], dry_run: bool) -> dict:
+		return _registry_post(env_name, {'op': 'rekey', 'from_pyramid': from_pyramid, 'to_pyramid': to_pyramid, 'moves': chunk, 'dry_run': dry_run})
+	counts: list[int] = []
+	totals = dict.fromkeys(tables, 0)
+	for i in range(0, len(moves), 200):
+		res = post(moves[i:i + 200], True)
+		for per in res['perMove']:
+			counts.append(sum(per.values()))
+			for t in tables:
+				totals[t] += per[t]
+	err(f'{from_pyramid} → {to_pyramid}: {len(moves)} of {len(keys)} registered shards; rows: ' + ', '.join(f'{t} {n:,}' for t, n in totals.items()))
+	if not yes:
+		err(f'(dry run: {sum(totals.values()):,} rows would move; pass -y to move them)')
+		return
+	batches: list[list[int]] = [[]]
+	rows_in = 0
+	for i, n in enumerate(counts):
+		if batches[-1] and (rows_in + n > batch_rows or len(batches[-1]) == 200):
+			batches.append([])
+			rows_in = 0
+		batches[-1].append(i)
+		rows_in += n
+	moved = dict.fromkeys(tables, 0)
+	written = 0
+	t0 = time.time()
+	for b, idx in enumerate(batches, 1):
+		res = post([moves[i] for i in idx], False)
+		for t in tables:
+			moved[t] += res['rows'][t]
+		written += res['rowsWritten']
+		if res['unregistered']:
+			err(f'  batch {b}: {len(res["unregistered"])} shards no longer under {from_pyramid} (moved by an earlier run?): {res["unregistered"][:3]}')
+		err(f'batch {b}/{len(batches)}: {len(idx)} shards, {sum(res["rows"].values()):,} rows moved, D1 rows_written {res["rowsWritten"]:,} (total {written:,}, {time.time() - t0:.0f}s)')
+	n_moved = sum(moved.values())
+	err(f'moved {n_moved:,} rows (' + ', '.join(f'{t} {n:,}' for t, n in moved.items()) + f'); D1 rows_written {written:,} ({written / max(n_moved, 1):.2f} per row)')
+
+
 _READ_ONLY_SQL = re.compile(r'^\s*(SELECT|WITH|EXPLAIN|PRAGMA)\b', re.IGNORECASE)
 
 
@@ -329,7 +417,7 @@ def _footer_bytes(r2, bucket: str, key: str) -> int | None:
 @option('-e', '--env', 'env_name', **_ENV_OPT)
 @option('-j', '--jobs', type=int, default=16, show_default=True, help='Concurrent range reads.')
 @option('-m', '--max-footer-bytes', type=int, default=None, help='Exit 1 if any unindexed footer is larger.')
-@option('-p', '--pyramid', 'pyramids', multiple=True, required=True, help='Pyramid name (repeatable), e.g. `smg-v1`.')
+@option('-p', '--pyramid', 'pyramids', multiple=True, required=True, help='Pyramid name (repeatable), e.g. `smg`.')
 def gbfs_rgi_footers(env_name: str, jobs: int, max_footer_bytes: int | None, pyramids: tuple[str, ...]) -> None:
 	from concurrent.futures import ThreadPoolExecutor
 	from ctbk.pyramid_cascade.lite import r2_client
@@ -527,6 +615,7 @@ def _r2_client(rw: bool = False) -> tuple[object, str]:
 
 @gbfs_r2.command('ls', help='List R2 keys under a prefix (default bucket: ctbk).')
 @option('-c', '--count', 'count_only', is_flag=True, help='Print only the count, not each key.')
+@option('-e', '--etag', 'show_etag', is_flag=True, help="Print each key's ETag before it.")
 @option('-g', '--grep', 'grep_pat', default=None, help='Filter keys by substring (client-side after fetch).')
 @option('-n', '--max', 'max_keys', type=int, default=1000, show_default=True, help='Max keys to return.')
 @option('-s', '--size', 'show_size', is_flag=True, help='Print size (bytes) alongside each key.')
@@ -534,6 +623,7 @@ def _r2_client(rw: bool = False) -> tuple[object, str]:
 @argument('prefix', metavar='PREFIX')
 def gbfs_r2_ls(
 	count_only: bool,
+	show_etag: bool,
 	grep_pat: str | None,
 	max_keys: int,
 	show_size: bool,
@@ -541,19 +631,21 @@ def gbfs_r2_ls(
 	prefix: str,
 ) -> None:
 	client, bucket = _r2_client()
-	keys: list[tuple[str, int, datetime]] = []
+	keys: list[tuple[str, int, datetime, str]] = []
 	paginator = client.get_paginator('list_objects_v2')  # type: ignore[attr-defined]
 	for page in paginator.paginate(Bucket=bucket, Prefix=prefix, PaginationConfig={'MaxItems': max_keys}):
 		for c in page.get('Contents') or []:
 			k = c['Key']
 			if grep_pat and grep_pat not in k:
 				continue
-			keys.append((k, int(c.get('Size', 0)), c['LastModified']))
+			keys.append((k, int(c.get('Size', 0)), c['LastModified'], c['ETag'].strip('"')))
 	if count_only:
 		print(len(keys))
 		return
-	for k, sz, at in keys:
+	for k, sz, at, etag in keys:
 		cols = [at.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')] if show_time else []
+		if show_etag:
+			cols.append(etag)
 		if show_size:
 			cols.append(f'{sz:>12}')
 		print('  '.join([*cols, k]))
@@ -867,7 +959,7 @@ def gbfs_r2_rm(dry_run: bool, prefix: bool, keys: tuple[str, ...]) -> None:
 
 # ─── Station-cell vocabulary (specs/drop-luc-station-keys.md) ───────────
 
-@gbfs.group('vocab', help='Frozen ragged station-cell vocabulary keying avail-v6, smg-v1 and rides.')
+@gbfs.group('vocab', help='Frozen ragged station-cell vocabulary keying avail-v6, smg and rides.')
 def gbfs_vocab() -> None:
 	pass
 
@@ -2406,7 +2498,7 @@ def _period_from_key(prefix: str, key: str) -> tuple[str, str, datetime, datetim
 
 
 @gbfs_engine.command('sweep', help='Delete shards whose period extends past CUTOFF (UTC ISO) from all three stores — R2, the D1 `pyramid_shards` registry, and the prefix\'s manifest. Run after an UNCAPPED `engine submit -f` on an engine without open-period classification (base image < pyrmts 72f2552): the fill\'s expected cover reaches `now`, so shards spanning source days that don\'t exist yet build with 0 rows for those days (or partial rows, for a shard straddling the last real day) and read as "built" to every later fill. Then re-fill CAPPED: `engine submit -f -r /CUTOFF`. Candidates = manifest records ∪ R2 listing (keys missing from the manifest are reported).')
-@option('-C', '--config', 'config_name', default='smg-v1', show_default=True, help='Pyramid config basename (registry name and prefix default to it).')
+@option('-C', '--config', 'config_name', default='smg', show_default=True, help='Pyramid config basename (registry name and prefix default to it).')
 @option('-k', '--key', 'keys_only', multiple=True, help='Sweep exactly these R2 keys instead of a CUTOFF (repeatable) — for a few known-bad shards inside a live tip, where a cutoff would also take legitimate neighbours.')
 @option('-m', '--manifest', 'manifest_name', default='manifest.jsonl', show_default=True, help='Manifest object name under the prefix.')
 @option('-n', '--dry-run', is_flag=True, help='List affected shards; no deletes.')
@@ -2485,7 +2577,7 @@ def gbfs_engine_sweep(
 
 
 @gbfs_engine.command('adopt', help='Adopt R2 shards that a build flushed but never recorded (the job died after the PUT — OOM, Spot reclaim): append them to the prefix\'s manifest (HEAD for bytes, streamed md5) and register them in D1. Default KEYS = every `.parquet` under the prefix missing from the manifest (what `sweep` reports as "not in manifest").')
-@option('-C', '--config', 'config_name', default='smg-v1', show_default=True, help='Pyramid config basename (registry name and prefix default to it).')
+@option('-C', '--config', 'config_name', default='smg', show_default=True, help='Pyramid config basename (registry name and prefix default to it).')
 @option('-m', '--manifest', 'manifest_name', default='manifest.jsonl', show_default=True, help='Manifest object name under the prefix.')
 @option('-n', '--dry-run', is_flag=True, help='List the shards that would be adopted; no writes.')
 @option('-p', '--prefix', default=None, help='R2 key prefix [default: <config>].')

@@ -165,13 +165,13 @@ const D1_SIZE_MAX_GB = 8;
 const HOURLY_STALE_MIN = 90;
 /** Max tip lag per served pyramid, by its filler's cadence, and the filler an alert names:
  *  - avail-v6 extends every 5 min, by the cascade Lambda's ticks.
- *  - smg-v1 extends once a day: `gbfs-compact.yml` (scheduled 00:15Z) Batch-fills the day it just
+ *  - smg extends once a day: `gbfs-compact.yml` (scheduled 00:15Z) Batch-fills the day it just
  *    compacted, so its tip normally lags at most ~25h. GitHub can start a scheduled run hours late,
  *    and a start more than ~11h late trips this.
  *  - rides extend monthly, after each tripdata drop (published ~2 weeks into the following month). */
 const PYRAMID_TIPS: Record<string, { maxHours: number; filler: string }> = {
 	'avail-v6': { maxHours: 1, filler: 'the cascade Lambda (5-min ticks)' },
-	'smg-v1': { maxHours: 36, filler: 'the daily compaction (`gbfs-compact.yml`) and its Batch fill' },
+	smg: { maxHours: 36, filler: 'the daily compaction (`gbfs-compact.yml`) and its Batch fill' },
 	'rides-start': { maxHours: 50 * 24, filler: 'the monthly tripdata ingest (`ci.yml`, `rides-extend`)' },
 	'rides-end': { maxHours: 50 * 24, filler: 'the monthly tripdata ingest (`ci.yml`, `rides-extend`)' },
 };

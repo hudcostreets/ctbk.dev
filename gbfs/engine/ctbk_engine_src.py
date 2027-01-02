@@ -43,7 +43,7 @@ def avail_daily_status(pyramid, filter):
 
 
 def smg_daily(pyramid, filter):
-    """Raw-ingest source for the `smg-v1` station-minute state histograms
+    """Raw-ingest source for the `smg` station-minute state histograms
     (`specs/avail-smg-pyramid.md`): per-day `gbfs/smg/<day>.parquet`
     (station, minute, state, state_ff) → every rung. Same chains as
     `avail_daily_status`."""

@@ -469,11 +469,11 @@ def write_coverage(cli, dp: DayPlanes) -> dict:
 
 # ─── SMG: station-minute state histograms (specs/avail-smg-pyramid.md) ────
 # Every (live station, UTC wall-minute) is in exactly one state; the per-day parquet
-# `gbfs/smg/<day>.parquet` is the engine source for the `smg-v1` s2×time pyramid.
+# `gbfs/smg/<day>.parquet` is the engine source for the `smg` s2×time pyramid.
 
 SMG_PREFIX = 'gbfs/smg'
 HEARTBEAT_PREFIX = 'gbfs/heartbeat'
-# Ids are stored (day parquets, `smg-v1` histograms): new states append, never renumber.
+# Ids are stored (day parquets, `smg` histograms): new states append, never renumber.
 SMG_STATES = ('no_poll', 'stale_feed', 'absent', 'offline', 'bogus', 'empty', 'full', 'full_no_ebikes', 'classic_only', 'ok', 'empty_full')
 SMG_NO_POLL, SMG_STALE_FEED, SMG_ABSENT, SMG_OFFLINE, SMG_BOGUS, SMG_EMPTY, SMG_FULL, SMG_FULL_NO_EBIKES, SMG_CLASSIC_ONLY, SMG_OK, SMG_EMPTY_FULL = range(11)
 SMG_FIRST_MEASURED = SMG_OFFLINE  # ids ≥ this are measured; below are nullish and forward-filled in `state_ff`
@@ -1131,7 +1131,7 @@ def _print_result(r: QueryResult) -> None:
         print(f"  k-of-{K} (all observed): {dist}")
 
 
-@gbfs.group('smg', help='Station-minute state histograms: per-day `gbfs/smg/<day>.parquet` source for the `smg-v1` pyramid (`specs/avail-smg-pyramid.md`).')
+@gbfs.group('smg', help='Station-minute state histograms: per-day `gbfs/smg/<day>.parquet` source for the `smg` pyramid (`specs/avail-smg-pyramid.md`).')
 def smg() -> None:
     pass
 

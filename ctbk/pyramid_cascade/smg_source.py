@@ -1,4 +1,4 @@
-"""Engine raw-ingest source for the `smg-v1` pyramid (`specs/avail-smg-pyramid.md`):
+"""Engine raw-ingest source for the `smg` pyramid (`specs/avail-smg-pyramid.md`):
 station-minute state histograms.
 
 Reads `gbfs/smg/<YYYY-MM-DD>.parquet` — one row per (live station, UTC wall-minute)

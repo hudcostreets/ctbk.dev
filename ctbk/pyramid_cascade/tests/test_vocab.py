@@ -55,7 +55,7 @@ class TestCheckChains:
     def test_vocab_accepted(self):
         assert check_chains('chains: vocab\ntiers: []\n') is None
 
-    @pytest.mark.parametrize('config', ['avail-v6', 'smg-v1'])
+    @pytest.mark.parametrize('config', ['avail-v6', 'smg'])
     def test_station_keyed_configs_declare_vocab(self, config: str):
         """The tick Lambda's config (and smg's, same chains) must pass,
         or every raw hole fill raises."""

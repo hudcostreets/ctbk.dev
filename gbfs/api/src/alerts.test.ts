@@ -164,7 +164,7 @@ describe('diffRules', () => {
 /** `pyramidTips` with each watched pyramid's newest shard ending `h` hours ago. */
 const tipsAt = (ages: Record<string, number>) => Object.fromEntries(Object.entries(ages).map(([name, h]) =>
 	[name, FIXED_NOW.getTime() - h * 3_600_000]));
-const HEALTHY_TIPS = { 'avail-v6': 0.2, 'smg-v1': 12, 'rides-start': 24 * 24, 'rides-end': 24 * 24 };
+const HEALTHY_TIPS = { 'avail-v6': 0.2, smg: 12, 'rides-start': 24 * 24, 'rides-end': 24 * 24 };
 
 const firingIds = (s: HealthSnapshot) => DEFAULT_RULES.filter((r) => r.check(s)).map((r) => r.id);
 
@@ -207,10 +207,10 @@ describe('DEFAULT_RULES on a full snapshot', () => {
 	});
 
 	it('a missed daily smg fill fires at >36h, a late monthly ingest at >50d; each names its filler', () => {
-		const late = fresh({ pyramidTips: tipsAt({ ...HEALTHY_TIPS, 'smg-v1': 37, 'rides-end': 51 * 24 }) });
+		const late = fresh({ pyramidTips: tipsAt({ ...HEALTHY_TIPS, smg: 37, 'rides-end': 51 * 24 }) });
 		const firing = DEFAULT_RULES.filter((r) => r.check(late));
 		expect(firing.map((r) => [r.id, r.firingText(late)])).toEqual([
-			['pyramid-tip-stale:smg-v1', ':warning: *Pyramid tip stale* — `smg-v1` newest shard ends 37.0h ago (threshold: 36.0h); its filler, the daily compaction (`gbfs-compact.yml`) and its Batch fill, is late or failing'],
+			['pyramid-tip-stale:smg', ':warning: *Pyramid tip stale* — `smg` newest shard ends 37.0h ago (threshold: 36.0h); its filler, the daily compaction (`gbfs-compact.yml`) and its Batch fill, is late or failing'],
 			['pyramid-tip-stale:rides-end', ':warning: *Pyramid tip stale* — `rides-end` newest shard ends 51d ago (threshold: 50d); its filler, the monthly tripdata ingest (`ci.yml`, `rides-extend`), is late or failing'],
 		]);
 	});
@@ -261,10 +261,10 @@ describe('DEFAULT_RULES on a full snapshot', () => {
 		const refusal = (key: string) => ({ key, footerBytes: 6_000_000, maxFooterBytes: 1_048_576, at: '2026-12-30T12:00:00.000Z' });
 		const rule = DEFAULT_RULES.find((r) => r.id === 'footer-refused')!;
 		expect(firingIds(fresh({ footerRefusals: [] }))).toEqual([]);
-		const one = fresh({ footerRefusals: [refusal('smg-v1/1h/32d/2026-11-01.parquet')] });
+		const one = fresh({ footerRefusals: [refusal('smg/1h/32d/2026-11-01.parquet')] });
 		expect(firingIds(one)).toEqual(['footer-refused']);
 		expect(rule.firingText(one)).toBe(
-			":rotating_light: *Shards refused unindexed* — 1 shard with a footer over the serve cap isn't in the row-group index, so requests reading it get 503s: `smg-v1/1h/32d/2026-11-01.parquet`. A writer skipped indexing; index it with `ctbk gbfs rgi fill <key>…`",
+			":rotating_light: *Shards refused unindexed* — 1 shard with a footer over the serve cap isn't in the row-group index, so requests reading it get 503s: `smg/1h/32d/2026-11-01.parquet`. A writer skipped indexing; index it with `ctbk gbfs rgi fill <key>…`",
 		);
 		const four = fresh({ footerRefusals: ['a', 'b', 'c', 'd'].map((k) => refusal(`avail-v6/1h/64d/${k}.parquet`)) });
 		expect(rule.firingText(four)).toBe(

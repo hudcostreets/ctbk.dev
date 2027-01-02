@@ -515,6 +515,7 @@ import { retryingStorage, withR2Retry } from './r2_retry';
 import { r2Storage } from 'pyrmts-cfw';
 import { createRgIndexTables, fillRgIndexKey, putRgIndexFill, rgIndex, rgIndexPending, rgIndexStatus } from './rg_index';
 import { dropPyramidRows } from './registry_drop';
+import { registryNames, rekeyShards, RekeyRequestError, type RekeyMove } from './registry_rename';
 import { GcRequestError, gcCoverKeys, gcDelete, gcRows } from './registry_gc';
 import { serveTl } from './tl';
 import { IoTiming, timedD1, timedR2 } from './io_timing';
@@ -908,9 +909,9 @@ const reconcilePyramids = (): { name: string; prefix: string; rides?: boolean; e
 	// client (since the 2026-07-28 D1 split): this cron is their only
 	// registrar, and a tile is served once it's registered.
 	{ name: 'avail-v6', prefix: 'avail-v6/', everyMinute: true },
-	// Same ladder + genesis as avail-v6 (`configs/pyramids/smg-v1.yaml`); the
+	// Same ladder + genesis as avail-v6 (`configs/pyramids/smg.yaml`); the
 	// daily Batch `-f` fill writes shards but doesn't register them.
-	{ name: 'smg-v1', prefix: 'smg-v1/' },
+	{ name: 'smg', prefix: 'smg/' },
 	{ name: ridesPyramidName('start'), prefix: 'rides/start/', rides: true },
 	{ name: ridesPyramidName('end'), prefix: 'rides/end/', rides: true },
 ];
@@ -923,20 +924,24 @@ const RECONCILE_RECENT_MS = 60 * 60_000;
 /** Which of `slots` have a `pyramid_shards` row: one primary-key lookup per
  *  slot, so D1 reads about two rows per slot rather than the pyramid's
  *  whole registry. `CROSS JOIN` keeps `json_each` as the outer loop: with
- *  a plain `JOIN`, D1's planner scans the pyramid's rows once per slot. */
+ *  a plain `JOIN`, D1's planner scans the pyramid's rows once per slot.
+ *  A pyramid mid-rename counts its slots still under the old name
+ *  (`registryNames`), which would otherwise look stranded. */
 async function registeredSlots(
 	db: D1Database,
 	pyramid: string,
 	slots: { tier: string; shardDur: string | number; periodStart: Date }[],
 ): Promise<Set<string>> {
-	const rs = await db.prepare(
-		'SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s '
-		+ 'ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2',
-	).bind(
-		JSON.stringify(slots.map((e) => [e.tier, String(e.shardDur), e.periodStart.getTime()])),
-		pyramid,
-	).all<{ tier: string; shard_dur: string; period_start: number }>();
-	return new Set((rs.results ?? []).map((r) => slotKey(r.tier, String(r.shard_dur), r.period_start)));
+	const json = JSON.stringify(slots.map((e) => [e.tier, String(e.shardDur), e.periodStart.getTime()]));
+	const out = new Set<string>();
+	for (const name of registryNames(pyramid)) {
+		const rs = await db.prepare(
+			'SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s '
+			+ 'ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2',
+		).bind(json, name).all<{ tier: string; shard_dur: string; period_start: number }>();
+		for (const r of rs.results ?? []) out.add(slotKey(r.tier, String(r.shard_dur), r.period_start));
+	}
+	return out;
 }
 
 const slotKey = (tier: string, shardDur: string, periodStart: number) => `${tier}|${shardDur}|${periodStart}`;
@@ -952,7 +957,7 @@ const slotKey = (tier: string, shardDur: string, periodStart: number) => `${tier
  *  scaffolds (deliberately unregistered sub-rung tiles) are never
  *  registered. `hourly`: every pyramid's whole cover; otherwise only the
  *  `everyMinute` pyramids' tiles whose periods ended in the last hour. A tile
- *  no batch has written yet (smg-v1's today, rides past the last tripdata
+ *  no batch has written yet (smg's today, rides past the last tripdata
  *  month) is HEADed once an hour, not every minute. */
 async function reconcileRegistry(env: Env, hourly: boolean): Promise<void> {
 	const { TIERS, AVAIL_GENESIS } = await import('./avail_geo');
@@ -1068,7 +1073,8 @@ const handlers = {
 			const auth = request.headers.get('Authorization') ?? '';
 			if (auth !== `Bearer ${env.REGISTRY_SECRET}`) return errorResponse('unauthorized', 403, env);
 			try {
-				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: unknown; fill?: RowGroupFill; rows?: {
+				const body = await request.json<{ op: string; pyramid?: string; pyramids?: string[]; key?: string; limit?: number; dry_run?: boolean; after?: unknown; fill?: RowGroupFill;
+					from_pyramid?: string; to_pyramid?: string; moves?: RekeyMove[]; rows?: {
 					pyramid: string; tier: string; shard_dur: string;
 					period_start: number; period_end: number; key: string; written_at: number;
 				}[] }>();
@@ -1106,6 +1112,15 @@ const handlers = {
 					if (!body.pyramid) return errorResponse('pyramid required', 400, env);
 					const res = await dropPyramidRows(env.DB, body.pyramid, { limit: body.limit, dryRun: body.dry_run });
 					console.log(`registry: drop ${JSON.stringify(res)}`);
+					return jsonResponse(res, env);
+				}
+				// Pyramid rename (`registry_rename.ts`; `ctbk gbfs d1 rename`): move shards' registry + index rows.
+				if (body.op === 'rekey') {
+					const res = await rekeyShards(env.DB, {
+						from_pyramid: body.from_pyramid!, to_pyramid: body.to_pyramid!, moves: body.moves!, dry_run: body.dry_run,
+					});
+					console.log(`registry: rekey ${body.from_pyramid}→${body.to_pyramid} moves=${body.moves!.length} rows=${JSON.stringify(res.rows)} `
+						+ `unregistered=${res.unregistered.length} written=${res.rowsWritten}${res.dryRun ? ' (dry run)' : ''}`);
 					return jsonResponse(res, env);
 				}
 				// Min-cover GC ops (`registry_gc.ts`; `ProxyGcRegistry`, `ctbk gbfs gc`).
@@ -1153,7 +1168,7 @@ const handlers = {
 				}
 				return errorResponse(`unknown op ${body.op}`, 400, env);
 			} catch (err: any) {
-				if (err instanceof GcRequestError) return errorResponse(err.message, 400, env);
+				if (err instanceof GcRequestError || err instanceof RekeyRequestError) return errorResponse(err.message, 400, env);
 				return errorResponse(err.message ?? 'registry proxy failed', 500, env);
 			}
 		}
@@ -1757,7 +1772,7 @@ const handlers = {
 		if (url.pathname.startsWith('/api/files/')) {
 			const handlers = createHandlers(
 				R2Store(env.R2, {
-					prefixes: ['gbfs/', 'avail-v6/', 'smg-v1/', 'rides/', 'stations/', 'normalized/', 'aggregated/', 'csvs/', 'archive/'],
+					prefixes: ['gbfs/', 'avail-v6/', 'smg/', 'rides/', 'stations/', 'normalized/', 'aggregated/', 'csvs/', 'archive/'],
 					publicBaseUrl: env.R2_PUBLIC_BASE_URL,
 					presign: {
 						endpoint: env.R2_S3_ENDPOINT,

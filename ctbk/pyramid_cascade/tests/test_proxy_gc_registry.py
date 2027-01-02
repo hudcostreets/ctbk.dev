@@ -68,8 +68,8 @@ def test_rows_pages_and_remembers_slots():
         {'op': 'gc_rows', 'pyramid': 'avail-v6', 'limit': 2, 'after': ['1m', '1h', T0 + H]},
         {'op': 'gc_rows', 'pyramid': 'avail-v6', 'limit': 2, 'after': ['1m', '3h', T0]},
     ]
-    with pytest.raises(ValueError, match=r"^ProxyGcRegistry\('avail-v6'\) asked for 'smg-v1'$"):
-        reg.rows('smg-v1')
+    with pytest.raises(ValueError, match=r"^ProxyGcRegistry\('avail-v6'\) asked for 'smg'$"):
+        reg.rows('smg')
 
 
 def test_delete_keys_by_slot_and_key_in_batches():

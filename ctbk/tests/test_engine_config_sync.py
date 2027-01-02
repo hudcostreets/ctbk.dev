@@ -107,8 +107,8 @@ def test_missing_uploads(r2, logged):
 
 
 @pytest.mark.parametrize('config_name, prefix, expected', [
-	('smg-v1', 'smg-v1', lambda: merged_yaml('smg-v1')),
-	('smg-v1', 'smg-v1-engine-check', lambda: scratch_yaml('smg-v1', 'smg-v1-engine-check')),
+	('smg', 'smg', lambda: merged_yaml('smg')),
+	('smg', 'smg-engine-check', lambda: scratch_yaml('smg', 'smg-engine-check')),
 	('rides-start', 'rides/start', lambda: merged_yaml('rides-start')),
 ])
 def test_engine_config_yaml(config_name: str, prefix: str, expected):

@@ -68,7 +68,7 @@ describe('health report content', () => {
 			coverage: { date: '2026-10-20', settled: 10, primary: 7, backup: 10, combined: 10, recovered: 3, hours: [] },
 			conditions: {
 				'feed-redundancy': { starts: 4, active: false, changedAt: '2026-10-20T08:00:00.000Z', text: ':warning: *GBFS feed redundancy degraded* — primary missing 3/10 recent minute slots' },
-				'pyramid-tip-stale:smg-v1': { starts: 1, active: true, changedAt: '2026-10-20T12:00:00.000Z', text: ':warning: *Pyramid tip stale* — `smg-v1` newest shard ends 36.0h ago\nsecond line' },
+				'pyramid-tip-stale:smg': { starts: 1, active: true, changedAt: '2026-10-20T12:00:00.000Z', text: ':warning: *Pyramid tip stale* — `smg` newest shard ends 36.0h ago\nsecond line' },
 			},
 		};
 		expect(dailyReportText('2026-10-20', day).split('\n')).toEqual([
@@ -76,8 +76,8 @@ describe('health report content', () => {
 			'10/10 minute slots observed · primary 7 · backup 10 · backup recovered 3 · combined gaps 0',
 			':white_check_mark: *Resolved* · feed-redundancy · 4 episode(s) · 2026-10-20 08:00 UTC',
 			'>*GBFS feed redundancy degraded* — primary missing 3/10 recent minute slots',
-			':warning: *Active* · pyramid-tip-stale:smg-v1 · 1 episode(s) · 2026-10-20 12:00 UTC',
-			'>*Pyramid tip stale* — `smg-v1` newest shard ends 36.0h ago',
+			':warning: *Active* · pyramid-tip-stale:smg · 1 episode(s) · 2026-10-20 12:00 UTC',
+			'>*Pyramid tip stale* — `smg` newest shard ends 36.0h ago',
 			'>second line',
 			'<https://ctbk.dev/health/feed|Feed coverage> · <https://ctbk.dev/health|Pipeline health>',
 		]);

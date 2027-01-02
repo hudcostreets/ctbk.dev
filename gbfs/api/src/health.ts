@@ -10,6 +10,7 @@ export type { FeedObservation, FeedDaySummary, FeedDrift, FeedHealth, FeedCovera
  * See `specs/gbfs-health-page.md` for the surfaced shape.
  */
 import { ridesPyramidName } from './serve_config';
+import { registryNames } from './registry_rename';
 import type { Pyramid, Storage, Tier } from 'pyrmts';
 import {
 	computeAndStoreSnapshot,
@@ -255,7 +256,7 @@ export function publicHealthSnapshot(s: HealthSnapshot): Omit<HealthSnapshot, 'c
 }
 
 /** Pyramids whose fill tip `alerts.ts` watches. */
-export const WATCHED_PYRAMIDS = ['avail-v6', 'smg-v1', 'rides-start', 'rides-end'];
+export const WATCHED_PYRAMIDS = ['avail-v6', 'smg', 'rides-start', 'rides-end'];
 
 /** A watched pyramid's D1 registry name. `rides-{start,end}` are roles (the
  *  keys `pyramidTips` + the tip alerts use), resolved through
@@ -616,12 +617,12 @@ async function annotateSegmentBytes(
 }
 
 /** Registry pyramids surfaced on /health: (D1 `pyramid` name, R2 key
- *  prefix). avail-v6 + smg-v1 share the TIERS ladder; rides pyramids
+ *  prefix). avail-v6 + smg share the TIERS ladder; rides pyramids
  *  carry their own ladder + genesis (`rides: true`). */
 const healthPyramids = (): { name: string; keyPrefix: string; rides?: boolean }[] => [
 	{ name: 'avail-v6', keyPrefix: 'avail-v6' },
-	// Station-minute states: avail-v6's ladder + genesis (`configs/pyramids/smg-v1.yaml`).
-	{ name: 'smg-v1', keyPrefix: 'smg-v1' },
+	// Station-minute states: avail-v6's ladder + genesis (`configs/pyramids/smg.yaml`).
+	{ name: 'smg', keyPrefix: 'smg' },
 	{ name: ridesPyramidName('start'), keyPrefix: 'rides/start', rides: true },
 	{ name: ridesPyramidName('end'), keyPrefix: 'rides/end', rides: true },
 ];
@@ -800,10 +801,16 @@ export async function getD1SizeBytes(db: D1Database): Promise<number | null> {
 	return r.meta.size_after ?? null;
 }
 
+/** Each watched pyramid's newest `period_end`: one `MAX` per registry name (a pyramid mid-rename has two), each a
+ *  single seek on `pyramid_shards_period`. */
 export async function getPyramidTips(db: D1Database): Promise<Record<string, number | null>> {
-	const rows = await Promise.all(WATCHED_PYRAMIDS.map((p) =>
-		db.prepare('SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?').bind(watchedRegistryName(p)).first<{ t: number | null }>()));
-	return Object.fromEntries(WATCHED_PYRAMIDS.map((p, i) => [p, rows[i]?.t ?? null]));
+	const tips = await Promise.all(WATCHED_PYRAMIDS.map(async (p) => {
+		const rows = await Promise.all(registryNames(watchedRegistryName(p)).map((name) =>
+			db.prepare('SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?').bind(name).first<{ t: number | null }>()));
+		const ts = rows.map((r) => r?.t ?? null).filter((t): t is number => t !== null);
+		return ts.length ? Math.max(...ts) : null;
+	}));
+	return Object.fromEntries(WATCHED_PYRAMIDS.map((p, i) => [p, tips[i]!]));
 }
 
 export async function getStationsHealth(db: D1Database): Promise<StationsHealth> {

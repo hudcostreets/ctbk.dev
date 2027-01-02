@@ -8,7 +8,7 @@ on:
         description: 'Day(s) to compact (YYYY-MM-DD, space-separated), as well as every pending day'
         required: false
       force:
-        description: 'Rebuild an already-compacted day (status parquet, empty bitmaps, SMG day parquet); invalidate its smg-v1 / avail-v6 range first so the fills rebuild'
+        description: 'Rebuild an already-compacted day (status parquet, empty bitmaps, SMG day parquet); invalidate its smg / avail-v6 range first so the fills rebuild'
         required: false
         type: boolean
         default: false
@@ -103,7 +103,7 @@ jobs:
         run: ctbk gbfs smg backfill -C -k ${{ inputs.force && '-F -f "$LAST"' || '' }} -t "$LAST"
 
       # SMG pyramid: a declarative Batch gap-fill (`-f`) builds only the rungs the new
-      # day completes, into the REAL prefix (`-p smg-v1` — the default would be the
+      # day completes, into the REAL prefix (`-p smg` — the default would be the
       # `-engine-check` scratch prefix). Own AWS env: the job-level `AWS_*` above
       # point at R2, and Batch is real AWS (us-east-1). `-W` tails the job so a
       # failed fill fails this step.
@@ -122,15 +122,15 @@ jobs:
       # detection (which misreads Fargate's host memory) is never consulted.
       # HCCS Batch (`pyrmts-engine` queue); the job def carries the R2 creds
       # as Secrets Manager refs, so none are passed here.
-      - name: Fill smg-v1 pyramid (Batch)
+      - name: Fill smg pyramid (Batch)
         if: steps.date.outputs.days != ''
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CTBK_REGISTRY_SECRET: ${{ secrets.CTBK_REGISTRY_SECRET }}
-          # `-U`: sync R2's `smg-v1/config.yaml` (what the job reads) to main's.
+          # `-U`: sync R2's `smg/config.yaml` (what the job reads) to main's.
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: .github/scripts/hccs-aws.sh ctbk gbfs engine submit -C smg-v1 -p smg-v1 -x ctbk_engine_src:smg_daily -f -U -W -w 1h
+        run: .github/scripts/hccs-aws.sh ctbk gbfs engine submit -C smg -p smg -x ctbk_engine_src:smg_daily -f -U -W -w 1h
 
       # Last per-day output: its presence is what marks a day done for `pending-days`.
       - name: Build /day raw bundle for the days

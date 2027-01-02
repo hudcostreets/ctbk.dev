@@ -38,9 +38,9 @@ The four vizzes and their inputs:
 1. **Rides** — three implementations: system (`Home`, `useRides`, region cell-covers, no station filter); multi-station (`StationRidesPanel` → `useMultiStationRides`, `cells=s:<sn>` identity keys); per-station monthly (`StationDetail`, `useStationTrips` / `RollupTripsChart`).
 2. **Map** — `StationMap.tsx`, geometry from static `/assets/station-urls.json` (per-month `stations[ym].json` + `pairs[ym].json`), not the API. Already accepts `stationColors` (per-station fill override) and `pinnedIds`/`onTogglePin` (multi-select rings).
 3. **Availability (avail-v3)** — `StationAvailabilityChart` (`/s/:id` only), per-station GBFS UUID, `useStationAvailability`.
-4. **Station-states (SMG)** — `SmgPanel` → `SmgChart`, `/api/avail-v3?pyramid=smg-v1&reducer=hist`. Selection is `bbox=` (system) **or** `cells=s:<sn>,…` (station/set), via `smgCellsFor(shortNames)`. Rendered in all three pages.
+4. **Station-states (SMG)** — `SmgPanel` → `SmgChart`, `/api/avail?pyramid=smg&reducer=hist`. Selection is `bbox=` (system) **or** `cells=s:<sn>,…` (station/set), via `smgCellsFor(shortNames)`. Rendered in all three pages.
 
-Station-filter support in the API is already good: `/api/rides-v5`, `/api/avail-v3` (smg-v1), `/api/totals`, `/api/query` all accept a station/cell filter. The blocker to unification is **frontend**, not backend.
+Station-filter support in the API is already good: `/api/rides-v5`, `/api/avail` (smg), `/api/totals`, `/api/query` all accept a station/cell filter. The blocker to unification is **frontend**, not backend.
 
 ## Target model
 

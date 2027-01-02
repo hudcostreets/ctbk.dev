@@ -6,16 +6,16 @@ from ctbk.gbfs_cli import _engine_submit_cmd
 def smg_fill_cmd(*flags: str) -> list[str]:
 	return [
 		'pyrmts-engine', 'batch', 'submit',
-		'-n', 'smg-v1',
+		'-n', 'smg',
 		'-w', '12h',
 		'-g', '2048',
 		'-s', 's2_cell,dt',
-		'-m', 's3://ctbk/smg-v1/manifest.jsonl',
+		'-m', 's3://ctbk/smg/manifest.jsonl',
 		'-r', '2026-04-07T01:15/2026-12-27T00:00',
 		'-f',
 		'-x', 'ctbk_engine_src:smg_daily',
 		*flags,
-		's3://ctbk/smg-v1/config.yaml',
+		's3://ctbk/smg/config.yaml',
 	]
 
 
@@ -27,10 +27,10 @@ def smg_fill_cmd(*flags: str) -> list[str]:
 def test_engine_submit_cmd_on_demand(monkeypatch, on_demand: bool, watch: bool, flags: list[str]) -> None:
 	monkeypatch.delenv('R2_BUCKET', raising=False)
 	cmd = _engine_submit_cmd(
-		'smg-v1',
+		'smg',
 		fill=True,
 		range_='2026-04-07T01:15/2026-12-27T00:00',
-		scratch_prefix='smg-v1',
+		scratch_prefix='smg',
 		source_spec='ctbk_engine_src:smg_daily',
 		rg_size=2048,
 		on_demand=on_demand,

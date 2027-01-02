@@ -15,7 +15,7 @@ const row = (pyramid: string, tier: string, shardDur: string, start: number, end
 
 /** D1 over `node:sqlite` with the prod `pyramid_shards` DDL (`WITHOUT ROWID`,
  *  PK `(pyramid, tier, shard_dur, period_start)`), seeded with five
- *  `avail-v6` rows and one `smg-v1` row. */
+ *  `avail-v6` rows and one `smg` row. */
 function seed() {
 	const db = new DatabaseSync(':memory:');
 	db.exec(`CREATE TABLE pyramid_shards (
@@ -29,7 +29,7 @@ function seed() {
 		row('avail-v6', '1m', '1d', T0, T0 + 24 * H, '2026-04-07'),
 		row('avail-v6', '2m', '1h', T0, T0 + H, '2026-04-07T00'),
 		row('avail-v6', '2m', '1h', T0 + H, T0 + 2 * H, '2026-04-07T01'),
-		row('smg-v1', '1m', '1h', T0, T0 + H, '2026-04-07T00'),
+		row('smg', '1m', '1h', T0, T0 + H, '2026-04-07T00'),
 	]) db.prepare('INSERT INTO pyramid_shards VALUES (?, ?, ?, ?, ?, ?, ?)').run(...r);
 	type Stmt = { bind: (...a: unknown[]) => Stmt; all: () => Promise<{ results: unknown[] }> };
 	const stmt = (sql: string, args: unknown[] = []): Stmt => ({
@@ -85,7 +85,7 @@ describe('gcRows', () => {
 
 	it('refuses other pyramids and out-of-range limits or cursors', async () => {
 		const { d1 } = seed();
-		await expect(gcRows(d1, 'smg-v1')).rejects.toThrow(new GcRequestError('pyramid smg-v1 is not GC-managed (avail-v6)'));
+		await expect(gcRows(d1, 'smg')).rejects.toThrow(new GcRequestError('pyramid smg is not GC-managed (avail-v6)'));
 		await expect(gcRows(d1, undefined)).rejects.toThrow(new GcRequestError('pyramid required'));
 		await expect(gcRows(d1, 'avail-v6', { limit: 10_001 })).rejects.toThrow(new GcRequestError('limit must be an integer in [1, 10000]'));
 		await expect(gcRows(d1, 'avail-v6', { after: ['1m', '1h'] })).rejects.toThrow(new GcRequestError('after must be [tier, shard_dur, period_start]'));
@@ -117,7 +117,7 @@ describe('gcDelete', () => {
 			'avail-v6/1m/1h/2026-04-07T01.parquet',
 			'avail-v6/2m/1h/2026-04-07T00.parquet',
 		]);
-		expect(keys('smg-v1')).toEqual(['smg-v1/1m/1h/2026-04-07T00.parquet']);
+		expect(keys('smg')).toEqual(['smg/1m/1h/2026-04-07T00.parquet']);
 	});
 
 	it('refuses cover tiles and keys outside their slot; deletes the rest', async () => {
@@ -165,7 +165,7 @@ describe('gcDelete', () => {
 		const { d1, keys } = seed();
 		const one = [del('1m', '1h', T0, '2026-04-07T00')];
 		const cover = new Set<string>();
-		await expect(gcDelete(d1, 'smg-v1', [del('1m', '1h', T0, '2026-04-07T00', 'smg-v1')], { cover })).rejects.toThrow(new GcRequestError('pyramid smg-v1 is not GC-managed (avail-v6)'));
+		await expect(gcDelete(d1, 'smg', [del('1m', '1h', T0, '2026-04-07T00', 'smg')], { cover })).rejects.toThrow(new GcRequestError('pyramid smg is not GC-managed (avail-v6)'));
 		await expect(gcDelete(d1, 'avail-v6', [], { cover })).rejects.toThrow(new GcRequestError('rows must be a non-empty array of at most 100'));
 		await expect(gcDelete(d1, 'avail-v6', Array(GC_DELETE_MAX + 1).fill(one[0]), { cover })).rejects.toThrow(new GcRequestError('rows must be a non-empty array of at most 100'));
 		await expect(gcDelete(d1, 'avail-v6', [...one, { ...one[0], period_start: '0' }], { cover })).rejects.toThrow(new GcRequestError('each row needs tier, shard_dur, period_start (integer ms) and key'));

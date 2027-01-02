@@ -24,7 +24,7 @@ The existing pyramids are physically sorted for the first shape and can't serve 
 
 - `rides-{start,end}` shards are sorted `cell,dt,gender,user_type,bike_type` (the `-s` passed by `_engine_sort`, `ctbk/gbfs_cli.py:1626`; pyrmts' own default is `dt` first). Measured on live shards (`data.ctbk.dev/rides/start/…`): every row group's `dt` min/max spans the **whole shard**, so time pruning never applies. One frame = read every station row group. `1d/64d` is 23 MB / 559 RGs, of which the station RGs are 14.3 MB; `1h/32d` is ~100 MB / 2,720 RGs. Projecting just `cell,dt,count_sum` still costs 1.5 MB (`1d/64d`) to 12 MB (`1h/32d`) per anchor before the first frame renders.
 - Rows are split by `gender × user_type × bike_type` (~3.4 rows per station-bin; 509 k `s:` rows for 150 k station-days in `1d/64d`), none of which a frame needs.
-- `smg-v1` (station state) is sorted `s2_cell,dt` too, so state/availability frames have the same problem. Out of scope here, but the fix below applies verbatim when we want them.
+- `smg` (station state) is sorted `s2_cell,dt` too, so state/availability frames have the same problem. Out of scope here, but the fix below applies verbatim when we want them.
 - `/api/rides` can't be bent to it either: `cells=s:…` for 2,450 stations is a ~25 KB URL (CF limit 16 KB) and trips the 1,000 keys×terms guard; `bbox=` returns S2 vocab cells, not stations; a full-shard decode blows the worker's 128 MB isolate.
 
 So v1 adds the transposed index: the same pyramid, sorted time-first, with only what a frame needs.
@@ -276,7 +276,7 @@ Pair data only exists **monthly** today (`pairs[ym].json` via `station-urls.json
 - **P4: backfill + CI.** Full-history `rides-tl` build on Batch (genesis → latest; ~0.5 GB/anchor at `1h`); `rides-tl-extend` alongside `rides-extend` monthly; canonicalize pass included on id-map changes; `tl-stations.json` regen in `ctbk update`.
 - *Mobile UX pass (2026-09-29, `wip-deckgl` `a966088c`)*: header strip, chevron transport, collapsible ⚙ controls, selection panel, long-press multi-select + rect select, `sz`, hover-only tooltips, range-fill prefetch (all under Layout / Client cache above). `VITE_API_BASE=http://localhost:…` is rewritten to the page's host (`lib/apiBase.ts`) so the dev FE works from a phone on the tailnet (the local `wrangler dev` must bind `--ip 0.0.0.0`). Verified in desktop Chrome and a 400×850 iframe; long-press / rect gestures only via synthetic touch pointer events, so real-device feel is unverified.
 - **P5 (v1.5): `col` 3D preset.**
-- **State frames (later)**: the same transposition for `smg-v1` (`dt,s2_cell` sort, identity-only) gives availability/state timelapses through the same endpoint shape.
+- **State frames (later)**: the same transposition for `smg` (`dt,s2_cell` sort, identity-only) gives availability/state timelapses through the same endpoint shape.
 - **v2: arcs.** Estimate first, then build.
 
 ## Open questions

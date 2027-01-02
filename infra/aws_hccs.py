@@ -10,7 +10,7 @@ New:
 - `pyrmts-engine-od`: an on-demand Fargate CE + queue beside the Spot pair,
   for fills that shouldn't be lost to a reclaim (`ctbk gbfs engine submit -O`).
 - GitHub OIDC provider + `ctbk-gha` role: CI's HCCS AWS identity (Batch
-  submit for the smg-v1 / rides fills, read-only checks for `infra-drift`),
+  submit for the smg / rides fills, read-only checks for `infra-drift`),
   no long-lived keys.
 - Secrets Manager `ctbk/r2-access-key-id` / `ctbk/r2-secret-access-key`,
   readable by the Batch execution role — the engine job def references them

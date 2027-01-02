@@ -105,7 +105,7 @@ class CountingR2 {
 /** A key's shape, so counts group by what a call is for, not which minute. */
 function shape(key: string): string {
 	return key
-		.replace(/^(avail-v6|smg-v1|rides\/(start|end))\/[^/]+\/[^/]+\/[^/]+\.parquet$/, '$1/<tier>/<shard>/<period>.parquet')
+		.replace(/^(avail-v6|smg|rides\/(start|end))\/[^/]+\/[^/]+\/[^/]+\.parquet$/, '$1/<tier>/<shard>/<period>.parquet')
 		.replace(/\d{4}-\d{2}-\d{2}/g, '<date>')
 		.replace(/\/\d{2}-\d{2}\.(json|txt)$/, '/<hh-mm>.$1')
 		.replace(/\/\d{2}\.parquet$/, '/<hh>.parquet');
@@ -153,11 +153,11 @@ function expectedCover(prefix: string, rides: boolean, now: number): Expected[] 
 
 /** Which expected shards exist (on R2 and in the registry), as in prod:
  *  `avail-v6`'s cascade writes each tile within a couple of minutes of its
- *  period ending; `smg-v1`'s daily Batch fill hasn't covered today yet; the
+ *  period ending; `smg`'s daily Batch fill hasn't covered today yet; the
  *  rides pyramids stop at the last tripdata month. */
 const PYRAMIDS: Array<{ name: string; prefix: string; rides: boolean; present: (e: Expected, now: number) => boolean }> = [
 	{ name: 'avail-v6', prefix: 'avail-v6/', rides: false, present: (e, now) => e.periodEnd.getTime() <= now - 2 * MIN },
-	{ name: 'smg-v1', prefix: 'smg-v1/', rides: false, present: (e, now) => e.periodStart.getTime() < Math.floor(now / DAY) * DAY },
+	{ name: 'smg', prefix: 'smg/', rides: false, present: (e, now) => e.periodStart.getTime() < Math.floor(now / DAY) * DAY },
 	{ name: 'rides-start', prefix: 'rides/start/', rides: true, present: (e) => e.periodEnd.getTime() <= RIDES_DATA_END },
 	{ name: 'rides-end', prefix: 'rides/end/', rides: true, present: (e) => e.periodEnd.getTime() <= RIDES_DATA_END },
 ];
@@ -368,7 +368,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "head gbfs/status/<date>/<hh-mm>.json": 1,
 			  "head rides/end/<tier>/<shard>/<period>.parquet (miss)": 10,
 			  "head rides/start/<tier>/<shard>/<period>.parquet (miss)": 10,
-			  "head smg-v1/<tier>/<shard>/<period>.parquet (miss)": 25,
+			  "head smg/<tier>/<shard>/<period>.parquet (miss)": 25,
 			  "list avail-v6/": 1,
 			  "list gbfs/avail/h1/<date>/": 2,
 			  "list gbfs/build-progress/": 1,
@@ -378,7 +378,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "list gbfs/status/<date>/": 13,
 			  "list rides/end/": 1,
 			  "list rides/start/": 1,
-			  "list smg-v1/": 1,
+			  "list smg/": 1,
 			  "put health/feed-coverage/<date>.json": 1,
 			  "put health/inventory.json": 1,
 			  "put health/snapshot.json": 1,
@@ -390,12 +390,12 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 			  "SELECT 1": 0,
 			  "SELECT MAX(period_end) AS t FROM pyramid_shards WHERE pyramid = ?": 4,
 			  "SELECT MAX(updated_at) AS t FROM stations WHERE in_gbfs = 1": 2800,
-			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2520,
+			  "SELECT s.tier, s.shard_dur, s.period_start FROM json_each(?) j CROSS JOIN pyramid_shards s ON s.pyramid = ? AND s.tier = j.value ->> 0 AND s.shard_dur = j.value ->> 1 AND s.period_start = j.value ->> 2": 2885,
 			  "SELECT tier, shard_dur AS sd, period_start FROM pyramid_shards WHERE pyramid = ?": 21237,
 			}
 		`);
 		// Under minute 0's budget (production reads ~95k here: its `pyramid_shards` has ~4× the seed's rows).
-		expect(rowsRead).toBe(26561);
+		expect(rowsRead).toBe(26926);
 		expect(rowsRead).toBeLessThan(TICK_BUDGET.hourly);
 	}, 120_000);
 });
@@ -403,7 +403,7 @@ describe('scheduled tick: R2 operations and D1 rows read', () => {
 describe('registry reconcile', () => {
 	/** Tiles on R2 whose registry rows went missing (write-then-die): an
 	 *  avail-v6 tile that ended 20 min before the tick, one that ended 3
-	 *  days before, and a smg-v1 tile from the day before. */
+	 *  days before, and a smg tile from the day before. */
 	function stranded(at: number): Expected[] {
 		const avail = expectedCover('avail-v6/', false, at);
 		const last = (es: Expected[], f: (e: Expected) => boolean) => es.filter(f)
@@ -411,7 +411,7 @@ describe('registry reconcile', () => {
 		return [
 			last(avail, (e) => e.periodEnd.getTime() <= at - 20 * MIN),
 			last(avail, (e) => e.periodEnd.getTime() <= at - 3 * DAY),
-			last(expectedCover('smg-v1/', false, at), (e) => e.periodEnd.getTime() <= Math.floor(at / DAY) * DAY),
+			last(expectedCover('smg/', false, at), (e) => e.periodEnd.getTime() <= Math.floor(at / DAY) * DAY),
 		];
 	}
 
@@ -433,7 +433,7 @@ describe('registry reconcile', () => {
 			stranded: [
 				'avail-v6/5m/1h/2026-12-24T15.parquet',
 				'avail-v6/6h/8d/2026-12-13.parquet',
-				'smg-v1/6h/1d/2026-12-23.parquet',
+				'smg/6h/1d/2026-12-23.parquet',
 			],
 			registered: ['avail-v6/5m/1h/2026-12-24T15.parquet'],
 		});
@@ -456,7 +456,7 @@ describe('registry reconcile', () => {
 		const tiles = [
 			'avail-v6/5m/3h/2026-12-24T12.parquet',
 			'avail-v6/6h/8d/2026-12-13.parquet',
-			'smg-v1/6h/1d/2026-12-23.parquet',
+			'smg/6h/1d/2026-12-23.parquet',
 		];
 		expect(await registeredAfterTick(Date.parse('2026-12-24T16:00:00Z'))).toEqual({ stranded: tiles, registered: tiles });
 	}, 120_000);

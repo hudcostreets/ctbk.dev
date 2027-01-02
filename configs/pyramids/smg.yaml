@@ -1,4 +1,4 @@
-# ctbk smg-v1 pyramid config: station-minute state histograms
+# ctbk smg pyramid config: station-minute state histograms
 # (`specs/avail-smg-pyramid.md`) — the categorical sibling of avail-v6.
 #
 # Same ladder / geo / vocab chains as avail-v6; the only differences are
@@ -9,13 +9,13 @@
 # `state` is the raw partition; `state_ff` forward-fills the nullish ids
 # (0–2) from each station's last measured state. Built by the engine from
 # the per-day `gbfs/smg/<day>.parquet` source (`ctbk gbfs smg build`) via
-# `ctbk gbfs engine submit -C smg-v1 -x ctbk_engine_src:smg_daily -f`.
+# `ctbk gbfs engine submit -C smg -x ctbk_engine_src:smg_daily -f`.
 chains: vocab
 
 storage:
   type: s3
   bucket: ctbk
-  key: "smg-v1/{tier}/{shard}/{period}.parquet"
+  key: "smg/{tier}/{shard}/{period}.parquet"
 
 # Row-group index (pyrmts `specs/done/write-time-row-group-index.md`): writers
 # index every shard whose footer is at least `indexMinFooterBytes` before

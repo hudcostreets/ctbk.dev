@@ -371,7 +371,7 @@ describe('rg_index', () => {
 			put: async (k: string, v: string) => { stored.set(k, v); puts.push(JSON.parse(v)); return null; },
 		} as unknown as R2Bucket;
 		const AVAIL_BIG = 'avail-v6/15m/32d/2026-06-04.parquet';
-		const old = { key: 'smg-v1/1h/32d/2026-01-01.parquet', footerBytes: 2_000_000, maxFooterBytes: 1_048_576, at: '2026-12-30T10:59:59.000Z' };
+		const old = { key: 'smg/1h/32d/2026-01-01.parquet', footerBytes: 2_000_000, maxFooterBytes: 1_048_576, at: '2026-12-30T10:59:59.000Z' };
 		stored.set(FOOTER_REFUSALS_KEY, JSON.stringify({ refusals: [old] }));
 		const t0 = Date.parse('2026-12-30T12:00:00Z');
 		await recordFooterRefusal(r2, e, t0);
@@ -398,14 +398,14 @@ describe('row-group index policy, shared with the writers', () => {
 	});
 
 	it("serves under each config's footer cap, indexed by columns the lookups prune", () => {
-		const blocks = Object.fromEntries(['avail-v6', 'smg-v1', 'rides-start', 'rides-end'].map((name) => [
+		const blocks = Object.fromEntries(['avail-v6', 'smg', 'rides-start', 'rides-end'].map((name) => [
 			name,
 			parsePyramidYaml(readFileSync(new URL(`../../../configs/pyramids/${name}.yaml`, import.meta.url), 'utf8')).rowGroupIndex,
 		]));
 		const block = (cell: string) => ({ indexMinFooterBytes: 256 * 1024, maxFooterBytes: MAX_FOOTER_BYTES, statsCols: ['dt', cell] });
 		expect(blocks).toEqual({
 			'avail-v6': { ...block('s2_cell'), alwaysIndexShards: '1d' },
-			'smg-v1': block('s2_cell'),
+			'smg': block('s2_cell'),
 			'rides-start': { ...block('cell'), indexMinFooterBytes: 0 },
 			'rides-end': { ...block('cell'), indexMinFooterBytes: 0 },
 		});

@@ -17,7 +17,7 @@ from ctbk.pyramid_cascade.engine_check import _rides_anchor, _rides_tl, config_r
     ('rides-start', 'cell,dt,gender,user_type,bike_type'),
     ('rides-end', 'cell,dt,gender,user_type,bike_type'),
     ('avail-v6', 's2_cell,dt'),
-    ('smg-v1', 's2_cell,dt'),
+    ('smg', 's2_cell,dt'),
 ])
 def test_engine_sort(config_name: str, expected: str):
     assert _engine_sort(config_name) == expected
@@ -106,7 +106,7 @@ def test_rides_tl_extend_dry_run(monkeypatch: pytest.MonkeyPatch, flags: list[st
     ('rides-tl-start', 32768),
     ('rides-tl-end', 32768),
     ('rides-start', 2048),
-    ('smg-v1', 2048),
+    ('smg', 2048),
 ])
 def test_config_rg_size(config_name: str, expected: int):
     assert config_rg_size(config_name) == expected

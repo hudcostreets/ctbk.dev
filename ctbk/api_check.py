@@ -250,7 +250,7 @@ def avail_station(pyramid: str | None) -> Callable[[Ctx], str]:
 def smg_hist(c: Ctx) -> str:
 	"""Station-minute state histograms over a closed window: non-empty, every
 	histogram's counts non-negative."""
-	recs = c.get('/api/avail', pyramid='smg-v1', reducer='hist', bbox='40.5,-74.3,41.0,-73.6', bin_budget='14', **{'from': _iso('2026-09-01'), 'to': _iso('2026-09-15')})['records']
+	recs = c.get('/api/avail', pyramid='smg', reducer='hist', bbox='40.5,-74.3,41.0,-73.6', bin_budget='14', **{'from': _iso('2026-09-01'), 'to': _iso('2026-09-15')})['records']
 	if not recs:
 		raise CheckFailed('no records')
 	bad = [r['dt'] for r in recs for h in (r.get('state') or {}, r.get('state_ff') or {}) for v in h.values() if v < 0]

@@ -17,7 +17,7 @@ describe('avail routes', () => {
 	});
 
 	it('keeps an explicit pyramid', () => {
-		expect(availCacheUrl(new URL('https://x/api/avail?pyramid=smg-v1&reducer=hist'), 'avail-v6').toString())
-			.toEqual('https://x/api/avail?pyramid=smg-v1&reducer=hist');
+		expect(availCacheUrl(new URL('https://x/api/avail?pyramid=smg&reducer=hist'), 'avail-v6').toString())
+			.toEqual('https://x/api/avail?pyramid=smg&reducer=hist');
 	});
 });
