@@ -33,7 +33,7 @@
 .health { color: #16845b; }
 .changes { color: #c2185b; }
 .timelapse { color: #00897b; }
-.author { color: #1185fe; }
+.bsky { color: #1185fe; }
 
 :global([data-theme="dark"]) .home { color: #6cb4ee; }
 :global([data-theme="dark"]) .code { color: #b794f6; }
