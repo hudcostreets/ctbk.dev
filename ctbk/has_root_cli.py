@@ -122,7 +122,7 @@ class HasRootCLI(Tasks, ABC):
                 children = tasks.children
                 for child in children:
                     artifact = child.to_artifact()
-                    dvc_path = artifact.write_dvc()
+                    dvc_path = artifact.refresh_dvc()
                     err(f"Wrote {dvc_path}")
 
         if dvx_run:

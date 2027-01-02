@@ -97,5 +97,5 @@ def partition_prep(ym_ranges_str: str | None):
             computation=computation,
         )
 
-        dvc_path = artifact.write_dvc()
+        dvc_path = artifact.refresh_dvc()
         err(f"Wrote {dvc_path}")
